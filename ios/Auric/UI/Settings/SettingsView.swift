@@ -326,67 +326,6 @@ struct EqualizerSettingsView: View {
     }
 }
 
-struct VerticalBandSlider: View {
-    @Binding var value: Float
-    let accentColor: Color
-    let isEnabled: Bool
-
-    private let minDb: Float = -12.0
-    private let maxDb: Float = 12.0
-
-    var body: some View {
-        GeometryReader { geo in
-            let height = max(20, geo.size.height)
-            let normalized = CGFloat((value - minDb) / (maxDb - minDb))
-            let clamped = min(1.0, max(0.0, normalized))
-            let yPos = height * (1.0 - clamped)
-            let centerY = height * 0.5
-
-            ZStack {
-                Capsule()
-                    .fill(Color.primary.opacity(0.12))
-                    .frame(width: 6, height: height)
-
-                Rectangle()
-                    .fill(Color.primary.opacity(0.24))
-                    .frame(width: 14, height: 1)
-                    .position(x: geo.size.width / 2, y: centerY)
-
-                let barHeight = abs(centerY - yPos)
-                let barCenterY = (centerY + yPos) / 2
-                Capsule()
-                    .fill(isEnabled ? accentColor : Color.secondary.opacity(0.4))
-                    .frame(width: 6, height: max(4, barHeight))
-                    .position(x: geo.size.width / 2, y: barCenterY)
-
-                Circle()
-                    .fill(Color.white)
-                    .frame(width: 18, height: 18)
-                    .shadow(color: Color.black.opacity(0.20), radius: 3, x: 0, y: 1)
-                    .overlay(
-                        Circle()
-                            .strokeBorder(isEnabled ? accentColor : Color.secondary.opacity(0.4), lineWidth: 2)
-                    )
-                    .position(x: geo.size.width / 2, y: yPos)
-            }
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { gesture in
-                        guard isEnabled else { return }
-                        let ratio = Float(1.0 - min(1.0, max(0.0, gesture.location.y / height)))
-                        let rawDb = minDb + ratio * (maxDb - minDb)
-                        let stepped = (rawDb * 2).rounded() / 2
-                        if abs(stepped - value) >= 0.5 {
-                            value = stepped
-                        }
-                    }
-            )
-            .opacity(isEnabled ? 1.0 : 0.45)
-        }
-    }
-}
-
 // MARK: - Music Folders Subview
 
 struct MusicFoldersSettingsView: View {

@@ -83,6 +83,42 @@ def verify_swift_files(auric_dir: Path) -> list[str]:
             open_ch, open_line = stack[-1]
             errors.append(f"{sf}:{open_line}: Unclosed '{open_ch}'")
 
+    # Guard against duplicate top-level types across all Swift files and duplicate methods within a file
+    top_level_types: dict[str, tuple[Path, int]] = {}
+    type_decl_re = re.compile(r"^(?:public\s+|internal\s+|final\s+)*(?:struct|class|enum|actor|protocol)\s+([A-Za-z_][A-Za-z0-9_]*)\b")
+    func_decl_re = re.compile(r"^\s{4}(?:@MainActor\s+)?(?:private\s+|internal\s+|public\s+)?func\s+([A-Za-z_][A-Za-z0-9_]*\s*\([^)]*\))")
+
+    for sf in swift_files:
+        raw = sf.read_text(encoding="utf-8")
+        cleaned_lines = strip_swift_comments_and_strings(raw).splitlines()
+        raw_lines = raw.splitlines()
+        seen_funcs_in_type: dict[str, int] = {}
+        current_top_type: str | None = None
+
+        for line_idx, line in enumerate(cleaned_lines, start=1):
+            m_type = type_decl_re.match(line)
+            if m_type:
+                tname = m_type.group(1)
+                current_top_type = tname
+                seen_funcs_in_type = {}
+                if tname in top_level_types:
+                    prev_path, prev_line = top_level_types[tname]
+                    errors.append(
+                        f"{sf}:{line_idx}: Duplicate top-level type '{tname}' (already declared at {prev_path}:{prev_line})"
+                    )
+                else:
+                    top_level_types[tname] = (sf, line_idx)
+
+            m_func = func_decl_re.match(raw_lines[line_idx - 1])
+            if m_func and current_top_type:
+                sig = re.sub(r"\s+", " ", m_func.group(1).strip())
+                if sig in seen_funcs_in_type:
+                    errors.append(
+                        f"{sf}:{line_idx}: Duplicate function declaration '{sig}' in '{current_top_type}' (first declared at line {seen_funcs_in_type[sig]})"
+                    )
+                else:
+                    seen_funcs_in_type[sig] = line_idx
+
     print(f"✓ Audited {len(swift_files)} Swift source files in {auric_dir}")
     return errors
 

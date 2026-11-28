@@ -3,9 +3,14 @@ import UniformTypeIdentifiers
 
 struct HomeView: View {
     @Bindable var appState: AppState
+    @Binding var showSettings: Bool
     @State private var showFolderPicker = false
     @State private var showAudioFilePicker = false
-    @State private var showSettingsSheet = false
+
+    init(appState: AppState, showSettings: Binding<Bool> = .constant(false)) {
+        self.appState = appState
+        self._showSettings = showSettings
+    }
 
     private struct LibraryMix: Identifiable {
         let id: String
@@ -283,12 +288,20 @@ struct HomeView: View {
                         } label: {
                             Label("Rescan Library", systemImage: "arrow.clockwise")
                         }
+
+                        Divider()
+
+                        Button {
+                            showSettings = true
+                        } label: {
+                            Label("Settings", systemImage: "gearshape")
+                        }
                     } label: {
                         Image(systemName: "plus.circle.fill")
                             .font(.system(size: 21, weight: .medium))
                             .foregroundStyle(AuricTheme.appleMusicRed)
                     }
-                    .accessibilityLabel("Add Music")
+                    .accessibilityLabel("Add Music and Settings")
                 }
             }
             .sheet(isPresented: $showFolderPicker) {
