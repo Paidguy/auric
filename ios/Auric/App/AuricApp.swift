@@ -52,13 +52,23 @@ struct AuricRootTabView: View {
         }
         .animation(.spring(response: 0.34, dampingFraction: 0.85), value: appState.activeToast)
         .animation(.spring(response: 0.34, dampingFraction: 0.85), value: appState.audioEngine.playbackErrorBanner)
+        .animation(.spring(response: 0.34, dampingFraction: 0.85), value: appState.scanProgress.isScanning)
         .fullScreenCover(isPresented: $appState.isNowPlayingPresented) {
-            if #available(iOS 18.0, *) {
-                NowPlayingView(appState: appState)
-                    .navigationTransition(.zoom(sourceID: nowPlayingTransitionID, in: nowPlayingNamespace))
-            } else {
-                NowPlayingView(appState: appState)
+            ZStack(alignment: .top) {
+                if #available(iOS 18.0, *) {
+                    NowPlayingView(appState: appState)
+                        .navigationTransition(.zoom(sourceID: nowPlayingTransitionID, in: nowPlayingNamespace))
+                } else {
+                    NowPlayingView(appState: appState)
+                }
+
+                topHUDToastOverlay
+                    .padding(.top, 12)
+                    .padding(.horizontal, 18)
+                    .zIndex(60)
             }
+            .animation(.spring(response: 0.34, dampingFraction: 0.85), value: appState.activeToast)
+            .animation(.spring(response: 0.34, dampingFraction: 0.85), value: appState.audioEngine.playbackErrorBanner)
         }
         .sheet(isPresented: $showSettings) {
             SettingsView(appState: appState)
@@ -97,7 +107,7 @@ struct AuricRootTabView: View {
             .auricGlassCapsule()
             .transition(.move(edge: .top).combined(with: .opacity))
         } else if let toast = appState.activeToast {
-            HStack(spacing: 9) {
+            HStack(spacing: 10) {
                 Image(systemName: toast.systemImage)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(toast.isError ? .orange : AuricTheme.appleMusicRed)
@@ -106,13 +116,45 @@ struct AuricRootTabView: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
+
+                if let undoTitle = toast.undoTitle, let undoAction = toast.undoAction {
+                    Button {
+                        Haptics.selection()
+                        appState.dismissToast()
+                        undoAction()
+                    } label: {
+                        Text(undoTitle)
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(AuricTheme.appleMusicRed)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(AuricTheme.appleMusicRed.opacity(0.14), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 10)
             .auricGlassCapsule()
             .onTapGesture {
-                appState.dismissToast()
+                if toast.undoAction == nil {
+                    appState.dismissToast()
+                }
             }
+            .transition(.move(edge: .top).combined(with: .opacity))
+        } else if appState.scanProgress.isScanning && appState.scanProgress.totalDiscovered > 0 {
+            HStack(spacing: 10) {
+                ProgressView()
+                    .controlSize(.small)
+
+                Text("Scanning \(appState.scanProgress.scannedFiles) of \(appState.scanProgress.totalDiscovered)")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .monospacedDigit()
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .auricGlassCapsule()
             .transition(.move(edge: .top).combined(with: .opacity))
         }
     }

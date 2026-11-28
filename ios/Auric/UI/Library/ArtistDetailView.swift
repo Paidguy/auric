@@ -266,59 +266,63 @@ struct ArtistDetailView: View {
     // MARK: - Featured Latest Release Translucent Card
 
     private func latestReleaseCard(album: AlbumRecord) -> some View {
-        NavigationLink {
-            AlbumDetailView(album: album, appState: appState)
-        } label: {
-            HStack(spacing: 14) {
-                ArtworkImageView(artworkKey: album.artworkKey, cornerRadius: 10)
-                    .frame(width: 74, height: 74)
-                    .shadow(color: Color.black.opacity(0.28), radius: 10, x: 0, y: 5)
+        HStack(spacing: 14) {
+            NavigationLink {
+                AlbumDetailView(album: album, appState: appState)
+            } label: {
+                HStack(spacing: 14) {
+                    ArtworkImageView(artworkKey: album.artworkKey, cornerRadius: 10)
+                        .frame(width: 74, height: 74)
+                        .shadow(color: Color.black.opacity(0.28), radius: 10, x: 0, y: 5)
 
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(album.year.map { "Latest Release · \($0)" } ?? "Latest Release")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.66))
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(album.year.map { "Latest Release · \($0)" } ?? "Latest Release")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white.opacity(0.66))
 
-                    Text(album.title)
-                        .font(.subheadline.weight(.bold))
-                        .foregroundStyle(.white)
-                        .lineLimit(2)
+                        Text(album.title)
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(.white)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
 
-                    Text("\(album.trackCount) \(album.trackCount == 1 ? "Song" : "Songs")")
-                        .font(.caption)
-                        .foregroundStyle(.white.opacity(0.60))
-                }
-
-                Spacer(minLength: 4)
-
-                Button {
-                    Haptics.lightImpact()
-                    if let albumId = album.id,
-                       let tracks = try? AppDatabase.shared.fetchTracks(forAlbumId: albumId),
-                       let first = tracks.first(where: { $0.isSupported }) {
-                        appState.audioEngine.play(track: first, inQueue: tracks)
+                        Text("\(album.trackCount) \(album.trackCount == 1 ? "Song" : "Songs")")
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.60))
                     }
-                } label: {
-                    Image(systemName: "play.fill")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(.white.opacity(0.92))
-                        .frame(width: 34, height: 34)
-                        .background(Color.white.opacity(0.16), in: Circle())
+
+                    Spacer(minLength: 4)
                 }
-                .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.88))
-                .accessibilityLabel("Play \(album.title)")
+                .contentShape(Rectangle())
             }
-            .padding(14)
-            .background(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(Color.white.opacity(0.11))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.6)
-                    )
-            )
+            .buttonStyle(.plain)
+
+            Button {
+                Haptics.lightImpact()
+                if let albumId = album.id,
+                   let tracks = try? AppDatabase.shared.fetchTracks(forAlbumId: albumId),
+                   let first = tracks.first(where: { $0.isSupported }) {
+                    appState.audioEngine.play(track: first, inQueue: tracks)
+                }
+            } label: {
+                Image(systemName: "play.fill")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.92))
+                    .frame(width: 36, height: 36)
+                    .background(Color.white.opacity(0.16), in: Circle())
+            }
+            .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.88))
+            .accessibilityLabel("Play \(album.title)")
         }
-        .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.98))
+        .padding(14)
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(Color.white.opacity(0.11))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.6)
+                )
+        )
     }
 
     // MARK: - Top Songs Over Tinted Canvas

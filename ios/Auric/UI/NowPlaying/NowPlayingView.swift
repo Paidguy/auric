@@ -20,6 +20,7 @@ struct NowPlayingView: View {
     @State private var showAddToPlaylistSheet: Bool = false
     @State private var showSleepTimerSheet: Bool = false
     @State private var showEqualizerSheet: Bool = false
+    @State private var showRemoveFromLibraryConfirmation: Bool = false
     @State private var navigateToAlbum: AlbumRecord?
     @State private var navigateToArtist: ArtistRecord?
 
@@ -181,6 +182,33 @@ struct NowPlayingView: View {
                     }
             }
             .auricSheetPresentation()
+        }
+        .confirmationDialog(
+            currentTrack.map { "Remove \"\($0.title)\" from Library?" } ?? "Remove from Library?",
+            isPresented: $showRemoveFromLibraryConfirmation,
+            titleVisibility: .visible
+        ) {
+            if let track = currentTrack {
+                if appState.isTrackStoredInAppDocuments(track) {
+                    Button("Delete Local File & Remove", role: .destructive) {
+                        Task { await appState.removeTrackFromLibrary(track, deleteLocalFileIfInAppDocuments: true) }
+                    }
+                    Button("Remove from Library Only", role: .destructive) {
+                        Task { await appState.removeTrackFromLibrary(track, deleteLocalFileIfInAppDocuments: false) }
+                    }
+                } else {
+                    Button("Remove from Library", role: .destructive) {
+                        Task { await appState.removeTrackFromLibrary(track, deleteLocalFileIfInAppDocuments: false) }
+                    }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            if let track = currentTrack, appState.isTrackStoredInAppDocuments(track) {
+                Text("This song is stored inside Auric's local folder on your iPhone. You can delete the audio file from device storage or only remove it from your library index.")
+            } else {
+                Text("This removes the song from your Auric library index. The original audio file in its external folder will not be modified.")
+            }
         }
     }
 
@@ -642,6 +670,12 @@ struct NowPlayingView: View {
                         withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
                             engine.removeFromQueue(at: IndexSet(integer: idx))
                         }
+                        appState.showToast(
+                            title: "Removed from Queue",
+                            subtitle: track.title,
+                            icon: "minus.circle.fill",
+                            tint: .secondary
+                        )
                     } label: {
                         Label("Remove from Queue", systemImage: "trash")
                     }
@@ -840,6 +874,14 @@ struct NowPlayingView: View {
                             "Repeat: \(engine.repeatMode.label)",
                             systemImage: engine.repeatMode.systemImage
                         )
+                    }
+                }
+
+                Section {
+                    Button(role: .destructive) {
+                        showRemoveFromLibraryConfirmation = true
+                    } label: {
+                        Label("Delete from Library...", systemImage: "trash")
                     }
                 }
             } label: {

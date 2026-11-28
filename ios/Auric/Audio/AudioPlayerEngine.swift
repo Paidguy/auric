@@ -349,8 +349,13 @@ final class AudioPlayerEngine {
         sleepTimerOption = option
         if let seconds = option.durationSeconds {
             sleepTimerRemainingSeconds = seconds
+            onQueueToast?("Sleep Timer: \(option.rawValue)", "moon.zzz.fill")
+        } else if option == .endOfTrack {
+            sleepTimerRemainingSeconds = nil
+            onQueueToast?("Sleep Timer: End of Track", "moon.zzz.fill")
         } else {
             sleepTimerRemainingSeconds = nil
+            onQueueToast?("Sleep Timer Off", "moon.zzz")
         }
     }
 
@@ -475,6 +480,7 @@ final class AudioPlayerEngine {
         currentIndex = 0
         isNextTrackPreScheduled = false
         saveQueueState()
+        onQueueToast?("Queue Cleared", "text.badge.minus")
     }
 
     // MARK: - Transport Controls
@@ -596,6 +602,7 @@ final class AudioPlayerEngine {
 
     func toggleShuffle() {
         isShuffleEnabled.toggle()
+        onQueueToast?(isShuffleEnabled ? "Shuffle On" : "Shuffle Off", "shuffle")
         guard queue.count > 1, let current = currentTrack else { return }
         if isShuffleEnabled {
             if unshuffledQueue.isEmpty {
@@ -639,6 +646,7 @@ final class AudioPlayerEngine {
         case .all: repeatMode = .one
         case .one: repeatMode = .off
         }
+        onQueueToast?(repeatMode.label == "Off" ? "Repeat Off" : repeatMode.label, repeatMode.systemImage)
     }
 
     // MARK: - Core Bit-Perfect Session & Engine Configuration

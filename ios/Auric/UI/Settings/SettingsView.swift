@@ -500,6 +500,8 @@ struct EqualizerSettingsView: View {
 struct LibraryOrganizationSettingsView: View {
     @Bindable var appState: AppState
     @State private var showFolderPicker = false
+    @State private var showAudioFilePicker = false
+    @State private var showClearHistoryConfirmation = false
 
     var body: some View {
         Form {
@@ -512,10 +514,17 @@ struct LibraryOrganizationSettingsView: View {
 
                 Button {
                     Haptics.lightImpact()
+                    showAudioFilePicker = true
+                } label: {
+                    Label("Import Audio Files...", systemImage: "square.and.arrow.down")
+                }
+
+                Button {
+                    Haptics.lightImpact()
                     appState.rescanAllFolders()
                 } label: {
                     HStack {
-                        Text("Rescan Library")
+                        Label("Rescan Library", systemImage: "arrow.clockwise")
                             .foregroundStyle(.primary)
                         Spacer()
                         if appState.scanProgress.isScanning {
@@ -552,12 +561,41 @@ struct LibraryOrganizationSettingsView: View {
                     )
                 }
             }
+
+            if !appState.recentlyPlayedTracks.isEmpty {
+                Section("Listening History") {
+                    Button("Clear Listening History...", role: .destructive) {
+                        showClearHistoryConfirmation = true
+                    }
+                }
+            }
         }
         .navigationTitle("Library")
         .navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog(
+            "Clear Listening History?",
+            isPresented: $showClearHistoryConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("Clear History", role: .destructive) {
+                appState.clearListeningHistory()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This clears your recently played list and resets local play counts.")
+        }
         .sheet(isPresented: $showFolderPicker) {
             FolderDocumentPicker { url in
                 appState.addExternalFolderAndScan(url: url)
+            }
+        }
+        .fileImporter(
+            isPresented: $showAudioFilePicker,
+            allowedContentTypes: [.audio],
+            allowsMultipleSelection: true
+        ) { result in
+            if case .success(let urls) = result {
+                appState.importAudioFiles(urls: urls)
             }
         }
     }
@@ -585,7 +623,10 @@ struct LibraryCategoriesCustomizationView: View {
                             section.title,
                             isOn: Binding(
                                 get: { appState.isLibrarySectionEnabled(section) },
-                                set: { appState.setLibrarySection(section, enabled: $0) }
+                                set: {
+                                    Haptics.selection()
+                                    appState.setLibrarySection(section, enabled: $0)
+                                }
                             )
                         )
                         .labelsHidden()
@@ -621,9 +662,27 @@ struct StorageAndCacheSettingsView: View {
     @Bindable var appState: AppState
     @Binding var cacheSizeBytes: Int64
     @State private var showFolderPicker = false
+    @State private var showAudioFilePicker = false
+    @State private var showClearCacheConfirmation = false
 
     private var totalLibraryBytes: Int64 {
         appState.tracks.reduce(Int64(0)) { $0 + $1.raw.fileSize }
+    }
+
+    private var inAppDocumentsTracks: [EffectiveTrack] {
+        appState.tracks.filter { appState.isTrackStoredInAppDocuments($0) }
+    }
+
+    private var inAppDocumentsBytes: Int64 {
+        inAppDocumentsTracks.reduce(Int64(0)) { $0 + $1.raw.fileSize }
+    }
+
+    private var externalFolderTracksCount: Int {
+        max(0, appState.tracks.count - inAppDocumentsTracks.count)
+    }
+
+    private var externalFolderBytes: Int64 {
+        max(0, totalLibraryBytes - inAppDocumentsBytes)
     }
 
     private var losslessTrackCount: Int {
@@ -632,12 +691,15 @@ struct StorageAndCacheSettingsView: View {
 
     var body: some View {
         Form {
-            Section("Library Footprint") {
-                LabeledContent("Indexed Songs", value: "\(appState.tracks.count)")
-                LabeledContent("Lossless Tracks", value: "\(losslessTrackCount)")
-                LabeledContent("Albums", value: "\(appState.albums.count)")
-                LabeledContent("Artists", value: "\(appState.artists.count)")
-                LabeledContent("Total Audio Size", value: Formatters.formatFileSize(totalLibraryBytes))
+            Section {
+                LabeledContent("On My iPhone › Auric", value: "\(inAppDocumentsTracks.count) songs (\(Formatters.formatFileSize(inAppDocumentsBytes)))")
+                LabeledContent("Linked External Folders", value: "\(externalFolderTracksCount) songs (\(Formatters.formatFileSize(externalFolderBytes)))")
+                LabeledContent("Total Indexed Audio", value: Formatters.formatFileSize(totalLibraryBytes))
+                LabeledContent("Lossless Tracks", value: "\(losslessTrackCount) of \(appState.tracks.count)")
+            } header: {
+                Text("Offline Storage Breakdown")
+            } footer: {
+                Text("Songs stored in On My iPhone › Auric live inside the app's local container. Songs in Linked External Folders are played in-place from Files without duplicating storage.")
             }
 
             Section {
@@ -646,14 +708,19 @@ struct StorageAndCacheSettingsView: View {
                 } label: {
                     LabeledContent("Linked Music Folders", value: "\(appState.folders.count)")
                 }
+
+                Button {
+                    Haptics.lightImpact()
+                    showAudioFilePicker = true
+                } label: {
+                    Label("Import Audio Files to Device...", systemImage: "square.and.arrow.down")
+                }
             } header: {
-                Text("Folders")
-            } footer: {
-                Text("Auric plays music directly from your linked folders and On My iPhone › Auric without uploading your library to the cloud.")
+                Text("Local Files & Folders")
             }
 
             Section {
-                LabeledContent("Artwork Thumbnail Cache", value: Formatters.formatFileSize(cacheSizeBytes))
+                LabeledContent("Artwork & Thumbnail Cache", value: Formatters.formatFileSize(cacheSizeBytes))
 
                 Button("Clear Artwork & Lyrics Memory Cache") {
                     Task {
@@ -661,19 +728,56 @@ struct StorageAndCacheSettingsView: View {
                         await DefaultLyricsManager.shared.clearCache()
                         cacheSizeBytes = await ArtworkCache.shared.cacheSizeBytes()
                         Haptics.success()
-                        appState.showToast("Cache Cleared", systemImage: "checkmark.circle.fill")
+                        appState.showToast("Memory Cache Cleared", systemImage: "checkmark.circle.fill")
                     }
                 }
                 .foregroundStyle(AuricTheme.appleMusicRed)
+
+                if cacheSizeBytes > 0 {
+                    Button("Rebuild Disk Artwork Cache...", role: .destructive) {
+                        showClearCacheConfirmation = true
+                    }
+                }
             } header: {
                 Text("Cache Management")
+            } footer: {
+                Text("Artwork thumbnails are cached locally for instant scrolling. Rebuilding clears cached thumbnails and re-extracts covers on the next library scan.")
             }
         }
         .navigationTitle("Local Files & Storage")
         .navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog(
+            "Rebuild Disk Artwork Cache?",
+            isPresented: $showClearCacheConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("Clear & Rebuild Artwork Cache", role: .destructive) {
+                Task {
+                    await ArtworkCache.shared.clearAllDiskAndMemoryCache()
+                    await DefaultLyricsManager.shared.clearCache()
+                    cacheSizeBytes = await ArtworkCache.shared.cacheSizeBytes()
+                    Haptics.success()
+                    appState.showToast("Rebuilding Artwork Cache...", systemImage: "arrow.clockwise")
+                    await appState.rescanAllFoldersAsync()
+                    cacheSizeBytes = await ArtworkCache.shared.cacheSizeBytes()
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This removes cached cover thumbnails (\(Formatters.formatFileSize(cacheSizeBytes))) and rescans your folders.")
+        }
         .sheet(isPresented: $showFolderPicker) {
             FolderDocumentPicker { url in
                 appState.addExternalFolderAndScan(url: url)
+            }
+        }
+        .fileImporter(
+            isPresented: $showAudioFilePicker,
+            allowedContentTypes: [.audio],
+            allowsMultipleSelection: true
+        ) { result in
+            if case .success(let urls) = result {
+                appState.importAudioFiles(urls: urls)
             }
         }
         .task {
@@ -687,11 +791,13 @@ struct StorageAndCacheSettingsView: View {
 struct MusicFoldersSettingsView: View {
     @Bindable var appState: AppState
     @Binding var showFolderPicker: Bool
+    @State private var folderPendingRemoval: LibraryFolderRecord?
 
     var body: some View {
         Form {
             Section {
                 ForEach(appState.folders) { folder in
+                    let count = appState.tracks.filter { $0.raw.folderId == folder.id }.count
                     HStack(spacing: 12) {
                         Image(systemName: folder.isBuiltInDocuments ? "iphone" : (folder.isAvailable ? "folder.fill" : "externaldrive.badge.exclamationmark"))
                             .foregroundStyle(folder.isAvailable ? AuricTheme.appleMusicRed : .orange)
@@ -699,7 +805,7 @@ struct MusicFoldersSettingsView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(folder.displayName)
                                 .font(.body)
-                            Text(folder.isBuiltInDocuments ? "On My iPhone › Auric" : (folder.isAvailable ? folder.relativePathHint : "Disconnected"))
+                            Text(folder.isBuiltInDocuments ? "On My iPhone › Auric · \(count) songs" : (folder.isAvailable ? "\(count) songs · \(folder.relativePathHint)" : "Disconnected"))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
@@ -707,12 +813,14 @@ struct MusicFoldersSettingsView: View {
 
                         Spacer()
 
-                        if !folder.isBuiltInDocuments, let fid = folder.id {
+                        if !folder.isBuiltInDocuments {
                             Button(role: .destructive) {
-                                appState.removeFolder(id: fid)
+                                folderPendingRemoval = folder
                             } label: {
                                 Image(systemName: "trash")
                                     .foregroundStyle(.red)
+                                    .frame(width: 30, height: 30)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                         }
@@ -730,6 +838,26 @@ struct MusicFoldersSettingsView: View {
         }
         .navigationTitle("Music Folders")
         .navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog(
+            "Remove \"\(folderPendingRemoval?.displayName ?? "Folder")\"?",
+            isPresented: Binding(
+                get: { folderPendingRemoval != nil },
+                set: { if !$0 { folderPendingRemoval = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Remove Folder from Library", role: .destructive) {
+                if let fid = folderPendingRemoval?.id {
+                    appState.removeFolder(id: fid)
+                }
+                folderPendingRemoval = nil
+            }
+            Button("Cancel", role: .cancel) {
+                folderPendingRemoval = nil
+            }
+        } message: {
+            Text("Unlinking this folder removes its songs from your Auric library without deleting any files from your device.")
+        }
     }
 }
 

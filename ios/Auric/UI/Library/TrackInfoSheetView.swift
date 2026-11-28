@@ -238,46 +238,117 @@ struct AddToPlaylistSheetView: View {
 
     @State private var newPlaylistName = ""
     @State private var isCreatingNew = false
+    @State private var isMultiSelectMode = false
+    @State private var selectedPlaylistIds: Set<Int64> = []
+    @State private var searchText = ""
 
     private var editablePlaylists: [PlaylistWithTracks] {
-        appState.playlists.filter { !$0.playlist.isSmart }
+        let base = appState.playlists.filter { !$0.playlist.isSmart }
+        let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return base }
+        return base.filter { $0.playlist.name.localizedCaseInsensitiveContains(trimmed) }
     }
 
     var body: some View {
         NavigationStack {
             List {
+                // Song Header Card
+                Section {
+                    HStack(spacing: 12) {
+                        ArtworkImageView(artworkKey: track.artworkKey, cornerRadius: 8)
+                            .frame(width: 48, height: 48)
+                            .shadow(color: .black.opacity(0.14), radius: 5, x: 0, y: 2)
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(track.title)
+                                .font(.subheadline.weight(.semibold))
+                                .lineLimit(1)
+                            Text(track.artist)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+
+                // Inline Create New Playlist Section
                 Section {
                     if isCreatingNew {
-                        HStack {
-                            TextField("Playlist Name", text: $newPlaylistName)
-                            Button("Create") {
-                                let trimmed = newPlaylistName.trimmingCharacters(in: .whitespacesAndNewlines)
-                                guard !trimmed.isEmpty else { return }
-                                appState.createPlaylist(name: trimmed, details: nil, initialTrackIds: [track.id])
-                                dismiss()
+                        HStack(spacing: 10) {
+                            Image(systemName: "music.note.list")
+                                .foregroundStyle(AuricTheme.appleMusicRed)
+
+                            TextField("Playlist Title", text: $newPlaylistName)
+                                .submitLabel(.done)
+                                .onSubmit {
+                                    createAndAddPlaylist()
+                                }
+
+                            Button("Cancel") {
+                                withAnimation(.snappy) {
+                                    isCreatingNew = false
+                                    newPlaylistName = ""
+                                }
                             }
-                            .fontWeight(.semibold)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+
+                            Button("Create") {
+                                createAndAddPlaylist()
+                            }
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(AuricTheme.appleMusicRed)
                             .disabled(newPlaylistName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         }
                     } else {
                         Button {
-                            isCreatingNew = true
+                            Haptics.selection()
+                            withAnimation(.snappy) {
+                                isCreatingNew = true
+                            }
                         } label: {
-                            Label("New Playlist...", systemImage: "plus.circle.fill")
-                                .foregroundStyle(AuricTheme.appleMusicRed)
+                            HStack(spacing: 12) {
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .fill(AuricTheme.appleMusicRed.opacity(0.14))
+                                        .frame(width: 46, height: 46)
+                                    Image(systemName: "plus")
+                                        .font(.system(size: 18, weight: .bold))
+                                        .foregroundStyle(AuricTheme.appleMusicRed)
+                                }
+
+                                Text("New Playlist...")
+                                    .font(.body.weight(.semibold))
+                                    .foregroundStyle(AuricTheme.appleMusicRed)
+                            }
                         }
                     }
                 }
 
-                Section("Playlists") {
+                // Existing Playlists Section
+                Section {
                     if editablePlaylists.isEmpty {
-                        Text("No playlists yet. Create one above.")
+                        Text(searchText.isEmpty ? "No playlists yet. Create one above." : "No matching playlists.")
+                            .font(.subheadline)
                             .foregroundStyle(.secondary)
+                            .padding(.vertical, 8)
                     } else {
                         ForEach(editablePlaylists) { item in
+                            let alreadyContainsTrack = item.tracks.contains(where: { $0.id == track.id })
+                            let isSelected = selectedPlaylistIds.contains(item.id)
+
                             Button {
-                                if let pid = item.playlist.id {
-                                    Haptics.lightImpact()
+                                guard let pid = item.playlist.id else { return }
+                                if isMultiSelectMode {
+                                    guard !alreadyContainsTrack else { return }
+                                    Haptics.selection()
+                                    if isSelected {
+                                        selectedPlaylistIds.remove(pid)
+                                    } else {
+                                        selectedPlaylistIds.insert(pid)
+                                    }
+                                } else {
                                     appState.addTrack(track.id, toPlaylist: pid)
                                     dismiss()
                                 }
@@ -285,32 +356,91 @@ struct AddToPlaylistSheetView: View {
                                 HStack(spacing: 12) {
                                     PlaylistMosaicCoverView(artworkKeys: item.artworkKeys, cornerRadius: 8)
                                         .frame(width: 46, height: 46)
+
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(item.playlist.name)
                                             .font(.body.weight(.medium))
                                             .foregroundStyle(.primary)
-                                        Text("\(item.tracks.count) songs")
-                                            .font(.caption)
+                                            .lineLimit(1)
+
+                                        HStack(spacing: 4) {
+                                            Text("\(item.tracks.count) \(item.tracks.count == 1 ? "song" : "songs")")
+                                            if alreadyContainsTrack {
+                                                Text("· Added")
+                                                    .foregroundStyle(AuricTheme.appleMusicRed)
+                                                    .fontWeight(.medium)
+                                            }
+                                        }
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                    }
+
+                                    Spacer()
+
+                                    if alreadyContainsTrack {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .font(.system(size: 19))
+                                            .foregroundStyle(AuricTheme.appleMusicRed)
+                                    } else if isMultiSelectMode {
+                                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                            .font(.system(size: 20))
+                                            .foregroundStyle(isSelected ? AuricTheme.appleMusicRed : .secondary)
+                                    } else {
+                                        Image(systemName: "plus.circle")
+                                            .font(.system(size: 19))
                                             .foregroundStyle(.secondary)
                                     }
-                                    Spacer()
-                                    Image(systemName: "plus")
-                                        .foregroundStyle(.secondary)
                                 }
                             }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                } header: {
+                    HStack {
+                        Text("Playlists")
+                        Spacer()
+                        if editablePlaylists.count > 1 {
+                            Button(isMultiSelectMode ? "Single Tap" : "Select Multiple") {
+                                Haptics.selection()
+                                withAnimation(.snappy) {
+                                    isMultiSelectMode.toggle()
+                                    selectedPlaylistIds.removeAll()
+                                }
+                            }
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(AuricTheme.appleMusicRed)
+                            .textCase(nil)
                         }
                     }
                 }
             }
-            .navigationTitle("Add to Playlist")
+            .navigationTitle("Add to a Playlist")
             .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $searchText, prompt: "Find a Playlist")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
+                }
+                if isMultiSelectMode {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Add (\(selectedPlaylistIds.count))") {
+                            appState.addTrack(track.id, toPlaylists: Array(selectedPlaylistIds))
+                            dismiss()
+                        }
+                        .fontWeight(.semibold)
+                        .disabled(selectedPlaylistIds.isEmpty)
+                    }
                 }
             }
         }
         .presentationDetents([.medium, .large])
         .auricSheetPresentation()
+    }
+
+    private func createAndAddPlaylist() {
+        let trimmed = newPlaylistName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        _ = appState.createPlaylist(name: trimmed, details: nil, initialTrackIds: [track.id])
+        dismiss()
     }
 }

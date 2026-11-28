@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftUI
 
 struct PlaylistsListView: View {
@@ -7,6 +8,9 @@ struct PlaylistsListView: View {
     @State private var showM3UPicker = false
     @State private var newName = ""
     @State private var newDetails = ""
+    @State private var newArtworkKey: String?
+    @State private var selectedPhotoItem: PhotosPickerItem?
+    @State private var playlistPendingDeletion: PlaylistWithTracks?
 
     var body: some View {
         List {
@@ -17,6 +21,9 @@ struct PlaylistsListView: View {
                     Text("Create a playlist or import an .m3u / .m3u8 playlist from Files.")
                 } actions: {
                     Button {
+                        newName = ""
+                        newDetails = ""
+                        newArtworkKey = nil
                         showCreateSheet = true
                     } label: {
                         Text("New Playlist")
@@ -44,16 +51,41 @@ struct PlaylistsListView: View {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(pl.playlist.name)
                                     .font(.body.weight(.medium))
-                                Text("\(pl.tracks.count) songs · \(Formatters.formatDuration(pl.totalDuration))")
+                                Text("\(pl.tracks.count) \(pl.tracks.count == 1 ? "song" : "songs") · \(Formatters.formatDuration(pl.totalDuration))")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
                         }
                         .padding(.vertical, 3)
                     }
+                    .contextMenu {
+                        if let first = pl.tracks.first(where: { $0.isSupported }) {
+                            Button {
+                                Haptics.mediumImpact()
+                                appState.audioEngine.play(track: first, inQueue: pl.tracks)
+                            } label: {
+                                Label("Play", systemImage: "play.fill")
+                            }
+
+                            Button {
+                                Haptics.mediumImpact()
+                                appState.audioEngine.playShuffled(tracks: pl.tracks)
+                            } label: {
+                                Label("Shuffle", systemImage: "shuffle")
+                            }
+
+                            Divider()
+                        }
+
+                        Button(role: .destructive) {
+                            playlistPendingDeletion = pl
+                        } label: {
+                            Label("Delete Playlist...", systemImage: "trash")
+                        }
+                    }
                     .swipeActions(edge: .trailing) {
                         Button(role: .destructive) {
-                            appState.deletePlaylist(id: pl.id)
+                            playlistPendingDeletion = pl
                         } label: {
                             Label("Delete", systemImage: "trash")
                         }
@@ -63,12 +95,33 @@ struct PlaylistsListView: View {
         }
         .listStyle(.plain)
         .navigationTitle("Playlists")
+        .confirmationDialog(
+            "Delete \"\(playlistPendingDeletion?.playlist.name ?? "Playlist")\"?",
+            isPresented: Binding(
+                get: { playlistPendingDeletion != nil },
+                set: { if !$0 { playlistPendingDeletion = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Delete Playlist", role: .destructive) {
+                if let pl = playlistPendingDeletion {
+                    appState.deletePlaylist(id: pl.id)
+                }
+                playlistPendingDeletion = nil
+            }
+            Button("Cancel", role: .cancel) {
+                playlistPendingDeletion = nil
+            }
+        } message: {
+            Text("Removing this playlist will not delete any songs from your library.")
+        }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button {
                         newName = ""
                         newDetails = ""
+                        newArtworkKey = nil
                         showCreateSheet = true
                     } label: {
                         Label("New Playlist", systemImage: "music.note.list")
@@ -97,6 +150,30 @@ struct PlaylistsListView: View {
             NavigationStack {
                 Form {
                     Section {
+                        HStack(spacing: 14) {
+                            PlaylistMosaicCoverView(
+                                artworkKeys: newArtworkKey.map { [$0] } ?? [],
+                                cornerRadius: 12,
+                                isSmartPlaylist: false
+                            )
+                            .frame(width: 68, height: 68)
+
+                            VStack(alignment: .leading, spacing: 6) {
+                                PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
+                                    Label("Choose Cover Image...", systemImage: "photo.on.rectangle")
+                                        .font(.subheadline.weight(.medium))
+                                }
+
+                                if newArtworkKey != nil {
+                                    Button("Remove Image", role: .destructive) {
+                                        newArtworkKey = nil
+                                    }
+                                    .font(.caption)
+                                }
+                            }
+                        }
+                        .padding(.vertical, 4)
+
                         TextField("Playlist Title", text: $newName)
                         TextField("Description (optional)", text: $newDetails)
                     }
@@ -111,14 +188,27 @@ struct PlaylistsListView: View {
                         Button("Create") {
                             let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
                             guard !trimmed.isEmpty else { return }
-                            appState.createPlaylist(
+                            _ = appState.createPlaylist(
                                 name: trimmed,
-                                details: newDetails.isEmpty ? nil : newDetails
+                                details: newDetails.isEmpty ? nil : newDetails,
+                                customArtworkKey: newArtworkKey
                             )
                             showCreateSheet = false
                         }
                         .fontWeight(.semibold)
                         .disabled(newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+                .onChange(of: selectedPhotoItem) { _, newItem in
+                    guard let newItem else { return }
+                    Task {
+                        if let data = try? await newItem.loadTransferable(type: Data.self),
+                           let key = await ArtworkCache.shared.storeArtworkData(data) {
+                            await MainActor.run {
+                                newArtworkKey = key
+                                Haptics.success()
+                            }
+                        }
                     }
                 }
             }
@@ -222,15 +312,30 @@ struct SmartPlaylistEditorSheet: View {
 struct PlaylistDetailView: View {
     let playlistId: Int64
     @Bindable var appState: AppState
+    @Environment(\.dismiss) private var dismiss
 
     @State private var showEditHeaderSheet = false
     @State private var showEditSmartSheet = false
     @State private var showAddTracksSheet = false
+    @State private var showDeletePlaylistConfirmation = false
     @State private var editedName = ""
     @State private var editedDetails = ""
+    @State private var editedArtworkKey: String?
+    @State private var selectedPhotoItem: PhotosPickerItem?
+    @State private var addTracksSearchText = ""
 
     private var currentPlaylist: PlaylistWithTracks? {
         appState.playlists.first(where: { $0.id == playlistId })
+    }
+
+    private var filteredCandidateTracks: [EffectiveTrack] {
+        let trimmed = addTracksSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return appState.tracks }
+        return appState.tracks.filter {
+            $0.title.localizedCaseInsensitiveContains(trimmed) ||
+            $0.artist.localizedCaseInsensitiveContains(trimmed) ||
+            $0.album.localizedCaseInsensitiveContains(trimmed)
+        }
     }
 
     var body: some View {
@@ -264,16 +369,32 @@ struct PlaylistDetailView: View {
                                 .foregroundStyle(.secondary)
                         }
 
-                        AuricPlayShuffleBar(
-                            onPlay: {
-                                if let first = pl.tracks.first(where: { $0.isSupported }) {
-                                    appState.audioEngine.play(track: first, inQueue: pl.tracks)
+                        if !pl.tracks.isEmpty {
+                            AuricPlayShuffleBar(
+                                onPlay: {
+                                    if let first = pl.tracks.first(where: { $0.isSupported }) {
+                                        appState.audioEngine.play(track: first, inQueue: pl.tracks)
+                                    }
+                                },
+                                onShuffle: {
+                                    appState.audioEngine.playShuffled(tracks: pl.tracks)
                                 }
-                            },
-                            onShuffle: {
-                                appState.audioEngine.playShuffled(tracks: pl.tracks)
+                            )
+                        } else if !pl.playlist.isSmart {
+                            Button {
+                                Haptics.lightImpact()
+                                addTracksSearchText = ""
+                                showAddTracksSheet = true
+                            } label: {
+                                Label("Add Songs", systemImage: "plus.circle.fill")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 22)
+                                    .padding(.vertical, 10)
+                                    .background(AuricTheme.appleMusicRed, in: Capsule())
                             }
-                        )
+                            .buttonStyle(ScaleTouchButtonStyle())
+                        }
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 8)
@@ -288,7 +409,14 @@ struct PlaylistDetailView: View {
                         }
                     } else {
                         ForEach(pl.tracks) { track in
-                            TrackRowView(track: track, appState: appState, queueContext: pl.tracks)
+                            TrackRowView(
+                                track: track,
+                                appState: appState,
+                                queueContext: pl.tracks,
+                                onRemoveFromPlaylist: {
+                                    appState.removeTrack(track.id, fromPlaylist: pl.id)
+                                }
+                            )
                         }
                         .onMove { source, destination in
                             var ids = pl.tracks.map { $0.id }
@@ -298,14 +426,24 @@ struct PlaylistDetailView: View {
                             }
                             let dest = min(ids.count, max(0, destination - source.filter { $0 < destination }.count))
                             ids.insert(contentsOf: moving, at: dest)
-                            appState.replacePlaylistTracks(playlistId: pl.id, orderedTrackIds: ids)
+                            Haptics.selection()
+                            appState.replacePlaylistTracks(
+                                playlistId: pl.id,
+                                orderedTrackIds: ids,
+                                toastMessage: "Playlist Order Updated"
+                            )
                         }
                         .onDelete { offsets in
                             var ids = pl.tracks.map { $0.id }
                             for i in offsets.sorted(by: >) where i < ids.count {
                                 ids.remove(at: i)
                             }
-                            appState.replacePlaylistTracks(playlistId: pl.id, orderedTrackIds: ids)
+                            Haptics.selection()
+                            appState.replacePlaylistTracks(
+                                playlistId: pl.id,
+                                orderedTrackIds: ids,
+                                toastMessage: "Removed from Playlist"
+                            )
                         }
                     }
                 }
@@ -331,18 +469,35 @@ struct PlaylistDetailView: View {
             }
         }
         .navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog(
+            "Delete \"\(currentPlaylist?.playlist.name ?? "Playlist")\"?",
+            isPresented: $showDeletePlaylistConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("Delete Playlist", role: .destructive) {
+                appState.deletePlaylist(id: playlistId)
+                dismiss()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Removing this playlist will not delete any songs from your library.")
+        }
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if let pl = currentPlaylist {
                     if !pl.playlist.isSmart {
-                        EditButton()
+                        if !pl.tracks.isEmpty {
+                            EditButton()
+                        }
 
                         Button {
+                            addTracksSearchText = ""
                             showAddTracksSheet = true
                         } label: {
                             Image(systemName: "plus")
                                 .fontWeight(.semibold)
                         }
+                        .accessibilityLabel("Add Songs to Playlist")
                     }
 
                     Menu {
@@ -350,15 +505,33 @@ struct PlaylistDetailView: View {
                             Button {
                                 showEditSmartSheet = true
                             } label: {
-                                Label("Edit Rules", systemImage: "sparkles")
+                                Label("Edit Smart Rules", systemImage: "sparkles")
                             }
                         } else {
                             Button {
                                 editedName = pl.playlist.name
                                 editedDetails = pl.playlist.details ?? ""
+                                editedArtworkKey = pl.playlist.customArtworkKey
                                 showEditHeaderSheet = true
                             } label: {
-                                Label("Edit Playlist", systemImage: "pencil")
+                                Label("Edit Playlist & Cover", systemImage: "pencil")
+                            }
+
+                            Button {
+                                addTracksSearchText = ""
+                                showAddTracksSheet = true
+                            } label: {
+                                Label("Add Songs...", systemImage: "plus")
+                            }
+                        }
+
+                        if !pl.tracks.isEmpty {
+                            Button {
+                                for track in pl.tracks.reversed() where track.isSupported {
+                                    appState.audioEngine.playNext(track)
+                                }
+                            } label: {
+                                Label("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward")
                             }
                         }
 
@@ -366,7 +539,15 @@ struct PlaylistDetailView: View {
                             item: M3UPlaylistCodec.exportM3U8(playlistName: pl.playlist.name, tracks: pl.tracks),
                             preview: SharePreview("\(pl.playlist.name).m3u8")
                         ) {
-                            Label("Export Playlist", systemImage: "square.and.arrow.up")
+                            Label("Export Playlist (.m3u8)", systemImage: "square.and.arrow.up")
+                        }
+
+                        Divider()
+
+                        Button(role: .destructive) {
+                            showDeletePlaylistConfirmation = true
+                        } label: {
+                            Label("Delete Playlist...", systemImage: "trash")
                         }
                     } label: {
                         Image(systemName: "ellipsis")
@@ -378,8 +559,34 @@ struct PlaylistDetailView: View {
         .sheet(isPresented: $showEditHeaderSheet) {
             NavigationStack {
                 Form {
-                    TextField("Playlist Title", text: $editedName)
-                    TextField("Description", text: $editedDetails)
+                    Section("Cover & Title") {
+                        HStack(spacing: 14) {
+                            PlaylistMosaicCoverView(
+                                artworkKeys: editedArtworkKey.map { [$0] } ?? (currentPlaylist?.artworkKeys ?? []),
+                                cornerRadius: 12,
+                                isSmartPlaylist: false
+                            )
+                            .frame(width: 72, height: 72)
+
+                            VStack(alignment: .leading, spacing: 6) {
+                                PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
+                                    Label("Choose Cover Image...", systemImage: "photo.on.rectangle")
+                                        .font(.subheadline.weight(.medium))
+                                }
+
+                                if editedArtworkKey != nil {
+                                    Button("Use Automatic Mosaic Cover", role: .destructive) {
+                                        editedArtworkKey = nil
+                                    }
+                                    .font(.caption)
+                                }
+                            }
+                        }
+                        .padding(.vertical, 4)
+
+                        TextField("Playlist Title", text: $editedName)
+                        TextField("Description (optional)", text: $editedDetails)
+                    }
                 }
                 .navigationTitle("Edit Playlist")
                 .navigationBarTitleDisplayMode(.inline)
@@ -389,12 +596,29 @@ struct PlaylistDetailView: View {
                     }
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Save") {
+                            let trimmed = editedName.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !trimmed.isEmpty else { return }
                             appState.updatePlaylist(
                                 id: playlistId,
-                                name: editedName,
-                                details: editedDetails.isEmpty ? nil : editedDetails
+                                name: trimmed,
+                                details: editedDetails.isEmpty ? nil : editedDetails,
+                                customArtworkKey: editedArtworkKey
                             )
                             showEditHeaderSheet = false
+                        }
+                        .fontWeight(.semibold)
+                        .disabled(editedName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+                .onChange(of: selectedPhotoItem) { _, newItem in
+                    guard let newItem else { return }
+                    Task {
+                        if let data = try? await newItem.loadTransferable(type: Data.self),
+                           let key = await ArtworkCache.shared.storeArtworkData(data) {
+                            await MainActor.run {
+                                editedArtworkKey = key
+                                Haptics.success()
+                            }
                         }
                     }
                 }
@@ -408,23 +632,36 @@ struct PlaylistDetailView: View {
             }
         }
         .sheet(isPresented: $showAddTracksSheet) {
+            let existingIds = Set(currentPlaylist?.tracks.map(\.id) ?? [])
             NavigationStack {
-                List(appState.tracks) { track in
+                List(filteredCandidateTracks) { track in
+                    let isAlreadyInPlaylist = existingIds.contains(track.id)
                     Button {
-                        appState.addTrack(track.id, toPlaylist: playlistId)
+                        if isAlreadyInPlaylist {
+                            appState.removeTrack(track.id, fromPlaylist: playlistId)
+                        } else {
+                            appState.addTrack(track.id, toPlaylist: playlistId)
+                        }
                     } label: {
-                        HStack {
+                        HStack(spacing: 12) {
                             ArtworkImageView(artworkKey: track.artworkKey, cornerRadius: 6)
-                                .frame(width: 40, height: 40)
-                            VStack(alignment: .leading) {
+                                .frame(width: 44, height: 44)
+
+                            VStack(alignment: .leading, spacing: 2) {
                                 Text(track.title)
                                     .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
                                 Text(track.artist)
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
+                                    .lineLimit(1)
                             }
+
                             Spacer()
-                            Image(systemName: "plus.circle")
+
+                            Image(systemName: isAlreadyInPlaylist ? "checkmark.circle.fill" : "plus.circle")
+                                .font(.system(size: 20))
                                 .foregroundStyle(AuricTheme.appleMusicRed)
                         }
                     }
@@ -432,9 +669,11 @@ struct PlaylistDetailView: View {
                 }
                 .navigationTitle("Add Songs")
                 .navigationBarTitleDisplayMode(.inline)
+                .searchable(text: $addTracksSearchText, prompt: "Search Songs, Artists, or Albums")
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Done") { showAddTracksSheet = false }
+                            .fontWeight(.semibold)
                     }
                 }
             }

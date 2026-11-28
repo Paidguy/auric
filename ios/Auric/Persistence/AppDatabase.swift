@@ -25,6 +25,10 @@ struct PlaylistWithTracks: Identifiable, Hashable, Sendable {
     var artworkKeys: [String] {
         var seen = Set<String>()
         var result: [String] = []
+        if let customKey = playlist.customArtworkKey, !customKey.isEmpty {
+            seen.insert(customKey)
+            result.append(customKey)
+        }
         for t in tracks {
             if let key = t.artworkKey, !key.isEmpty, !seen.contains(key) {
                 seen.insert(key)
@@ -263,6 +267,15 @@ final class AppDatabase: Sendable {
             }
         }
 
+        migrator.registerMigration("v2_playlist_custom_artwork") { db in
+            let columns = try db.columns(in: "playlists").map(\.name)
+            if !columns.contains("customArtworkKey") {
+                try db.alter(table: "playlists") { t in
+                    t.add(column: "customArtworkKey", .text)
+                }
+            }
+        }
+
         return migrator
     }
 
@@ -479,7 +492,12 @@ final class AppDatabase: Sendable {
     }
 
     @discardableResult
-    func createPlaylist(name: String, details: String? = nil, initialTrackIds: [Int64] = []) throws -> PlaylistRecord {
+    func createPlaylist(
+        name: String,
+        details: String? = nil,
+        customArtworkKey: String? = nil,
+        initialTrackIds: [Int64] = []
+    ) throws -> PlaylistRecord {
         try dbWriter.write { db in
             let now = Date()
             var pl = PlaylistRecord(
@@ -488,20 +506,24 @@ final class AppDatabase: Sendable {
                 details: details,
                 isSmart: false,
                 smartRulesJSON: nil,
+                customArtworkKey: customArtworkKey,
                 createdAt: now,
                 updatedAt: now
             )
             try pl.insert(db)
             if let pid = pl.id {
-                for (index, tid) in initialTrackIds.enumerated() {
+                var seen = Set<Int64>()
+                var pos = 0
+                for tid in initialTrackIds where seen.insert(tid).inserted {
                     var item = PlaylistItemRecord(
                         id: nil,
                         playlistId: pid,
                         trackId: tid,
-                        position: index,
+                        position: pos,
                         addedAt: now
                     )
                     try item.insert(db)
+                    pos += 1
                 }
             }
             return pl
@@ -518,6 +540,7 @@ final class AppDatabase: Sendable {
                 details: details ?? rules.summaryDescription,
                 isSmart: true,
                 smartRulesJSON: rules.encodeToJSON(),
+                customArtworkKey: nil,
                 createdAt: now,
                 updatedAt: now
             )
@@ -535,11 +558,11 @@ final class AppDatabase: Sendable {
         }
     }
 
-    func updatePlaylist(id: Int64, name: String, details: String?) throws {
+    func updatePlaylist(id: Int64, name: String, details: String?, customArtworkKey: String? = nil) throws {
         try dbWriter.write { db in
             try db.execute(
-                sql: "UPDATE playlists SET name = ?, details = ?, updatedAt = ? WHERE id = ?",
-                arguments: [name, details, Date(), id]
+                sql: "UPDATE playlists SET name = ?, details = ?, customArtworkKey = ?, updatedAt = ? WHERE id = ?",
+                arguments: [name, details, customArtworkKey, Date(), id]
             )
         }
     }
@@ -550,8 +573,19 @@ final class AppDatabase: Sendable {
         }
     }
 
-    func addTrack(_ trackId: Int64, toPlaylist playlistId: Int64) throws {
+    /// Adds a track to a playlist if not already present. Returns `true` if inserted, `false` if duplicate.
+    @discardableResult
+    func addTrack(_ trackId: Int64, toPlaylist playlistId: Int64) throws -> Bool {
         try dbWriter.write { db in
+            let alreadyExists = try Int.fetchOne(
+                db,
+                sql: "SELECT COUNT(*) FROM playlist_items WHERE playlistId = ? AND trackId = ?",
+                arguments: [playlistId, trackId]
+            ) ?? 0
+            if alreadyExists > 0 {
+                return false
+            }
+
             let maxPos = try Int.fetchOne(
                 db,
                 sql: "SELECT COALESCE(MAX(position), -1) FROM playlist_items WHERE playlistId = ?",
@@ -569,6 +603,20 @@ final class AppDatabase: Sendable {
             try db.execute(
                 sql: "UPDATE playlists SET updatedAt = ? WHERE id = ?",
                 arguments: [now, playlistId]
+            )
+            return true
+        }
+    }
+
+    func removeTrack(_ trackId: Int64, fromPlaylist playlistId: Int64) throws {
+        try dbWriter.write { db in
+            try db.execute(
+                sql: "DELETE FROM playlist_items WHERE playlistId = ? AND trackId = ?",
+                arguments: [playlistId, trackId]
+            )
+            try db.execute(
+                sql: "UPDATE playlists SET updatedAt = ? WHERE id = ?",
+                arguments: [Date(), playlistId]
             )
         }
     }
@@ -595,6 +643,13 @@ final class AppDatabase: Sendable {
     }
 
     // MARK: - Playback History & Local Listening Recap
+
+    func clearPlayHistory() throws {
+        try dbWriter.write { db in
+            try db.execute(sql: "DELETE FROM play_history")
+            try db.execute(sql: "UPDATE tracks SET lastPlayedAt = NULL, playCount = 0")
+        }
+    }
 
     func recordPlayback(trackId: Int64, listenedSeconds: Double, wasBitPerfect: Bool) throws {
         try dbWriter.write { db in

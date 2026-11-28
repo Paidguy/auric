@@ -315,6 +315,7 @@ struct RecentlyAddedBrowserView: View {
 
 struct RecentlyPlayedBrowserView: View {
     @Bindable var appState: AppState
+    @State private var showClearHistoryConfirmation = false
 
     var body: some View {
         List {
@@ -325,6 +326,21 @@ struct RecentlyPlayedBrowserView: View {
                     description: Text("Songs you listen to will appear here.")
                 )
             } else {
+                Section {
+                    AuricPlayShuffleBar(
+                        onPlay: {
+                            if let first = appState.recentlyPlayedTracks.first(where: { $0.isSupported }) {
+                                appState.audioEngine.play(track: first, inQueue: appState.recentlyPlayedTracks)
+                            }
+                        },
+                        onShuffle: {
+                            appState.audioEngine.playShuffled(tracks: appState.recentlyPlayedTracks)
+                        }
+                    )
+                    .padding(.vertical, 4)
+                    .listRowSeparator(.hidden)
+                }
+
                 ForEach(appState.recentlyPlayedTracks) { track in
                     TrackRowView(track: track, appState: appState, queueContext: appState.recentlyPlayedTracks)
                 }
@@ -332,6 +348,28 @@ struct RecentlyPlayedBrowserView: View {
         }
         .listStyle(.plain)
         .navigationTitle("Recently Played")
+        .toolbar {
+            if !appState.recentlyPlayedTracks.isEmpty {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Clear") {
+                        showClearHistoryConfirmation = true
+                    }
+                    .foregroundStyle(AuricTheme.appleMusicRed)
+                }
+            }
+        }
+        .confirmationDialog(
+            "Clear Listening History?",
+            isPresented: $showClearHistoryConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("Clear History", role: .destructive) {
+                appState.clearListeningHistory()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This clears your recently played list and resets local play counts.")
+        }
     }
 }
 
@@ -600,15 +638,41 @@ struct GenresBrowserView: View {
 struct FoldersBrowserView: View {
     @Bindable var appState: AppState
     @State private var showPicker = false
+    @State private var folderPendingRemoval: LibraryFolderRecord?
 
     var body: some View {
         List {
             Section {
                 ForEach(appState.folders) { folder in
+                    let folderTracks = appState.tracks.filter { $0.raw.folderId == folder.id }
                     NavigationLink {
-                        let folderTracks = appState.tracks.filter { $0.raw.folderId == folder.id }
-                        List(folderTracks) { track in
-                            TrackRowView(track: track, appState: appState, queueContext: folderTracks)
+                        List {
+                            if folderTracks.isEmpty {
+                                ContentUnavailableView(
+                                    "No Songs in Folder",
+                                    systemImage: "folder",
+                                    description: Text("Add audio files to this folder and rescan your library.")
+                                )
+                            } else {
+                                Section {
+                                    AuricPlayShuffleBar(
+                                        onPlay: {
+                                            if let first = folderTracks.first(where: { $0.isSupported }) {
+                                                appState.audioEngine.play(track: first, inQueue: folderTracks)
+                                            }
+                                        },
+                                        onShuffle: {
+                                            appState.audioEngine.playShuffled(tracks: folderTracks)
+                                        }
+                                    )
+                                    .padding(.vertical, 4)
+                                    .listRowSeparator(.hidden)
+                                }
+
+                                ForEach(folderTracks) { track in
+                                    TrackRowView(track: track, appState: appState, queueContext: folderTracks)
+                                }
+                            }
                         }
                         .listStyle(.plain)
                         .navigationTitle(folder.displayName)
@@ -622,13 +686,44 @@ struct FoldersBrowserView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(folder.displayName)
                                     .font(.body.weight(.medium))
-                                Text(folder.isBuiltInDocuments ? "On My iPhone › Auric" : (folder.isAvailable ? folder.relativePathHint : "Disconnected folder"))
+                                Text(folder.isBuiltInDocuments ? "On My iPhone › Auric · \(folderTracks.count) songs" : (folder.isAvailable ? "\(folderTracks.count) songs · \(folder.relativePathHint)" : "Disconnected folder"))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
                             }
                         }
                         .padding(.vertical, 2)
+                    }
+                    .swipeActions(edge: .trailing) {
+                        if !folder.isBuiltInDocuments {
+                            Button(role: .destructive) {
+                                folderPendingRemoval = folder
+                            } label: {
+                                Label("Unlink", systemImage: "trash")
+                            }
+                        }
+                    }
+                    .contextMenu {
+                        if let first = folderTracks.first(where: { $0.isSupported }) {
+                            Button {
+                                appState.audioEngine.play(track: first, inQueue: folderTracks)
+                            } label: {
+                                Label("Play Folder", systemImage: "play.fill")
+                            }
+                            Button {
+                                appState.audioEngine.playShuffled(tracks: folderTracks)
+                            } label: {
+                                Label("Shuffle Folder", systemImage: "shuffle")
+                            }
+                        }
+                        if !folder.isBuiltInDocuments {
+                            Divider()
+                            Button(role: .destructive) {
+                                folderPendingRemoval = folder
+                            } label: {
+                                Label("Remove Linked Folder...", systemImage: "trash")
+                            }
+                        }
                     }
                 }
             } footer: {
@@ -637,6 +732,26 @@ struct FoldersBrowserView: View {
         }
         .listStyle(.insetGrouped)
         .navigationTitle("Folders")
+        .confirmationDialog(
+            "Remove \"\(folderPendingRemoval?.displayName ?? "Folder")\"?",
+            isPresented: Binding(
+                get: { folderPendingRemoval != nil },
+                set: { if !$0 { folderPendingRemoval = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Remove Folder from Library", role: .destructive) {
+                if let fid = folderPendingRemoval?.id {
+                    appState.removeFolder(id: fid)
+                }
+                folderPendingRemoval = nil
+            }
+            Button("Cancel", role: .cancel) {
+                folderPendingRemoval = nil
+            }
+        } message: {
+            Text("Unlinking this folder removes its songs from your Auric library without deleting any files from your device.")
+        }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
@@ -921,14 +1036,20 @@ struct TrackRowView: View {
     @Bindable var appState: AppState
     let queueContext: [EffectiveTrack]
     var albumTrackNumber: Int? = nil
+    var onRemoveFromPlaylist: (() -> Void)? = nil
 
     @State private var showInfoSheet = false
     @State private var showAddToPlaylistSheet = false
+    @State private var showDeleteConfirmation = false
     @State private var navigateToAlbum: AlbumRecord?
     @State private var navigateToArtist: ArtistRecord?
 
     private var isCurrentTrack: Bool {
         appState.audioEngine.currentTrack?.id == track.id
+    }
+
+    private var isStoredInAppDocuments: Bool {
+        appState.isTrackStoredInAppDocuments(track)
     }
 
     var body: some View {
@@ -1021,6 +1142,27 @@ struct TrackRowView: View {
         .contextMenu {
             trackMenuActions
         }
+        .confirmationDialog(
+            "Remove \"\(track.title)\"?",
+            isPresented: $showDeleteConfirmation,
+            titleVisibility: .visible
+        ) {
+            if isStoredInAppDocuments {
+                Button("Delete File & Remove from Library", role: .destructive) {
+                    appState.removeTrackFromLibrary(track, deleteLocalFileIfInAppDocuments: true)
+                }
+            }
+            Button("Remove from Library Index", role: .destructive) {
+                appState.removeTrackFromLibrary(track, deleteLocalFileIfInAppDocuments: false)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            if isStoredInAppDocuments {
+                Text("This song is stored in On My iPhone › Auric. You can delete the local audio file or remove it from your library index.")
+            } else {
+                Text("This removes the song from your Auric library without deleting the file from its external folder.")
+            }
+        }
         .sheet(isPresented: $showInfoSheet) {
             TrackInfoSheetView(track: track, appState: appState)
         }
@@ -1094,6 +1236,22 @@ struct TrackRowView: View {
             ShareLink(item: fileURL) {
                 Label("Share Song", systemImage: "square.and.arrow.up")
             }
+        }
+
+        Divider()
+
+        if let onRemoveFromPlaylist {
+            Button(role: .destructive) {
+                onRemoveFromPlaylist()
+            } label: {
+                Label("Remove from Playlist", systemImage: "minus.circle")
+            }
+        }
+
+        Button(role: .destructive) {
+            showDeleteConfirmation = true
+        } label: {
+            Label("Remove from Library...", systemImage: "trash")
         }
     }
 }

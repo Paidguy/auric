@@ -2,11 +2,31 @@ import Foundation
 import Observation
 import SwiftUI
 
-struct AuricToast: Equatable, Identifiable {
+struct AuricToast: Identifiable, Equatable {
     let id = UUID()
     let message: String
     let systemImage: String
     let isError: Bool
+    let undoTitle: String?
+    let undoAction: (@MainActor () -> Void)?
+
+    init(
+        message: String,
+        systemImage: String,
+        isError: Bool = false,
+        undoTitle: String? = nil,
+        undoAction: (@MainActor () -> Void)? = nil
+    ) {
+        self.message = message
+        self.systemImage = systemImage
+        self.isError = isError
+        self.undoTitle = undoTitle
+        self.undoAction = undoAction
+    }
+
+    static func == (lhs: AuricToast, rhs: AuricToast) -> Bool {
+        lhs.id == rhs.id && lhs.message == rhs.message && lhs.isError == rhs.isError
+    }
 }
 
 enum HomeScreenSection: String, CaseIterable, Identifiable, Codable, Sendable {
@@ -342,13 +362,26 @@ final class AppState {
         bootstrap()
     }
 
-    func showToast(_ message: String, systemImage: String, isError: Bool = false) {
+    func showToast(
+        _ message: String,
+        systemImage: String,
+        isError: Bool = false,
+        undoTitle: String? = nil,
+        undoAction: (@MainActor () -> Void)? = nil
+    ) {
         toastDismissTask?.cancel()
         withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) {
-            activeToast = AuricToast(message: message, systemImage: systemImage, isError: isError)
+            activeToast = AuricToast(
+                message: message,
+                systemImage: systemImage,
+                isError: isError,
+                undoTitle: undoTitle,
+                undoAction: undoAction
+            )
         }
+        let durationNs: UInt64 = (isError || undoAction != nil) ? 3_800_000_000 : 2_200_000_000
         toastDismissTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: isError ? 3_600_000_000 : 2_100_000_000)
+            try? await Task.sleep(nanoseconds: durationNs)
             guard !Task.isCancelled else { return }
             withAnimation(.spring(response: 0.3, dampingFraction: 0.88)) {
                 self?.activeToast = nil
@@ -397,10 +430,12 @@ final class AppState {
         do {
             let folder = try bookmarkManager.addExternalFolder(url: url)
             reloadFromDatabase()
+            Haptics.success()
             showToast("Added \"\(folder.displayName)\"", systemImage: "folder.badge.plus")
             rescanAllFolders()
         } catch {
             AppLogger.library.error("Failed to add external folder: \(error.localizedDescription, privacy: .public)")
+            Haptics.error()
             showToast("Could not access folder", systemImage: "exclamationmark.triangle.fill", isError: true)
         }
     }
@@ -409,9 +444,11 @@ final class AppState {
         do {
             try bookmarkManager.removeFolder(id: id)
             reloadFromDatabase()
+            Haptics.selection()
             showToast("Folder Removed", systemImage: "folder.badge.minus")
         } catch {
             AppLogger.library.error("Failed to remove folder: \(error.localizedDescription, privacy: .public)")
+            Haptics.error()
             showToast("Could not remove folder", systemImage: "exclamationmark.triangle.fill", isError: true)
         }
     }
@@ -439,24 +476,44 @@ final class AppState {
                 if !progress.isScanning {
                     self.reloadFromDatabase()
                     self.audioEngine.restorePersistedQueue(from: self.tracks)
+                    if progress.updatedTracks > 0 {
+                        self.showToast(
+                            "Indexed \(progress.updatedTracks) \(progress.updatedTracks == 1 ? "Song" : "Songs")",
+                            systemImage: "checkmark.circle.fill"
+                        )
+                    }
                 }
             }
         }
     }
 
-    // MARK: - Favorites & Metadata Overrides
+    // MARK: - Favorites, Metadata Overrides & Library Removal
 
     func toggleFavorite(for track: EffectiveTrack) {
         guard let tid = track.raw.id else { return }
-        if let newFav = try? database.toggleFavorite(trackId: tid) {
+        do {
+            let newFav = try database.toggleFavorite(trackId: tid)
             if let idx = tracks.firstIndex(where: { $0.id == tid }) {
                 tracks[idx].isFavorite = newFav
             }
             if audioEngine.currentTrack?.id == tid {
                 audioEngine.currentTrack?.isFavorite = newFav
             }
+            for qIdx in audioEngine.queue.indices where audioEngine.queue[qIdx].id == tid {
+                audioEngine.queue[qIdx].isFavorite = newFav
+            }
+            for hIdx in audioEngine.history.indices where audioEngine.history[hIdx].id == tid {
+                audioEngine.history[hIdx].isFavorite = newFav
+            }
             playlists = (try? database.fetchPlaylistsWithTracks()) ?? playlists
-            showToast(newFav ? "Favorited" : "Removed from Favorites", systemImage: newFav ? "star.fill" : "star.slash")
+            Haptics.lightImpact()
+            showToast(
+                newFav ? "Favorited" : "Removed from Favorites",
+                systemImage: newFav ? "star.fill" : "star.slash"
+            )
+        } catch {
+            Haptics.error()
+            showToast("Could not update favorite", systemImage: "exclamationmark.triangle.fill", isError: true)
         }
     }
 
@@ -469,8 +526,18 @@ final class AppState {
                let updated = tracks.first(where: { $0.id == currentId }) {
                 audioEngine.currentTrack = updated
             }
+            for qIdx in audioEngine.queue.indices {
+                let qId = audioEngine.queue[qIdx].id
+                if let updated = tracks.first(where: { $0.id == qId }) {
+                    audioEngine.queue[qIdx] = updated
+                }
+            }
+            Haptics.success()
+            showToast("Song Info Updated", systemImage: "checkmark.circle.fill")
         } catch {
             AppLogger.database.error("Failed to save metadata override: \(error.localizedDescription, privacy: .public)")
+            Haptics.error()
+            showToast("Could not save song info", systemImage: "exclamationmark.triangle.fill", isError: true)
         }
     }
 
@@ -483,47 +550,279 @@ final class AppState {
                let updated = tracks.first(where: { $0.id == currentId }) {
                 audioEngine.currentTrack = updated
             }
+            for qIdx in audioEngine.queue.indices {
+                let qId = audioEngine.queue[qIdx].id
+                if let updated = tracks.first(where: { $0.id == qId }) {
+                    audioEngine.queue[qIdx] = updated
+                }
+            }
+            Haptics.selection()
+            showToast("Restored Original Tags", systemImage: "arrow.counterclockwise")
         } catch {
             AppLogger.database.error("Failed to reset metadata override: \(error.localizedDescription, privacy: .public)")
+            Haptics.error()
+            showToast("Could not reset song tags", systemImage: "exclamationmark.triangle.fill", isError: true)
+        }
+    }
+
+    /// Returns true if the track resides inside the app's own Documents directory ("On My iPhone › Auric") and can be deleted from disk.
+    func isTrackStoredInAppDocuments(_ track: EffectiveTrack) -> Bool {
+        if let folderId = track.raw.folderId,
+           let folder = folders.first(where: { $0.id == folderId }) {
+            return folder.isBuiltInDocuments
+        }
+        guard let docsURL = try? FileManager.default.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: false) else {
+            return false
+        }
+        return track.raw.absolutePathBookmarkHint.hasPrefix(docsURL.path)
+    }
+
+    /// Removes a track from the Auric library database, and optionally deletes the local file if stored in On My iPhone › Auric.
+    func removeTrackFromLibrary(_ track: EffectiveTrack, deleteLocalFileIfInAppDocuments: Bool) {
+        let tid = track.id
+        if deleteLocalFileIfInAppDocuments && isTrackStoredInAppDocuments(track) {
+            if let resolvedURL = bookmarkManager.resolveTrackURL(for: track.raw),
+               FileManager.default.fileExists(atPath: resolvedURL.path) {
+                do {
+                    try FileManager.default.removeItem(at: resolvedURL)
+                } catch {
+                    AppLogger.library.error("Failed to remove local file \(resolvedURL.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                    Haptics.error()
+                    showToast("Could not delete audio file", systemImage: "exclamationmark.triangle.fill", isError: true)
+                    return
+                }
+            }
+        }
+
+        do {
+            // Remove from active playback queue if present
+            let queueOffsets = IndexSet(
+                audioEngine.queue.enumerated().compactMap { idx, item in item.id == tid ? idx : nil }
+            )
+            if !queueOffsets.isEmpty {
+                audioEngine.removeFromQueue(at: queueOffsets)
+            }
+            audioEngine.history.removeAll { $0.id == tid }
+
+            try database.deleteTrackRecord(trackId: tid)
+            reloadFromDatabase()
+            Haptics.success()
+            showToast("Removed from Library", systemImage: "trash")
+        } catch {
+            AppLogger.database.error("Failed to remove track from database: \(error.localizedDescription, privacy: .public)")
+            Haptics.error()
+            showToast("Could not remove song", systemImage: "exclamationmark.triangle.fill", isError: true)
+        }
+    }
+
+    func clearListeningHistory() {
+        do {
+            try database.clearPlayHistory()
+            audioEngine.history.removeAll()
+            reloadFromDatabase()
+            Haptics.success()
+            showToast("Listening History Cleared", systemImage: "clock.badge.checkmark")
+        } catch {
+            Haptics.error()
+            showToast("Could not clear history", systemImage: "exclamationmark.triangle.fill", isError: true)
         }
     }
 
     // MARK: - Playlists
 
-    func createPlaylist(name: String, details: String? = nil, initialTrackIds: [Int64] = []) {
-        _ = try? database.createPlaylist(name: name, details: details, initialTrackIds: initialTrackIds)
-        playlists = (try? database.fetchPlaylistsWithTracks()) ?? []
+    @discardableResult
+    func createPlaylist(
+        name: String,
+        details: String? = nil,
+        customArtworkKey: String? = nil,
+        initialTrackIds: [Int64] = []
+    ) -> PlaylistRecord? {
+        do {
+            let record = try database.createPlaylist(
+                name: name,
+                details: details,
+                customArtworkKey: customArtworkKey,
+                initialTrackIds: initialTrackIds
+            )
+            playlists = (try? database.fetchPlaylistsWithTracks()) ?? []
+            Haptics.success()
+            showToast("Created \"\(record.name)\"", systemImage: "music.note.list")
+            return record
+        } catch {
+            Haptics.error()
+            showToast("Could not create playlist", systemImage: "exclamationmark.triangle.fill", isError: true)
+            return nil
+        }
     }
 
     func createSmartPlaylist(name: String, rules: SmartPlaylistRules) {
-        _ = try? database.createSmartPlaylist(name: name, details: rules.summaryDescription, rules: rules)
-        playlists = (try? database.fetchPlaylistsWithTracks()) ?? []
+        do {
+            let record = try database.createSmartPlaylist(name: name, details: rules.summaryDescription, rules: rules)
+            playlists = (try? database.fetchPlaylistsWithTracks()) ?? []
+            Haptics.success()
+            showToast("Created \"\(record.name)\"", systemImage: "sparkles")
+        } catch {
+            Haptics.error()
+            showToast("Could not create smart playlist", systemImage: "exclamationmark.triangle.fill", isError: true)
+        }
     }
 
     func updateSmartPlaylist(id: Int64, name: String, rules: SmartPlaylistRules) {
-        try? database.updateSmartPlaylist(id: id, name: name, details: rules.summaryDescription, rules: rules)
-        playlists = (try? database.fetchPlaylistsWithTracks()) ?? []
+        do {
+            try database.updateSmartPlaylist(id: id, name: name, details: rules.summaryDescription, rules: rules)
+            playlists = (try? database.fetchPlaylistsWithTracks()) ?? []
+            Haptics.success()
+            showToast("Smart Playlist Updated", systemImage: "sparkles")
+        } catch {
+            Haptics.error()
+            showToast("Could not update smart playlist", systemImage: "exclamationmark.triangle.fill", isError: true)
+        }
     }
 
-    func updatePlaylist(id: Int64, name: String, details: String?) {
-        try? database.updatePlaylist(id: id, name: name, details: details)
-        playlists = (try? database.fetchPlaylistsWithTracks()) ?? []
+    func updatePlaylist(id: Int64, name: String, details: String?, customArtworkKey: String? = nil) {
+        do {
+            try database.updatePlaylist(id: id, name: name, details: details, customArtworkKey: customArtworkKey)
+            playlists = (try? database.fetchPlaylistsWithTracks()) ?? []
+            Haptics.success()
+            showToast("Playlist Updated", systemImage: "checkmark.circle.fill")
+        } catch {
+            Haptics.error()
+            showToast("Could not update playlist", systemImage: "exclamationmark.triangle.fill", isError: true)
+        }
     }
 
     func deletePlaylist(id: Int64) {
-        try? database.deletePlaylist(id: id)
-        playlists = (try? database.fetchPlaylistsWithTracks()) ?? []
+        let existing = playlists.first(where: { $0.id == id })
+        do {
+            try database.deletePlaylist(id: id)
+            playlists = (try? database.fetchPlaylistsWithTracks()) ?? []
+            Haptics.selection()
+            if let existing {
+                let savedRecord = existing.playlist
+                let savedTrackIds = existing.tracks.map(\.id)
+                showToast(
+                    "Deleted \"\(savedRecord.name)\"",
+                    systemImage: "trash",
+                    undoTitle: "Undo"
+                ) { [weak self] in
+                    guard let self else { return }
+                    if savedRecord.isSmart, let rules = existing.smartRules {
+                        self.createSmartPlaylist(name: savedRecord.name, rules: rules)
+                    } else {
+                        _ = self.createPlaylist(
+                            name: savedRecord.name,
+                            details: savedRecord.details,
+                            customArtworkKey: savedRecord.customArtworkKey,
+                            initialTrackIds: savedTrackIds
+                        )
+                    }
+                }
+            } else {
+                showToast("Playlist Deleted", systemImage: "trash")
+            }
+        } catch {
+            Haptics.error()
+            showToast("Could not delete playlist", systemImage: "exclamationmark.triangle.fill", isError: true)
+        }
     }
 
-    func addTrack(_ trackId: Int64, toPlaylist playlistId: Int64) {
-        try? database.addTrack(trackId, toPlaylist: playlistId)
-        playlists = (try? database.fetchPlaylistsWithTracks()) ?? []
-        showToast("Added to Playlist", systemImage: "text.badge.plus")
+    @discardableResult
+    func addTrack(_ trackId: Int64, toPlaylist playlistId: Int64, silentToast: Bool = false) -> Bool {
+        do {
+            let added = try database.addTrack(trackId, toPlaylist: playlistId)
+            playlists = (try? database.fetchPlaylistsWithTracks()) ?? []
+            if !silentToast {
+                let plName = playlists.first(where: { $0.id == playlistId })?.playlist.name ?? "Playlist"
+                if added {
+                    Haptics.success()
+                    showToast("Added to \"\(plName)\"", systemImage: "text.badge.plus", undoTitle: "Undo") { [weak self] in
+                        self?.removeTrack(trackId, fromPlaylist: playlistId)
+                    }
+                } else {
+                    Haptics.selection()
+                    showToast("Already in \"\(plName)\"", systemImage: "checkmark.circle")
+                }
+            }
+            return added
+        } catch {
+            if !silentToast {
+                Haptics.error()
+                showToast("Could not add to playlist", systemImage: "exclamationmark.triangle.fill", isError: true)
+            }
+            return false
+        }
     }
 
-    func replacePlaylistTracks(playlistId: Int64, orderedTrackIds: [Int64]) {
-        try? database.replacePlaylistTracks(playlistId: playlistId, orderedTrackIds: orderedTrackIds)
+    func addTrack(_ trackId: Int64, toPlaylists playlistIds: [Int64]) {
+        guard !playlistIds.isEmpty else { return }
+        if playlistIds.count == 1, let single = playlistIds.first {
+            _ = addTrack(trackId, toPlaylist: single, silentToast: false)
+            return
+        }
+        var addedPlaylistIds: [Int64] = []
+        for pid in playlistIds {
+            if (try? database.addTrack(trackId, toPlaylist: pid)) == true {
+                addedPlaylistIds.append(pid)
+            }
+        }
         playlists = (try? database.fetchPlaylistsWithTracks()) ?? []
+        if addedPlaylistIds.isEmpty {
+            Haptics.selection()
+            showToast("Already in Selected Playlists", systemImage: "checkmark.circle")
+        } else {
+            Haptics.success()
+            let count = addedPlaylistIds.count
+            showToast(
+                "Added to \(count) \(count == 1 ? "Playlist" : "Playlists")",
+                systemImage: "text.badge.plus",
+                undoTitle: "Undo"
+            ) { [weak self] in
+                guard let self else { return }
+                for pid in addedPlaylistIds {
+                    try? self.database.removeTrack(trackId, fromPlaylist: pid)
+                }
+                self.playlists = (try? self.database.fetchPlaylistsWithTracks()) ?? []
+                self.showToast("Removed from Playlists", systemImage: "arrow.uturn.backward")
+            }
+        }
+    }
+
+    func removeTrack(_ trackId: Int64, fromPlaylist playlistId: Int64) {
+        do {
+            try database.removeTrack(trackId, fromPlaylist: playlistId)
+            playlists = (try? database.fetchPlaylistsWithTracks()) ?? []
+            Haptics.selection()
+            showToast("Removed from Playlist", systemImage: "minus.circle")
+        } catch {
+            Haptics.error()
+            showToast("Could not remove from playlist", systemImage: "exclamationmark.triangle.fill", isError: true)
+        }
+    }
+
+    func replacePlaylistTracks(playlistId: Int64, orderedTrackIds: [Int64], toastMessage: String? = "Playlist Updated") {
+        let previousIds = playlists.first(where: { $0.id == playlistId })?.tracks.map(\.id) ?? []
+        do {
+            try database.replacePlaylistTracks(playlistId: playlistId, orderedTrackIds: orderedTrackIds)
+            playlists = (try? database.fetchPlaylistsWithTracks()) ?? []
+            if let toastMessage {
+                let removedSome = orderedTrackIds.count < previousIds.count
+                showToast(
+                    toastMessage,
+                    systemImage: removedSome ? "minus.circle" : "arrow.up.arrow.down",
+                    undoTitle: removedSome ? "Undo" : nil,
+                    undoAction: removedSome ? { [weak self] in
+                        self?.replacePlaylistTracks(
+                            playlistId: playlistId,
+                            orderedTrackIds: previousIds,
+                            toastMessage: "Restored Playlist Songs"
+                        )
+                    } : nil
+                )
+            }
+        } catch {
+            Haptics.error()
+            showToast("Could not update playlist", systemImage: "exclamationmark.triangle.fill", isError: true)
+        }
     }
 
     func importM3UPlaylist(from url: URL) {
@@ -533,12 +832,16 @@ final class AppState {
         }
         let content = (try? String(contentsOf: url, encoding: .utf8))
             ?? (try? String(contentsOf: url, encoding: .isoLatin1))
-        guard let content else { return }
+        guard let content else {
+            Haptics.error()
+            showToast("Could not read M3U playlist file", systemImage: "exclamationmark.triangle.fill", isError: true)
+            return
+        }
 
         let fallbackName = url.deletingPathExtension().lastPathComponent
         let parsed = M3UPlaylistCodec.parseM3U(content: content, availableTracks: tracks)
         let title = parsed.name ?? (fallbackName.isEmpty ? "Imported Playlist" : fallbackName)
-        createPlaylist(name: title, details: "Imported from \(url.lastPathComponent)", initialTrackIds: parsed.matchedTrackIds)
+        _ = createPlaylist(name: title, details: "Imported from \(url.lastPathComponent)", initialTrackIds: parsed.matchedTrackIds)
     }
 
     // MARK: - Search History
@@ -557,20 +860,47 @@ final class AppState {
     func clearRecentSearches() {
         recentSearches.removeAll()
         UserDefaults.standard.removeObject(forKey: "auric.recentSearches")
+        Haptics.selection()
+        showToast("Cleared Recent Searches", systemImage: "trash")
     }
 
     // MARK: - Open in Auric
 
     func importAudioFiles(urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        var importedCount = 0
         for url in urls {
-            handleIncomingFileURL(url, rescanAfterImport: false)
+            if importSingleFileToDocuments(url) {
+                importedCount += 1
+            }
         }
-        if !urls.isEmpty {
+        if importedCount > 0 {
+            Haptics.success()
+            showToast(
+                "Imported \(importedCount) \(importedCount == 1 ? "Song" : "Songs")",
+                systemImage: "square.and.arrow.down"
+            )
             rescanAllFolders()
+        } else {
+            Haptics.error()
+            showToast("Could not import selected files", systemImage: "exclamationmark.triangle.fill", isError: true)
         }
     }
 
     func handleIncomingFileURL(_ url: URL, rescanAfterImport: Bool = true) {
+        if importSingleFileToDocuments(url) {
+            Haptics.success()
+            showToast("Imported \"\(url.deletingPathExtension().lastPathComponent)\"", systemImage: "square.and.arrow.down")
+            if rescanAfterImport {
+                rescanAllFolders()
+            }
+        } else {
+            Haptics.error()
+            showToast("Could not import audio file", systemImage: "exclamationmark.triangle.fill", isError: true)
+        }
+    }
+
+    private func importSingleFileToDocuments(_ url: URL) -> Bool {
         let didStart = url.startAccessingSecurityScopedResource()
         defer {
             if didStart {
@@ -606,13 +936,10 @@ final class AppState {
             if !FileManager.default.fileExists(atPath: destURL.path) {
                 try FileManager.default.copyItem(at: url, to: destURL)
             }
-            showToast("Imported \(destURL.lastPathComponent)", systemImage: "square.and.arrow.down")
-            if rescanAfterImport {
-                rescanAllFolders()
-            }
+            return true
         } catch {
             AppLogger.app.error("Failed to import opened file \(url.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
-            showToast("Could not import audio file", systemImage: "exclamationmark.triangle.fill", isError: true)
+            return false
         }
     }
 
@@ -634,5 +961,6 @@ final class AppState {
         audioEngine.preampGainDb = 0.0
         audioEngine.crossfadeEnabled = false
         audioEngine.crossfadeSeconds = 4.0
+        showToast("Settings Restored to Default", systemImage: "arrow.counterclockwise")
     }
 }

@@ -114,6 +114,15 @@ actor ArtworkCache {
 
     func clearMemoryCache() {
         memoryCache.removeAllObjects()
+        paletteCache.removeAll()
+    }
+
+    func clearAllDiskAndMemoryCache() {
+        memoryCache.removeAllObjects()
+        paletteCache.removeAll()
+        let fm = FileManager.default
+        try? fm.removeItem(at: cacheDirectory)
+        try? fm.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
     }
 
     private func fileURL(forKey key: String, sizeTier: String) -> URL {
