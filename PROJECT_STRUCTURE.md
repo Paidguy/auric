@@ -25,7 +25,8 @@ Auric is a native **Swift / SwiftUI** lossless music player for iOS (`iOS 17.0+`
 │   ├── README.md
 │   ├── scripts/
 │   │   ├── generate_icon.py           # Generates 1024x1024 AppIcon.png
-│   │   └── verify_ios_project.py      # Static Swift & project integrity verifier
+│   │   ├── package_ipa.sh             # Clean universal ZIP IPA packager & strict archive verifier
+│   │   └── verify_ios_project.py      # Static Swift, Info.plist & IPA pipeline integrity verifier
 │   └── Auric/                         # === NATIVE iOS APPLICATION TARGET ("Auric") ===
 │       ├── App/
 │       │   ├── AuricApp.swift         # @main SwiftUI app entry point, root TabView, Mini Player

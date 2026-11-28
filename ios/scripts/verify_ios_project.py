@@ -97,6 +97,53 @@ def verify_project_yml(project_yml: Path) -> list[str]:
         errors.append("ios/project.yml must specify 'bundleIdPrefix: com.paidguy'")
     if "APP_BUNDLE_ID: com.paidguy.auric" not in content:
         errors.append("ios/project.yml must specify 'APP_BUNDLE_ID: com.paidguy.auric'")
+    if '"Resources/Info.plist"' not in content and "'Resources/Info.plist'" not in content:
+        errors.append("ios/project.yml must exclude Resources/Info.plist from target sources to prevent unexpanded Info.plist copy")
+    if "\n    resources:\n" in content:
+        errors.append("ios/project.yml contains invalid top-level 'resources:' target key; let 'sources:' handle Assets.xcassets")
+    if "CFBundlePackageType: APPL" not in content:
+        errors.append("ios/project.yml must explicitly set 'CFBundlePackageType: APPL'")
+    return errors
+
+
+def verify_info_plist(plist_path: Path) -> list[str]:
+    import plistlib
+
+    errors: list[str] = []
+    if not plist_path.exists():
+        errors.append(f"Missing Info.plist at {plist_path}")
+        return errors
+    try:
+        with plist_path.open("rb") as f:
+            pl = plistlib.load(f)
+    except Exception as exc:
+        errors.append(f"Invalid XML in {plist_path}: {exc}")
+        return errors
+
+    if pl.get("CFBundlePackageType") != "APPL":
+        errors.append(f"Info.plist CFBundlePackageType must be 'APPL', got {pl.get('CFBundlePackageType')!r}")
+    if pl.get("LSRequiresIPhoneOS") is not True:
+        errors.append("Info.plist LSRequiresIPhoneOS must be true")
+    if not pl.get("CFBundleExecutable"):
+        errors.append("Info.plist must define CFBundleExecutable")
+    if not pl.get("CFBundleIdentifier"):
+        errors.append("Info.plist must define CFBundleIdentifier")
+    return errors
+
+
+def verify_ipa_packaging(repo_root: Path) -> list[str]:
+    errors: list[str] = []
+    workflow = repo_root / ".github" / "workflows" / "build-ios.yml"
+    packager = repo_root / "ios" / "scripts" / "package_ipa.sh"
+
+    if not packager.exists():
+        errors.append(f"Missing IPA packaging script at {packager}")
+    if workflow.exists():
+        wf_text = workflow.read_text(encoding="utf-8")
+        if "--sequesterRsrc" in wf_text:
+            errors.append("build-ios.yml must NOT use 'ditto --sequesterRsrc' (injects __MACOSX AppleDouble entries that corrupt IPAs)")
+        if "codesign --force --deep" in wf_text:
+            errors.append("build-ios.yml must NOT run deprecated 'codesign --force --deep' on unsigned IPAs")
     return errors
 
 
@@ -104,10 +151,13 @@ def main() -> int:
     repo_root = Path(__file__).resolve().parents[2]
     auric_dir = repo_root / "ios" / "Auric"
     project_yml = repo_root / "ios" / "project.yml"
+    info_plist = auric_dir / "Resources" / "Info.plist"
     icon_path = auric_dir / "Resources" / "Assets.xcassets" / "AppIcon.appiconset" / "AppIcon.png"
 
     errors = []
     errors.extend(verify_project_yml(project_yml))
+    errors.extend(verify_info_plist(info_plist))
+    errors.extend(verify_ipa_packaging(repo_root))
     errors.extend(verify_app_icon(icon_path))
     errors.extend(verify_swift_files(auric_dir))
 
@@ -118,6 +168,7 @@ def main() -> int:
         return 1
 
     print("✓ Verified bundle identifier: com.paidguy.auric")
+    print("✓ Verified Info.plist, XcodeGen exclusions & clean IPA packaging pipeline")
     print("✓ All iOS project verification checks passed!")
     return 0
 
