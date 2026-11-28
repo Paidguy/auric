@@ -310,7 +310,16 @@ final class AppState {
 
     // MARK: - Open in Auric
 
-    func handleIncomingFileURL(_ url: URL) {
+    func importAudioFiles(urls: [URL]) {
+        for url in urls {
+            handleIncomingFileURL(url, rescanAfterImport: false)
+        }
+        if !urls.isEmpty {
+            rescanAllFolders()
+        }
+    }
+
+    func handleIncomingFileURL(_ url: URL, rescanAfterImport: Bool = true) {
         let didStart = url.startAccessingSecurityScopedResource()
         defer {
             if didStart {
@@ -347,7 +356,9 @@ final class AppState {
                 try FileManager.default.copyItem(at: url, to: destURL)
             }
             showToast("Imported \(destURL.lastPathComponent)", systemImage: "square.and.arrow.down")
-            rescanAllFolders()
+            if rescanAfterImport {
+                rescanAllFolders()
+            }
         } catch {
             AppLogger.app.error("Failed to import opened file \(url.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
             showToast("Could not import audio file", systemImage: "exclamationmark.triangle.fill", isError: true)

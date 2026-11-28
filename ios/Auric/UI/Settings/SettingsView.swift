@@ -1,5 +1,64 @@
 import SwiftUI
 
+struct VerticalBandSlider: View {
+    @Binding var value: Float
+    let accentColor: Color
+    let isEnabled: Bool
+
+    private let range: ClosedRange<Float> = -12 ... 12
+
+    var body: some View {
+        GeometryReader { geometry in
+            let height = geometry.size.height
+            let centerY = height / 2
+            let valueY = centerY * (1 - CGFloat(value / range.upperBound))
+
+            ZStack {
+                Capsule()
+                    .fill(Color.secondary.opacity(0.18))
+                    .frame(width: 4)
+
+                Capsule()
+                    .fill(isEnabled ? accentColor : Color.secondary)
+                    .frame(width: 4, height: abs(centerY - valueY))
+                    .offset(y: (centerY + valueY) / 2 - centerY)
+
+                Circle()
+                    .fill(isEnabled ? accentColor : Color.secondary)
+                    .frame(width: 16, height: 16)
+                    .overlay {
+                        Circle().strokeBorder(.background, lineWidth: 2)
+                    }
+                    .offset(y: valueY - centerY)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { gesture in
+                        guard isEnabled, height > 0 else { return }
+                        let position = max(0, min(height, gesture.location.y))
+                        value = range.upperBound * Float(1 - 2 * position / height)
+                    }
+            )
+            .accessibilityElement()
+            .accessibilityLabel("Equalizer band")
+            .accessibilityValue("\(Int(value.rounded())) dB")
+            .accessibilityAdjustableAction { direction in
+                guard isEnabled else { return }
+                switch direction {
+                case .increment:
+                    value = min(range.upperBound, value + 1)
+                case .decrement:
+                    value = max(range.lowerBound, value - 1)
+                @unknown default:
+                    break
+                }
+            }
+        }
+    }
+}
+
 struct SettingsView: View {
     @Bindable var appState: AppState
     @State private var showFolderPicker = false
