@@ -11,6 +11,7 @@ struct NowPlayingView: View {
     @Bindable var appState: AppState
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var artworkMorphNamespace
 
     @State private var displayMode: NowPlayingDisplayMode = .artwork
     @State private var showHistoryInQueue: Bool = false
@@ -29,11 +30,18 @@ struct NowPlayingView: View {
 
     @State private var dismissDragOffset: CGFloat = 0
     @State private var artworkSwipeOffset: CGFloat = 0
+    @State private var lockedGestureAxis: Axis? = nil
+
+    private let heroArtworkID = "auricNowPlayingHeroArtwork"
 
     private var engine: AudioPlayerEngine { appState.audioEngine }
 
     private var activeTime: TimeInterval {
         scrubbingTime ?? engine.currentTime
+    }
+
+    private var isScrubbing: Bool {
+        scrubbingTime != nil
     }
 
     private var currentTrack: EffectiveTrack? {
@@ -51,65 +59,51 @@ struct NowPlayingView: View {
 
     var body: some View {
         ZStack {
-            DynamicArtworkBackdropView(
-                palette: palette,
-                artworkKey: currentTrack?.artworkKey,
-                isPlaying: engine.isPlaying
-            )
+            Color.black.opacity(max(0, 0.55 - Double(dismissDragOffset) / 700.0))
+                .ignoresSafeArea()
 
-            if let track = currentTrack {
-                VStack(spacing: 0) {
-                    grabberBar
+            ZStack {
+                DynamicArtworkBackdropView(
+                    palette: palette,
+                    artworkKey: currentTrack?.artworkKey,
+                    isPlaying: engine.isPlaying,
+                    audioLevel: engine.currentAudioLevel
+                )
 
-                    Group {
-                        switch displayMode {
-                        case .artwork:
-                            artworkPrimarySection(track: track)
-                                .transition(.opacity.combined(with: .scale(scale: 0.97)))
-                        case .lyrics:
-                            inlineLyricsSection(track: track)
-                                .transition(.opacity)
-                        case .queue:
-                            inlineQueueSection(track: track)
-                                .transition(.opacity)
+                if let track = currentTrack {
+                    VStack(spacing: 0) {
+                        grabberBar
+
+                        Group {
+                            switch displayMode {
+                            case .artwork:
+                                artworkPrimarySection(track: track)
+                            case .lyrics:
+                                inlineLyricsSection(track: track)
+                            case .queue:
+                                inlineQueueSection(track: track)
+                            }
                         }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                    pinnedPlaybackFooter(track: track)
+                        pinnedPlaybackFooter(track: track)
+                    }
+                    .padding(.horizontal, 28)
+                    .padding(.bottom, 12)
+                } else {
+                    emptyNowPlayingView
                 }
-                .padding(.horizontal, 26)
-                .padding(.bottom, 12)
-            } else {
-                emptyNowPlayingView
             }
+            .clipShape(
+                RoundedRectangle(
+                    cornerRadius: dismissDragOffset > 2 ? min(44, dismissDragOffset * 0.25) : 0,
+                    style: .continuous
+                )
+            )
+            .offset(y: max(0, dismissDragOffset))
+            .scaleEffect(dismissDragOffset > 0 ? max(0.92, 1.0 - dismissDragOffset / 2200) : 1.0)
         }
         .preferredColorScheme(.dark)
-        .offset(y: max(0, dismissDragOffset))
-        .scaleEffect(dismissDragOffset > 0 ? max(0.94, 1.0 - dismissDragOffset / 2400) : 1.0)
-        .gesture(
-            DragGesture(minimumDistance: 16)
-                .onChanged { value in
-                    guard displayMode == .artwork,
-                          value.translation.height > 0,
-                          abs(value.translation.height) > abs(value.translation.width) else { return }
-                    dismissDragOffset = value.translation.height
-                }
-                .onEnded { value in
-                    guard displayMode == .artwork else {
-                        dismissDragOffset = 0
-                        return
-                    }
-                    if value.translation.height > 125 || value.predictedEndTranslation.height > 240 {
-                        Haptics.lightImpact()
-                        dismiss()
-                    } else {
-                        withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
-                            dismissDragOffset = 0
-                        }
-                    }
-                }
-        )
         .task(id: currentTrack?.id) {
             await loadPaletteAndLyrics()
         }
@@ -166,7 +160,7 @@ struct NowPlayingView: View {
         }
     }
 
-    // MARK: - Subtle Top Grabber
+    // MARK: - Subtle Top Grabber (Supports Tap & Vertical Drag-to-Dismiss in All Modes)
 
     private var grabberBar: some View {
         Button {
@@ -174,112 +168,170 @@ struct NowPlayingView: View {
             dismiss()
         } label: {
             Capsule()
-                .fill(Color.white.opacity(0.34))
+                .fill(Color.white.opacity(0.36))
                 .frame(width: 38, height: 5)
                 .padding(.top, 10)
-                .padding(.bottom, 12)
+                .padding(.bottom, 14)
                 .frame(maxWidth: .infinity)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .highPriorityGesture(verticalDismissGesture)
         .accessibilityLabel("Close Now Playing")
+    }
+
+    // MARK: - Unified Vertical Dismiss Gesture & Axis-Locked Artwork Canvas Gesture
+
+    private var verticalDismissGesture: some Gesture {
+        DragGesture(minimumDistance: 10, coordinateSpace: .global)
+            .onChanged { value in
+                let dy = value.translation.height
+                let dx = value.translation.width
+                guard dy > 0 && dy > abs(dx) * 0.85 else { return }
+                // Rubber-banded smooth drag
+                dismissDragOffset = dy * 0.88
+            }
+            .onEnded { value in
+                let dy = value.translation.height
+                let predictedY = value.predictedEndTranslation.height
+                if dy > 105 || predictedY > 210 {
+                    Haptics.lightImpact()
+                    dismiss()
+                } else {
+                    withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
+                        dismissDragOffset = 0
+                    }
+                }
+            }
+    }
+
+    private var axisLockedArtworkCanvasGesture: some Gesture {
+        DragGesture(minimumDistance: 12, coordinateSpace: .global)
+            .onChanged { value in
+                let dx = value.translation.width
+                let dy = value.translation.height
+
+                if lockedGestureAxis == nil {
+                    if abs(dx) > 10 || abs(dy) > 10 {
+                        lockedGestureAxis = abs(dx) > abs(dy) * 1.15 ? .horizontal : .vertical
+                    }
+                }
+
+                switch lockedGestureAxis {
+                case .horizontal:
+                    dismissDragOffset = 0
+                    artworkSwipeOffset = dx * 0.48
+                case .vertical:
+                    artworkSwipeOffset = 0
+                    if dy > 0 {
+                        dismissDragOffset = dy * 0.88
+                    }
+                case nil:
+                    break
+                }
+            }
+            .onEnded { value in
+                let axis = lockedGestureAxis
+                lockedGestureAxis = nil
+
+                switch axis {
+                case .horizontal:
+                    let dx = value.translation.width
+                    let predictedX = value.predictedEndTranslation.width
+                    if dx < -64 || predictedX < -150 {
+                        Haptics.lightImpact()
+                        engine.skipToNext()
+                    } else if dx > 64 || predictedX > 150 {
+                        Haptics.lightImpact()
+                        engine.skipToPrevious()
+                    }
+                    withAnimation(.spring(response: 0.32, dampingFraction: 0.80)) {
+                        artworkSwipeOffset = 0
+                    }
+
+                case .vertical:
+                    let dy = value.translation.height
+                    let predictedY = value.predictedEndTranslation.height
+                    if dy > 105 || predictedY > 210 {
+                        Haptics.lightImpact()
+                        dismiss()
+                    } else {
+                        withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
+                            dismissDragOffset = 0
+                        }
+                    }
+
+                case nil:
+                    withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                        artworkSwipeOffset = 0
+                        dismissDragOffset = 0
+                    }
+                }
+            }
     }
 
     // MARK: - Mode 1: Primary Artwork View
 
     private func artworkPrimarySection(track: EffectiveTrack) -> some View {
         VStack(spacing: 0) {
-            Spacer(minLength: 6)
+            Spacer(minLength: 8)
 
             MotionArtworkView(
                 artworkKey: track.artworkKey,
                 audioFileURL: appState.bookmarkManager.resolveTrackURL(for: track.raw),
                 albumTitle: track.album,
                 albumFolderPath: appState.albums.first(where: { $0.id == track.raw.albumId })?.folderPath,
-                cornerRadius: 14,
+                cornerRadius: 12,
                 showShadow: true,
+                ambientShadowColor: palette.primary,
                 isPlaying: engine.isPlaying,
                 scalesWhenPaused: true
             )
+            .matchedGeometryEffect(id: heroArtworkID, in: artworkMorphNamespace)
             .aspectRatio(1, contentMode: .fit)
-            .frame(maxWidth: 368)
+            .frame(maxWidth: .infinity)
             .offset(x: artworkSwipeOffset)
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 28)
-                    .onChanged { value in
-                        if abs(value.translation.width) > abs(value.translation.height) * 1.25 {
-                            artworkSwipeOffset = value.translation.width * 0.42
-                        }
-                    }
-                    .onEnded { value in
-                        if value.translation.width < -72 {
-                            Haptics.lightImpact()
-                            engine.skipToNext()
-                        } else if value.translation.width > 72 {
-                            Haptics.lightImpact()
-                            engine.skipToPrevious()
-                        }
-                        withAnimation(.spring(response: 0.30, dampingFraction: 0.80)) {
-                            artworkSwipeOffset = 0
-                        }
-                    }
+            .rotation3DEffect(
+                .degrees(Double(artworkSwipeOffset / 24.0)),
+                axis: (x: 0, y: 1, z: 0),
+                perspective: 0.6
             )
 
-            Spacer(minLength: 18)
+            Spacer(minLength: 24)
 
-            // Track Metadata & Compact Translucent Circular Action Buttons
-            VStack(alignment: .leading, spacing: 10) {
-                if track.isLossless || track.isHiRes {
+            // Authentic Apple Music Track Title & Artist Row + Translucent Circular ☆ and ••• Buttons
+            HStack(alignment: .center, spacing: 14) {
+                VStack(alignment: .leading, spacing: 2) {
+                    AppleMusicMarqueeText(
+                        text: track.title,
+                        font: .system(size: 22, weight: .bold),
+                        foregroundStyle: .white
+                    )
+
                     Button {
-                        Haptics.lightImpact()
-                        showQualitySheet = true
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "waveform")
-                                .font(.system(size: 10, weight: .bold))
-                                .foregroundStyle(track.isHiRes ? AuricTheme.hiResGold : Color.white.opacity(0.86))
-                            Text(track.isHiRes ? "Hi-Res Lossless" : "Lossless")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(Color.white.opacity(0.88))
+                        if let matchedArtist = appState.artists.first(where: { $0.name == track.artist || $0.id == track.raw.artistId }) {
+                            Haptics.selection()
+                            navigateToArtist = matchedArtist
+                        } else if let matchedAlbum = appState.albums.first(where: { $0.id == track.raw.albumId || $0.title == track.album }) {
+                            Haptics.selection()
+                            navigateToAlbum = matchedAlbum
                         }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(Color.white.opacity(0.14), in: Capsule())
+                    } label: {
+                        Text(track.artist)
+                            .font(.system(size: 19, weight: .regular))
+                            .foregroundStyle(.white.opacity(0.68))
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .buttonStyle(.plain)
                 }
 
-                HStack(alignment: .center, spacing: 14) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(track.title)
-                            .font(.system(size: 21, weight: .bold))
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-
-                        Button {
-                            if let matchedArtist = appState.artists.first(where: { $0.name == track.artist || $0.id == track.raw.artistId }) {
-                                Haptics.selection()
-                                navigateToArtist = matchedArtist
-                            } else if let matchedAlbum = appState.albums.first(where: { $0.id == track.raw.albumId || $0.title == track.album }) {
-                                Haptics.selection()
-                                navigateToAlbum = matchedAlbum
-                            }
-                        } label: {
-                            Text(track.artist)
-                                .font(.system(size: 19, weight: .regular))
-                                .foregroundStyle(.white.opacity(0.68))
-                                .lineLimit(1)
-                        }
-                        .buttonStyle(.plain)
-                    }
-
-                    Spacer(minLength: 6)
-
-                    trackActionButtons(track: track)
-                }
+                trackActionButtons(track: track)
             }
-            .padding(.bottom, 14)
+            .padding(.bottom, 16)
         }
+        .contentShape(Rectangle())
+        .gesture(axisLockedArtworkCanvasGesture)
     }
 
     // MARK: - Mode 2: Inline Synced Lyrics View
@@ -516,7 +568,25 @@ struct NowPlayingView: View {
                             engine.moveQueueItem(from: IndexSet(integer: idx), to: target)
                         }
                     } label: {
-                        Label("Move to Top", systemImage: "arrow.up.to.line")
+                        Label("Move to Top of Queue", systemImage: "arrow.up.to.line")
+                    }
+
+                    if idx > engine.currentIndex + 1 {
+                        Button {
+                            Haptics.selection()
+                            engine.moveQueueItem(from: IndexSet(integer: idx), to: idx - 1)
+                        } label: {
+                            Label("Move Up", systemImage: "arrow.up")
+                        }
+                    }
+
+                    if idx + 1 < engine.queue.count {
+                        Button {
+                            Haptics.selection()
+                            engine.moveQueueItem(from: IndexSet(integer: idx), to: idx + 2)
+                        } label: {
+                            Label("Move Down", systemImage: "arrow.down")
+                        }
                     }
 
                     Button {
@@ -579,18 +649,19 @@ struct NowPlayingView: View {
         .padding(.vertical, 44)
     }
 
-    // MARK: - Compact Track Header (Shared by Lyrics & Queue Modes)
+    // MARK: - Compact Track Header (Shared by Lyrics & Queue Modes, with Morphing Artwork & Drag-to-Dismiss)
 
     private func compactTrackHeader(track: EffectiveTrack) -> some View {
         HStack(spacing: 12) {
             Button {
                 Haptics.selection()
-                withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) {
+                withAnimation(.spring(response: 0.42, dampingFraction: 0.84)) {
                     displayMode = .artwork
                 }
             } label: {
                 HStack(spacing: 12) {
                     ArtworkImageView(artworkKey: track.artworkKey, cornerRadius: 8)
+                        .matchedGeometryEffect(id: heroArtworkID, in: artworkMorphNamespace)
                         .frame(width: 48, height: 48)
                         .shadow(color: .black.opacity(0.28), radius: 8, x: 0, y: 4)
 
@@ -614,6 +685,7 @@ struct NowPlayingView: View {
 
             trackActionButtons(track: track)
         }
+        .simultaneousGesture(verticalDismissGesture)
     }
 
     // MARK: - Compact Circular Translucent Favorite & Structured More Menu
@@ -630,10 +702,10 @@ struct NowPlayingView: View {
                     .frame(width: 32, height: 32)
                     .background(
                         Circle()
-                            .fill(track.isFavorite ? AuricTheme.appleMusicRed.opacity(0.85) : Color.white.opacity(0.16))
+                            .fill(track.isFavorite ? AuricTheme.appleMusicRed.opacity(0.88) : Color.white.opacity(0.16))
                     )
             }
-            .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.90))
+            .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.88))
             .accessibilityLabel(track.isFavorite ? "Undo Favorite" : "Favorite")
 
             Menu {
@@ -766,12 +838,12 @@ struct NowPlayingView: View {
                         Text(Formatters.formatRemainingDuration(activeTime, total: engine.duration))
                     }
                     .font(.system(size: 11, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.52))
+                    .foregroundStyle(.white.opacity(isScrubbing ? 0.90 : 0.52))
 
                     if !engine.isPlaying {
                         Text("Paused")
                             .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.76))
+                            .foregroundStyle(.white.opacity(0.78))
                             .padding(.horizontal, 9)
                             .padding(.vertical, 3)
                             .background(Color.white.opacity(0.14), in: Capsule())
@@ -800,10 +872,10 @@ struct NowPlayingView: View {
                             HStack(spacing: 4) {
                                 Image(systemName: "waveform")
                                     .font(.system(size: 9, weight: .bold))
-                                    .foregroundStyle(track.isHiRes ? AuricTheme.hiResGold : .white.opacity(0.76))
+                                    .foregroundStyle(track.isHiRes ? AuricTheme.hiResGold : .white.opacity(0.78))
                                 Text(track.isHiRes ? "Hi-Res Lossless" : "Lossless")
                                     .font(.system(size: 10, weight: .semibold))
-                                    .foregroundStyle(.white.opacity(0.76))
+                                    .foregroundStyle(.white.opacity(0.78))
                             }
                             .padding(.horizontal, 9)
                             .padding(.vertical, 3)
@@ -812,21 +884,30 @@ struct NowPlayingView: View {
                         .buttonStyle(.plain)
                     }
                 }
+                .offset(y: isScrubbing ? 3 : 0)
+                .animation(.spring(response: 0.24, dampingFraction: 0.78), value: isScrubbing)
             }
 
-            // Pure Borderless Crisp White Transport Controls
-            HStack(spacing: 46) {
+            // Authentic Apple Music Transport Controls with Circular Press Halos & Long-Press Fast Seek
+            HStack(spacing: 44) {
                 Button {
                     Haptics.lightImpact()
                     engine.skipToPrevious()
                 } label: {
                     Image(systemName: "backward.fill")
-                        .font(.system(size: 30, weight: .bold))
+                        .font(.system(size: 31, weight: .bold))
                         .foregroundStyle(.white)
-                        .frame(width: 52, height: 52)
-                        .contentShape(Rectangle())
+                        .frame(width: 56, height: 56)
+                        .contentShape(Circle())
                 }
-                .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.86))
+                .buttonStyle(AppleMusicTransportButtonStyle(haloDiameter: 56, scaleAmount: 0.82))
+                .simultaneousGesture(
+                    LongPressGesture(minimumDuration: 0.45)
+                        .onEnded { _ in
+                            Haptics.mediumImpact()
+                            engine.seekRelative(by: -10)
+                        }
+                )
                 .accessibilityLabel("Previous Track")
 
                 Button {
@@ -834,13 +915,13 @@ struct NowPlayingView: View {
                     engine.togglePlayPause()
                 } label: {
                     Image(systemName: engine.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 46, weight: .bold))
+                        .font(.system(size: 47, weight: .bold))
                         .foregroundStyle(.white)
                         .contentTransition(.symbolEffect(.replace))
-                        .frame(width: 68, height: 64)
-                        .contentShape(Rectangle())
+                        .frame(width: 72, height: 68)
+                        .contentShape(Circle())
                 }
-                .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.86))
+                .buttonStyle(AppleMusicTransportButtonStyle(haloDiameter: 72, scaleAmount: 0.84))
                 .accessibilityLabel(engine.isPlaying ? "Pause" : "Play")
 
                 Button {
@@ -848,12 +929,19 @@ struct NowPlayingView: View {
                     engine.skipToNext()
                 } label: {
                     Image(systemName: "forward.fill")
-                        .font(.system(size: 30, weight: .bold))
+                        .font(.system(size: 31, weight: .bold))
                         .foregroundStyle(.white)
-                        .frame(width: 52, height: 52)
-                        .contentShape(Rectangle())
+                        .frame(width: 56, height: 56)
+                        .contentShape(Circle())
                 }
-                .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.86))
+                .buttonStyle(AppleMusicTransportButtonStyle(haloDiameter: 56, scaleAmount: 0.82))
+                .simultaneousGesture(
+                    LongPressGesture(minimumDuration: 0.45)
+                        .onEnded { _ in
+                            Haptics.mediumImpact()
+                            engine.seekRelative(by: 10)
+                        }
+                )
                 .accessibilityLabel("Next Track")
             }
             .padding(.vertical, 2)
@@ -865,7 +953,7 @@ struct NowPlayingView: View {
             HStack {
                 Button {
                     Haptics.selection()
-                    withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) {
+                    withAnimation(.spring(response: 0.42, dampingFraction: 0.84)) {
                         displayMode = (displayMode == .lyrics) ? .artwork : .lyrics
                     }
                 } label: {
@@ -893,7 +981,7 @@ struct NowPlayingView: View {
 
                 Button {
                     Haptics.selection()
-                    withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) {
+                    withAnimation(.spring(response: 0.42, dampingFraction: 0.84)) {
                         displayMode = (displayMode == .queue) ? .artwork : .queue
                     }
                 } label: {

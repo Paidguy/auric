@@ -75,6 +75,7 @@ struct MotionArtworkView: View {
     let albumFolderPath: String?
     var cornerRadius: CGFloat = 14
     var showShadow: Bool = true
+    var ambientShadowColor: Color? = nil
     var isPlaying: Bool = true
     var scalesWhenPaused: Bool = false
 
@@ -105,16 +106,22 @@ struct MotionArtworkView: View {
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5)
+                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.6)
         )
         .shadow(
-            color: showShadow ? Color.black.opacity(isPlaying ? 0.42 : 0.28) : .clear,
-            radius: showShadow ? (isPlaying ? 26 : 14) : 0,
+            color: showShadow ? (ambientShadowColor ?? .black).opacity(isPlaying ? 0.36 : 0.16) : .clear,
+            radius: showShadow ? (isPlaying ? 34 : 16) : 0,
+            x: 0,
+            y: showShadow ? (isPlaying ? 18 : 8) : 0
+        )
+        .shadow(
+            color: showShadow ? Color.black.opacity(isPlaying ? 0.44 : 0.24) : .clear,
+            radius: showShadow ? (isPlaying ? 24 : 12) : 0,
             x: 0,
             y: showShadow ? (isPlaying ? 14 : 6) : 0
         )
-        .scaleEffect(scalesWhenPaused ? (isPlaying ? 1.0 : 0.88) : 1.0)
-        .animation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.78), value: isPlaying)
+        .scaleEffect(scalesWhenPaused ? (isPlaying ? 1.0 : 0.81) : 1.0)
+        .animation(reduceMotion ? nil : .spring(response: 0.46, dampingFraction: 0.74), value: isPlaying)
         .task(id: audioFileURL?.path ?? albumFolderPath ?? artworkKey ?? "") {
             discoveredAsset = await Task.detached(priority: .utility) {
                 AnimatedArtworkLocator.findSidecarAsset(

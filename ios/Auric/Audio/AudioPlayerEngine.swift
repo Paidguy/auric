@@ -102,11 +102,27 @@ final class AudioPlayerEngine {
     var currentTime: TimeInterval = 0
     var duration: TimeInterval = 0
     var outputLatency: TimeInterval = 0
+    var currentAudioLevel: Float = 0.0
+    var currentPeakLevel: Float = 0.0
+
     var isShuffleEnabled: Bool = false {
-        didSet { saveQueueState() }
+        didSet {
+            MPRemoteCommandCenter.shared().changeShuffleModeCommand.currentShuffleType = isShuffleEnabled ? .items : .off
+            saveQueueState()
+        }
     }
     var repeatMode: RepeatMode = .off {
-        didSet { saveQueueState() }
+        didSet {
+            switch repeatMode {
+            case .off:
+                MPRemoteCommandCenter.shared().changeRepeatModeCommand.currentRepeatType = .off
+            case .all:
+                MPRemoteCommandCenter.shared().changeRepeatModeCommand.currentRepeatType = .all
+            case .one:
+                MPRemoteCommandCenter.shared().changeRepeatModeCommand.currentRepeatType = .one
+            }
+            saveQueueState()
+        }
     }
 
     // MARK: - Sleep Timer State
@@ -218,9 +234,12 @@ final class AudioPlayerEngine {
     private var positionTimer: Timer?
     private var currentArtworkImage: UIImage?
     private var lastSavedSecond: Int = -1
+    private var nominalMixerVolume: Float = 1.0
+    private var crossfadeTriggerLock: Bool = false
+    private var trackStartFadeRemaining: Double = 0.0
 
-    private let chunkDurationSeconds: Double = 1.5
-    private let maxScheduledChunks: Int = 4
+    private let chunkDurationSeconds: Double = 1.2
+    private let maxScheduledChunks: Int = 6
     private static let persistedQueueKey = "auric.persistedQueue.v1"
 
     var onResolveTrackURL: ((TrackRecord) -> URL?)?
@@ -270,10 +289,17 @@ final class AudioPlayerEngine {
 
     private func configureEQBands() {
         let frequencies: [Float] = [60, 230, 910, 3600, 10000, 16000]
+        let bandwidths: [Float] = [1.1, 1.0, 1.0, 1.0, 1.0, 1.1]
         for (index, band) in eqNode.bands.enumerated() where index < frequencies.count {
-            band.filterType = .parametric
+            if index == 0 {
+                band.filterType = .lowShelf
+            } else if index == frequencies.count - 1 {
+                band.filterType = .highShelf
+            } else {
+                band.filterType = .parametric
+            }
             band.frequency = frequencies[index]
-            band.bandwidth = 1.0
+            band.bandwidth = bandwidths[index]
             band.gain = 0.0
             band.bypass = true
         }
@@ -540,6 +566,7 @@ final class AudioPlayerEngine {
         scheduledChunkCount = 0
         isNextTrackPreScheduled = false
         nextGaplessDecoder = nil
+        crossfadeTriggerLock = false
 
         do {
             try decoder.seek(toFrame: targetFrame)
@@ -560,6 +587,11 @@ final class AudioPlayerEngine {
         } catch {
             AppLogger.audio.error("Seek failed: \(error.localizedDescription, privacy: .public)")
         }
+    }
+
+    func seekRelative(by deltaSeconds: TimeInterval) {
+        guard duration > 0 else { return }
+        seek(to: max(0, min(duration, currentTime + deltaSeconds)))
     }
 
     func toggleShuffle() {
@@ -653,16 +685,16 @@ final class AudioPlayerEngine {
             engine.disconnectNodeOutput(playerNode)
             engine.disconnectNodeOutput(eqNode)
 
-            if !bitPerfectMode && eqEnabled {
-                engine.connect(playerNode, to: eqNode, format: format)
-                engine.connect(eqNode, to: engine.mainMixerNode, format: format)
-            } else {
-                engine.connect(playerNode, to: engine.mainMixerNode, format: format)
-            }
+            // Keep eqNode connected in graph; when bitPerfectMode is ON or eqEnabled is OFF,
+            // eqNode.bypass = true passes PCM buffers through untouched while allowing instant
+            // zero-glitch live toggling of EQ and Bit-Perfect mode during playback.
+            engine.connect(playerNode, to: eqNode, format: format)
+            engine.connect(eqNode, to: engine.mainMixerNode, format: format)
 
             self.activeDecoder = decoder
             self.nextGaplessDecoder = nil
             self.isNextTrackPreScheduled = false
+            self.crossfadeTriggerLock = false
             self.currentTrack = track
             self.currentIndex = index
             self.baseSeekFrame = 0
@@ -672,6 +704,13 @@ final class AudioPlayerEngine {
             self.playbackErrorBanner = nil
 
             applyDSPAndRefreshSignalPath()
+
+            if !bitPerfectMode && crossfadeEnabled && !startPaused {
+                self.trackStartFadeRemaining = min(2.2, max(0.6, crossfadeSeconds * 0.5))
+                engine.mainMixerNode.outputVolume = nominalMixerVolume * 0.15
+            } else {
+                self.trackStartFadeRemaining = 0.0
+            }
 
             onTrackChanged?(track)
 
@@ -717,7 +756,7 @@ final class AudioPlayerEngine {
                         }
                     }
                 } else {
-                    if gaplessEnabled && !isNextTrackPreScheduled && repeatMode != .one && sleepTimerOption != .endOfTrack {
+                    if gaplessEnabled && !crossfadeEnabled && !isNextTrackPreScheduled && repeatMode != .one && sleepTimerOption != .endOfTrack {
                         prepareGaplessNextIfPossible(token: token)
                     }
                     break
@@ -774,6 +813,7 @@ final class AudioPlayerEngine {
         if let finished = currentTrack, let tid = finished.raw.id {
             onTrackFinishedListening?(tid, duration, signalPath.verification.isBitPerfect)
             history.insert(finished, at: 0)
+            if history.count > 100 { history.removeLast() }
         }
 
         if sleepTimerOption == .endOfTrack {
@@ -792,6 +832,8 @@ final class AudioPlayerEngine {
         guard let nextIdx = nextTrackIndex() else {
             isPlaying = false
             currentTime = duration
+            currentAudioLevel = 0
+            currentPeakLevel = 0
             updateNowPlayingInfo()
             return
         }
@@ -803,6 +845,7 @@ final class AudioPlayerEngine {
             activeDecoder = promotedDecoder
             nextGaplessDecoder = nil
             isNextTrackPreScheduled = false
+            crossfadeTriggerLock = false
             currentTrack = nextTrack
             currentIndex = nextIdx
             // playerNode.sampleTime continues monotonically across gapless buffers; subtracting the
@@ -836,23 +879,38 @@ final class AudioPlayerEngine {
 
     private func applyDSPAndRefreshSignalPath() {
         if bitPerfectMode {
+            nominalMixerVolume = 1.0
             engine.mainMixerNode.outputVolume = 1.0
+            for band in eqNode.bands {
+                band.gain = 0.0
+                band.bypass = true
+            }
             eqNode.globalGain = 0.0
             eqNode.bypass = true
         } else {
             if replayGainEnabled, let rgDb = currentTrack?.replayGainTrackDb ?? currentTrack?.replayGainAlbumDb {
                 let linear = pow(10.0, Float(rgDb) / 20.0)
-                engine.mainMixerNode.outputVolume = min(1.0, max(0.1, linear))
+                nominalMixerVolume = min(1.0, max(0.1, linear))
             } else {
-                engine.mainMixerNode.outputVolume = 1.0
+                nominalMixerVolume = 1.0
             }
+            engine.mainMixerNode.outputVolume = nominalMixerVolume
 
             let gains = activeEQGainsDb
+            var maxPositiveBoost: Float = 0.0
             for (idx, band) in eqNode.bands.enumerated() where idx < gains.count {
-                band.gain = eqEnabled ? gains[idx] : 0.0
+                let g = eqEnabled ? gains[idx] : 0.0
+                band.gain = g
                 band.bypass = !eqEnabled
+                if g > maxPositiveBoost {
+                    maxPositiveBoost = g
+                }
             }
-            eqNode.globalGain = eqEnabled ? preampGainDb : 0.0
+            // Anti-clipping headroom protection when positive EQ bands are boosted
+            let antiClipAttenuation: Float = (eqEnabled && preampGainDb >= 0 && maxPositiveBoost > 2.0)
+                ? -(maxPositiveBoost - 2.0) * 0.35
+                : 0.0
+            eqNode.globalGain = eqEnabled ? max(-12.0, min(6.0, preampGainDb + antiClipAttenuation)) : 0.0
             eqNode.bypass = !eqEnabled
         }
         refreshSignalPath()
@@ -866,7 +924,7 @@ final class AudioPlayerEngine {
             sessionSampleRate: session.sampleRate,
             outputLatency: session.outputLatency,
             currentRoute: session.currentRoute,
-            mixerVolume: engine.mainMixerNode.outputVolume,
+            mixerVolume: nominalMixerVolume,
             bitPerfectModeEnabled: bitPerfectMode,
             replayGainEnabled: replayGainEnabled,
             eqEnabled: eqEnabled,
@@ -874,27 +932,37 @@ final class AudioPlayerEngine {
         )
     }
 
-    // MARK: - Sample-Accurate Position Polling & Sleep Timer Tick
+    // MARK: - 30Hz Sample-Accurate Position Polling, Smooth Crossfade & Sleep Timer Tick
 
     private func startPositionTimer() {
         positionTimer?.invalidate()
-        positionTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.tickTimer()
             }
         }
+        RunLoop.main.add(timer, forMode: .common)
+        positionTimer = timer
     }
 
     private func tickTimer() {
+        let dt = 1.0 / 30.0
+
+        // 1. Sleep timer countdown with gentle 5-second volume fade-out
         if let rem = sleepTimerRemainingSeconds, isPlaying {
-            let nextRem = rem - 0.1
+            let nextRem = rem - dt
             if nextRem <= 0 {
                 sleepTimerRemainingSeconds = nil
                 sleepTimerOption = .off
                 pause()
+                engine.mainMixerNode.outputVolume = nominalMixerVolume
                 return
             } else {
                 sleepTimerRemainingSeconds = nextRem
+                if nextRem < 5.0 && !bitPerfectMode {
+                    let fadeRatio = Float(max(0.05, nextRem / 5.0))
+                    engine.mainMixerNode.outputVolume = nominalMixerVolume * fadeRatio
+                }
             }
         }
 
@@ -902,9 +970,28 @@ final class AudioPlayerEngine {
               let decoder = activeDecoder,
               let nodeTime = playerNode.lastRenderTime,
               let playerTime = playerNode.playerTime(forNodeTime: nodeTime) else {
+            if !isPlaying && (currentAudioLevel > 0.001 || currentPeakLevel > 0.001) {
+                currentAudioLevel *= 0.75
+                currentPeakLevel *= 0.75
+            }
             return
         }
 
+        // 2. Smooth audio level metering
+        let targetRMS = decoder.lastChunkRMSLevel
+        let targetPeak = decoder.lastChunkPeakLevel
+        currentAudioLevel = currentAudioLevel * 0.80 + targetRMS * 0.20
+        currentPeakLevel = currentPeakLevel * 0.78 + targetPeak * 0.22
+
+        // 3. Track-start crossfade fade-in envelope
+        if trackStartFadeRemaining > 0 && !bitPerfectMode {
+            trackStartFadeRemaining = max(0, trackStartFadeRemaining - dt)
+            let totalFadeIn = max(0.5, min(2.2, crossfadeSeconds * 0.5))
+            let progress = Float(1.0 - (trackStartFadeRemaining / totalFadeIn))
+            engine.mainMixerNode.outputVolume = nominalMixerVolume * min(1.0, max(0.15, progress))
+        }
+
+        // 4. Sample-accurate timestamp update
         let currentSample = baseSeekFrame + playerTime.sampleTime
         let seconds = Double(max(0, currentSample)) / decoder.sampleRate
         if seconds.isFinite {
@@ -913,6 +1000,19 @@ final class AudioPlayerEngine {
             if secInt != lastSavedSecond && secInt % 5 == 0 {
                 lastSavedSecond = secInt
                 saveQueueState()
+            }
+
+            // 5. Outgoing track crossfade envelope & transition
+            if !bitPerfectMode && crossfadeEnabled && duration > crossfadeSeconds * 2.2 {
+                let remaining = duration - currentTime
+                if remaining <= crossfadeSeconds && remaining > 0.12 {
+                    let fadeOutRatio = Float(max(0.08, remaining / crossfadeSeconds))
+                    engine.mainMixerNode.outputVolume = nominalMixerVolume * fadeOutRatio
+                } else if remaining <= 0.12 && !crossfadeTriggerLock && nextTrackIndex() != nil {
+                    crossfadeTriggerLock = true
+                    engine.mainMixerNode.outputVolume = nominalMixerVolume
+                    handleTrackCompletion()
+                }
             }
         }
     }
@@ -962,6 +1062,38 @@ final class AudioPlayerEngine {
             }
             return .success
         }
+
+        center.changeShuffleModeCommand.isEnabled = true
+        center.changeShuffleModeCommand.addTarget { [weak self] event in
+            guard let shuffleEvent = event as? MPChangeShuffleModeCommandEvent else {
+                return .commandFailed
+            }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let shouldShuffle = (shuffleEvent.shuffleType != .off)
+                if self.isShuffleEnabled != shouldShuffle {
+                    self.toggleShuffle()
+                }
+            }
+            return .success
+        }
+
+        center.changeRepeatModeCommand.isEnabled = true
+        center.changeRepeatModeCommand.addTarget { [weak self] event in
+            guard let repeatEvent = event as? MPChangeRepeatModeCommandEvent else {
+                return .commandFailed
+            }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                switch repeatEvent.repeatType {
+                case .off: self.repeatMode = .off
+                case .one: self.repeatMode = .one
+                case .all: self.repeatMode = .all
+                @unknown default: self.repeatMode = .off
+                }
+            }
+            return .success
+        }
     }
 
     private func updateNowPlayingInfo() {
@@ -976,7 +1108,10 @@ final class AudioPlayerEngine {
             MPMediaItemPropertyAlbumTitle: track.album,
             MPMediaItemPropertyPlaybackDuration: duration,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: currentTime,
-            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
+            MPNowPlayingInfoPropertyPlaybackQueueIndex: max(0, currentIndex),
+            MPNowPlayingInfoPropertyPlaybackQueueCount: queue.count
         ]
 
         if let image = currentArtworkImage {
@@ -1035,9 +1170,12 @@ final class AudioPlayerEngine {
 
     private func handleRouteChange(reasonValue: UInt?) {
         if let reasonValue,
-           let reason = AVAudioSession.RouteChangeReason(rawValue: reasonValue),
-           reason == .oldDeviceUnavailable {
-            pause()
+           let reason = AVAudioSession.RouteChangeReason(rawValue: reasonValue) {
+            if reason == .oldDeviceUnavailable {
+                pause()
+            } else if reason == .newDeviceAvailable, let sr = activeDecoder?.sampleRate {
+                try? AVAudioSession.sharedInstance().setPreferredSampleRate(sr)
+            }
         }
         refreshSignalPath()
     }

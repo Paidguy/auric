@@ -1,3 +1,4 @@
+import Accelerate
 import AVFoundation
 import Foundation
 
@@ -10,6 +11,8 @@ protocol AudioDecoder: AnyObject {
     var totalFrames: AVAudioFramePosition { get }
     var currentFrame: AVAudioFramePosition { get }
     var durationSeconds: TimeInterval { get }
+    var lastChunkRMSLevel: Float { get }
+    var lastChunkPeakLevel: Float { get }
 
     func seek(toFrame frame: AVAudioFramePosition) throws
     func readChunk(frameCount: AVAudioFrameCount) throws -> AVAudioPCMBuffer?
@@ -18,13 +21,19 @@ protocol AudioDecoder: AnyObject {
 final class AVAudioFileDecoder: AudioDecoder {
     let fileURL: URL
     private let audioFile: AVAudioFile
+    private let lock = NSLock()
     let processingFormat: AVAudioFormat
     let sampleRate: Double
     let channelCount: AVAudioChannelCount
     let totalFrames: AVAudioFramePosition
 
+    private(set) var lastChunkRMSLevel: Float = 0.0
+    private(set) var lastChunkPeakLevel: Float = 0.0
+
     var currentFrame: AVAudioFramePosition {
-        audioFile.framePosition
+        lock.lock()
+        defer { lock.unlock() }
+        return audioFile.framePosition
     }
 
     var durationSeconds: TimeInterval {
@@ -42,21 +51,44 @@ final class AVAudioFileDecoder: AudioDecoder {
     }
 
     func seek(toFrame frame: AVAudioFramePosition) throws {
+        lock.lock()
+        defer { lock.unlock() }
         let clamped = max(0, min(frame, totalFrames))
         audioFile.framePosition = clamped
     }
 
     func readChunk(frameCount: AVAudioFrameCount) throws -> AVAudioPCMBuffer? {
+        lock.lock()
+        defer { lock.unlock() }
+
         let remaining = totalFrames - audioFile.framePosition
-        guard remaining > 0 else { return nil }
+        guard remaining > 0 else {
+            lastChunkRMSLevel = 0
+            lastChunkPeakLevel = 0
+            return nil
+        }
         let framesToRead = AVAudioFrameCount(min(Int64(frameCount), remaining))
         guard let buffer = AVAudioPCMBuffer(pcmFormat: processingFormat, frameCapacity: framesToRead) else {
             return nil
         }
         try audioFile.read(into: buffer, frameCount: framesToRead)
         if buffer.frameLength == 0 {
+            lastChunkRMSLevel = 0
+            lastChunkPeakLevel = 0
             return nil
         }
+
+        // Fast SIMD vDSP RMS & Peak metering on channel 0
+        if let ch0 = buffer.floatChannelData?[0] {
+            let count = vDSP_Length(min(buffer.frameLength, 4096))
+            var rms: Float = 0
+            var peak: Float = 0
+            vDSP_rmsqv(ch0, 1, &rms, count)
+            vDSP_maxmgv(ch0, 1, &peak, count)
+            lastChunkRMSLevel = min(1.0, max(0.0, rms))
+            lastChunkPeakLevel = min(1.0, max(0.0, peak))
+        }
+
         return buffer
     }
 }

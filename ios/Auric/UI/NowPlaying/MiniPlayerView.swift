@@ -12,51 +12,51 @@ struct LiquidGlassMiniPlayerAccessory: View {
 
     @Environment(\.tabViewBottomAccessoryPlacement) private var placement
     @State private var dragOffset: CGFloat = 0
+    @State private var lockedAxis: Axis? = nil
 
     var body: some View {
         let isInline = (placement == .inline)
 
         HStack(spacing: isInline ? 8 : 11) {
-            Button {
-                guard engine.currentTrack != nil else { return }
-                Haptics.lightImpact()
-                onExpand()
-            } label: {
-                HStack(spacing: isInline ? 8 : 10) {
-                    ArtworkImageView(
-                        artworkKey: engine.currentTrack?.artworkKey,
-                        cornerRadius: isInline ? 6 : 8,
-                        fullResolution: false
-                    )
-                    .frame(width: isInline ? 28 : 38, height: isInline ? 28 : 38)
-                    .shadow(color: Color.black.opacity(0.16), radius: 4, x: 0, y: 1.5)
+            HStack(spacing: isInline ? 8 : 10) {
+                ArtworkImageView(
+                    artworkKey: engine.currentTrack?.artworkKey,
+                    cornerRadius: isInline ? 6 : 8,
+                    fullResolution: false
+                )
+                .frame(width: isInline ? 28 : 38, height: isInline ? 28 : 38)
+                .shadow(color: Color.black.opacity(0.18), radius: 5, x: 0, y: 2)
 
-                    if isInline {
+                if isInline {
+                    Text(engine.currentTrack?.title ?? "Not Playing")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(engine.currentTrack == nil ? .secondary : .primary)
+                        .lineLimit(1)
+                } else {
+                    VStack(alignment: .leading, spacing: 1.5) {
                         Text(engine.currentTrack?.title ?? "Not Playing")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(engine.currentTrack == nil ? .secondary : .primary)
                             .lineLimit(1)
-                    } else {
-                        VStack(alignment: .leading, spacing: 1.5) {
-                            Text(engine.currentTrack?.title ?? "Not Playing")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(engine.currentTrack == nil ? .secondary : .primary)
-                                .lineLimit(1)
 
-                            if let artist = engine.currentTrack?.artist, !artist.isEmpty {
-                                Text(artist)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
+                        if let artist = engine.currentTrack?.artist, !artist.isEmpty {
+                            Text(artist)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
                         }
                     }
-
-                    Spacer(minLength: 4)
                 }
-                .contentShape(Rectangle())
+
+                Spacer(minLength: 4)
             }
-            .buttonStyle(.plain)
+            .offset(x: dragOffset)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                guard engine.currentTrack != nil else { return }
+                Haptics.lightImpact()
+                onExpand()
+            }
 
             Button {
                 guard engine.currentTrack != nil else { return }
@@ -70,7 +70,7 @@ struct LiquidGlassMiniPlayerAccessory: View {
                     .frame(width: isInline ? 32 : 36, height: isInline ? 32 : 36)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(ScaleTouchButtonStyle())
+            .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.86))
             .disabled(engine.currentTrack == nil)
             .accessibilityLabel(engine.isPlaying ? "Pause" : "Play")
 
@@ -86,7 +86,7 @@ struct LiquidGlassMiniPlayerAccessory: View {
                         .frame(width: 36, height: 36)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(ScaleTouchButtonStyle())
+                .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.86))
                 .disabled(engine.currentTrack == nil)
                 .accessibilityLabel("Next")
             }
@@ -94,33 +94,41 @@ struct LiquidGlassMiniPlayerAccessory: View {
         .padding(.leading, isInline ? 8 : 10)
         .padding(.trailing, isInline ? 6 : 8)
         .padding(.vertical, isInline ? 4 : 6)
-        .offset(x: dragOffset)
         .animation(.spring(response: 0.34, dampingFraction: 0.86), value: isInline)
-        .gesture(
-            DragGesture(minimumDistance: 24)
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 14)
                 .onChanged { value in
                     guard engine.currentTrack != nil else { return }
-                    if abs(value.translation.width) > abs(value.translation.height) {
-                        dragOffset = value.translation.width * 0.35
+                    let dx = value.translation.width
+                    let dy = value.translation.height
+                    if lockedAxis == nil {
+                        if abs(dx) > 12 || abs(dy) > 12 {
+                            lockedAxis = abs(dx) > abs(dy) * 1.2 ? .horizontal : .vertical
+                        }
+                    }
+                    if lockedAxis == .horizontal {
+                        dragOffset = dx * 0.38
                     }
                 }
                 .onEnded { value in
-                    guard engine.currentTrack != nil else {
-                        dragOffset = 0
-                        return
+                    defer {
+                        lockedAxis = nil
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.80)) {
+                            dragOffset = 0
+                        }
                     }
-                    if value.translation.height < -28 {
+                    guard engine.currentTrack != nil else { return }
+                    if lockedAxis == .vertical, value.translation.height < -20 || value.predictedEndTranslation.height < -60 {
                         Haptics.lightImpact()
                         onExpand()
-                    } else if value.translation.width < -48 {
-                        Haptics.lightImpact()
-                        engine.skipToNext()
-                    } else if value.translation.width > 48 {
-                        Haptics.lightImpact()
-                        engine.skipToPrevious()
-                    }
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
-                        dragOffset = 0
+                    } else if lockedAxis == .horizontal {
+                        if value.translation.width < -44 || value.predictedEndTranslation.width < -110 {
+                            Haptics.lightImpact()
+                            engine.skipToNext()
+                        } else if value.translation.width > 44 || value.predictedEndTranslation.width > 110 {
+                            Haptics.lightImpact()
+                            engine.skipToPrevious()
+                        }
                     }
                 }
         )
@@ -135,40 +143,40 @@ struct MiniPlayerView: View {
     let onExpand: () -> Void
 
     @State private var dragOffset: CGFloat = 0
+    @State private var lockedAxis: Axis? = nil
 
     var body: some View {
         if let track = engine.currentTrack {
             HStack(spacing: 11) {
-                Button {
+                HStack(spacing: 11) {
+                    ArtworkImageView(
+                        artworkKey: track.artworkKey,
+                        cornerRadius: 8,
+                        fullResolution: false
+                    )
+                    .frame(width: 40, height: 40)
+                    .shadow(color: Color.black.opacity(0.18), radius: 5, x: 0, y: 2)
+
+                    VStack(alignment: .leading, spacing: 1.5) {
+                        Text(track.title)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+
+                        Text(track.artist)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+
+                    Spacer(minLength: 4)
+                }
+                .offset(x: dragOffset)
+                .contentShape(Rectangle())
+                .onTapGesture {
                     Haptics.lightImpact()
                     onExpand()
-                } label: {
-                    HStack(spacing: 11) {
-                        ArtworkImageView(
-                            artworkKey: track.artworkKey,
-                            cornerRadius: 8,
-                            fullResolution: false
-                        )
-                        .frame(width: 40, height: 40)
-                        .shadow(color: Color.black.opacity(0.16), radius: 4, x: 0, y: 2)
-
-                        VStack(alignment: .leading, spacing: 1.5) {
-                            Text(track.title)
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-
-                            Text(track.artist)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-
-                        Spacer(minLength: 4)
-                    }
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
 
                 Button {
                     Haptics.mediumImpact()
@@ -181,7 +189,7 @@ struct MiniPlayerView: View {
                         .frame(width: 38, height: 38)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(ScaleTouchButtonStyle())
+                .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.86))
                 .accessibilityLabel(engine.isPlaying ? "Pause" : "Play")
 
                 Button {
@@ -194,34 +202,45 @@ struct MiniPlayerView: View {
                         .frame(width: 38, height: 38)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(ScaleTouchButtonStyle())
+                .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.86))
                 .accessibilityLabel("Next")
             }
             .padding(.leading, 10)
             .padding(.trailing, 8)
             .padding(.vertical, 8)
             .auricGlassCapsule()
-            .offset(x: dragOffset)
-            .gesture(
-                DragGesture(minimumDistance: 24)
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 14)
                     .onChanged { value in
-                        if abs(value.translation.width) > abs(value.translation.height) {
-                            dragOffset = value.translation.width * 0.35
+                        let dx = value.translation.width
+                        let dy = value.translation.height
+                        if lockedAxis == nil {
+                            if abs(dx) > 12 || abs(dy) > 12 {
+                                lockedAxis = abs(dx) > abs(dy) * 1.2 ? .horizontal : .vertical
+                            }
+                        }
+                        if lockedAxis == .horizontal {
+                            dragOffset = dx * 0.38
                         }
                     }
                     .onEnded { value in
-                        if value.translation.height < -32 {
+                        defer {
+                            lockedAxis = nil
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.80)) {
+                                dragOffset = 0
+                            }
+                        }
+                        if lockedAxis == .vertical, value.translation.height < -22 || value.predictedEndTranslation.height < -65 {
                             Haptics.lightImpact()
                             onExpand()
-                        } else if value.translation.width < -50 {
-                            Haptics.lightImpact()
-                            engine.skipToNext()
-                        } else if value.translation.width > 50 {
-                            Haptics.lightImpact()
-                            engine.skipToPrevious()
-                        }
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
-                            dragOffset = 0
+                        } else if lockedAxis == .horizontal {
+                            if value.translation.width < -46 || value.predictedEndTranslation.width < -110 {
+                                Haptics.lightImpact()
+                                engine.skipToNext()
+                            } else if value.translation.width > 46 || value.predictedEndTranslation.width > 110 {
+                                Haptics.lightImpact()
+                                engine.skipToPrevious()
+                            }
                         }
                     }
             )

@@ -816,9 +816,133 @@ private struct HiddenHardwareVolumeBridge: UIViewRepresentable {
     }
 }
 
+// MARK: - Authentic Apple Music Transport Button Style (Circular Press Halo + Spring Bounce)
+
+struct AppleMusicTransportButtonStyle: ButtonStyle {
+    var haloDiameter: CGFloat = 58
+    var scaleAmount: CGFloat = 0.84
+
+    func makeBody(configuration: Configuration) -> some View {
+        ZStack {
+            Circle()
+                .fill(Color.white.opacity(configuration.isPressed ? 0.16 : 0.0))
+                .frame(width: haloDiameter, height: haloDiameter)
+                .scaleEffect(configuration.isPressed ? 1.0 : 0.72)
+
+            configuration.label
+                .scaleEffect(configuration.isPressed ? scaleAmount : 1.0)
+                .opacity(configuration.isPressed ? 0.92 : 1.0)
+        }
+        .animation(.spring(response: 0.24, dampingFraction: 0.72), value: configuration.isPressed)
+    }
+}
+
+// MARK: - Apple Music Auto-Scrolling Overflow Marquee Text
+
+struct AppleMusicMarqueeText: View {
+    let text: String
+    var font: Font = .system(size: 21, weight: .bold)
+    var foregroundStyle: Color = .white
+    var spacing: CGFloat = 44
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var containerWidth: CGFloat = 0
+    @State private var textWidth: CGFloat = 0
+    @State private var offset: CGFloat = 0
+    @State private var animationTask: Task<Void, Never>?
+
+    private var shouldScroll: Bool {
+        !reduceMotion && textWidth > containerWidth + 2 && containerWidth > 20
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            let availWidth = geo.size.width
+            ZStack(alignment: .leading) {
+                // Hidden sizer to measure exact intrinsic single-line text width
+                Text(text)
+                    .font(font)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .hidden()
+                    .background(
+                        GeometryReader { textGeo in
+                            Color.clear
+                                .onAppear {
+                                    containerWidth = availWidth
+                                    textWidth = textGeo.size.width
+                                }
+                                .onChange(of: textGeo.size.width) { _, newW in
+                                    textWidth = newW
+                                }
+                                .onChange(of: availWidth) { _, newAvail in
+                                    containerWidth = newAvail
+                                }
+                        }
+                    )
+
+                if shouldScroll {
+                    HStack(spacing: spacing) {
+                        Text(text)
+                            .font(font)
+                            .foregroundStyle(foregroundStyle)
+                            .fixedSize(horizontal: true, vertical: false)
+
+                        Text(text)
+                            .font(font)
+                            .foregroundStyle(foregroundStyle)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    .offset(x: offset)
+                    .frame(width: availWidth, alignment: .leading)
+                    .clipped()
+                    .mask(
+                        LinearGradient(
+                            stops: [
+                                .init(color: offset < -2 ? .clear : .black, location: 0.0),
+                                .init(color: .black, location: offset < -2 ? 0.05 : 0.0),
+                                .init(color: .black, location: 0.92),
+                                .init(color: .clear, location: 1.0)
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                } else {
+                    Text(text)
+                        .font(font)
+                        .foregroundStyle(foregroundStyle)
+                        .lineLimit(1)
+                        .frame(width: availWidth, alignment: .leading)
+                }
+            }
+        }
+        .frame(height: 26)
+        .task(id: "\(text)_\(shouldScroll)") {
+            animationTask?.cancel()
+            offset = 0
+            guard shouldScroll else { return }
+            animationTask = Task { @MainActor in
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 2_400_000_000)
+                    guard !Task.isCancelled, shouldScroll else { break }
+                    let distance = textWidth + spacing
+                    let duration = max(4.5, Double(distance) / 34.0)
+                    withAnimation(.linear(duration: duration)) {
+                        offset = -distance
+                    }
+                    try? await Task.sleep(nanoseconds: UInt64((duration + 0.35) * 1_000_000_000))
+                    guard !Task.isCancelled else { break }
+                    offset = 0
+                }
+            }
+        }
+    }
+}
+
 struct InteractiveVolumeBar: View {
     @State private var observer = SystemVolumeObserver()
     @State private var isDragging = false
+    @State private var dragStartVolume: Float = 0.5
     @State private var dragVolume: Float = 0.5
     @State private var pendingHardwareVolume: Float?
 
@@ -829,14 +953,15 @@ struct InteractiveVolumeBar: View {
     var body: some View {
         HStack(spacing: 12) {
             Button {
-                let next = max(0, observer.volume - 0.1)
+                let next = max(0, observer.volume - 0.08)
                 pendingHardwareVolume = next
                 Haptics.selection()
             } label: {
                 Image(systemName: "speaker.fill")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(Color.white.opacity(isDragging ? 0.96 : 0.54))
-                    .frame(width: 18, height: 24)
+                    .scaleEffect(isDragging && displayedVolume <= 0.02 ? 1.15 : 1.0)
+                    .frame(width: 20, height: 26)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Decrease Volume")
@@ -844,7 +969,7 @@ struct InteractiveVolumeBar: View {
             GeometryReader { geo in
                 let totalWidth = max(10, geo.size.width)
                 let fillWidth = totalWidth * min(1.0, max(0.0, displayedVolume))
-                let barHeight: CGFloat = isDragging ? 11 : 6
+                let barHeight: CGFloat = isDragging ? 12 : 5.5
 
                 ZStack(alignment: .leading) {
                     Capsule()
@@ -853,40 +978,51 @@ struct InteractiveVolumeBar: View {
 
                     Capsule()
                         .fill(Color.white.opacity(isDragging ? 1.0 : 0.86))
-                        .frame(width: max(barHeight, fillWidth), height: barHeight)
+                        .frame(width: max(0, fillWidth), height: barHeight)
                 }
-                .frame(height: 28)
+                .clipShape(Capsule())
+                .frame(height: 30)
                 .contentShape(Rectangle())
-                .gesture(
+                .highPriorityGesture(
                     DragGesture(minimumDistance: 0)
                         .onChanged { gesture in
                             if !isDragging {
                                 isDragging = true
+                                let touchRatio = Float(max(0, min(totalWidth, gesture.startLocation.x)) / totalWidth)
+                                // If finger starts close to current level, pan relatively; otherwise snap smoothly toward touch
+                                if abs(touchRatio - observer.volume) < 0.22 {
+                                    dragStartVolume = observer.volume
+                                } else {
+                                    dragStartVolume = touchRatio
+                                }
+                                dragVolume = dragStartVolume
                                 Haptics.selection()
                             }
-                            let ratio = Float(max(0, min(totalWidth, gesture.location.x)) / totalWidth)
+                            let delta = Float(gesture.translation.width / totalWidth)
+                            let ratio = min(1.0, max(0.0, dragStartVolume + delta))
                             dragVolume = ratio
                             pendingHardwareVolume = ratio
                         }
                         .onEnded { _ in
-                            withAnimation(.spring(response: 0.26, dampingFraction: 0.82)) {
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.80)) {
                                 isDragging = false
                             }
                         }
                 )
                 .animation(.spring(response: 0.22, dampingFraction: 0.78), value: isDragging)
             }
-            .frame(height: 28)
+            .frame(height: 30)
 
             Button {
-                let next = min(1, observer.volume + 0.1)
+                let next = min(1, observer.volume + 0.08)
                 pendingHardwareVolume = next
                 Haptics.selection()
             } label: {
                 Image(systemName: "speaker.wave.3.fill")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(Color.white.opacity(isDragging ? 0.96 : 0.54))
-                    .frame(width: 22, height: 24)
+                    .scaleEffect(isDragging && displayedVolume >= 0.98 ? 1.15 : 1.0)
+                    .frame(width: 22, height: 26)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Increase Volume")
@@ -945,6 +1081,7 @@ struct CustomInteractiveScrubber: View {
     var onScrubbingChanged: ((TimeInterval?) -> Void)? = nil
 
     @State private var isDragging: Bool = false
+    @State private var dragStartTime: TimeInterval = 0
     @State private var dragTime: TimeInterval = 0
 
     private var displayTime: TimeInterval {
@@ -960,7 +1097,7 @@ struct CustomInteractiveScrubber: View {
         GeometryReader { geo in
             let totalWidth = max(10, geo.size.width)
             let currentWidth = totalWidth * progress
-            let barHeight: CGFloat = isDragging ? 11 : 6
+            let barHeight: CGFloat = isDragging ? 12 : 5.5
 
             ZStack(alignment: .leading) {
                 Capsule()
@@ -969,34 +1106,47 @@ struct CustomInteractiveScrubber: View {
 
                 Capsule()
                     .fill(Color.white.opacity(isDragging ? 1.0 : 0.88))
-                    .frame(width: max(barHeight, currentWidth), height: barHeight)
+                    .frame(width: max(0, currentWidth), height: barHeight)
             }
-            .frame(height: 28)
+            .clipShape(Capsule())
+            .frame(height: 30)
             .contentShape(Rectangle())
-            .gesture(
+            .highPriorityGesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { gesture in
+                        let safeDuration = max(1, duration)
                         if !isDragging {
                             isDragging = true
+                            let touchRatio = Double(max(0, min(totalWidth, gesture.startLocation.x)) / totalWidth)
+                            let currentRatio = min(1.0, max(0.0, currentTime / safeDuration))
+                            // Authentic Apple Music scrubbing: pan relatively when grabbing near playhead, or jump when tapping far away
+                            if abs(touchRatio - currentRatio) < 0.18 {
+                                dragStartTime = currentTime
+                            } else {
+                                dragStartTime = touchRatio * safeDuration
+                            }
+                            dragTime = dragStartTime
+                            onScrubbingChanged?(dragTime)
                             Haptics.selection()
                         }
-                        let clampedX = max(0, min(totalWidth, gesture.location.x))
-                        let ratio = clampedX / totalWidth
-                        dragTime = ratio * max(1, duration)
+                        let deltaRatio = Double(gesture.translation.width / totalWidth)
+                        let newTime = min(safeDuration, max(0, dragStartTime + deltaRatio * safeDuration))
+                        dragTime = newTime
                         onScrubbingChanged?(dragTime)
                     }
                     .onEnded { _ in
                         Haptics.selection()
                         onSeek(dragTime)
                         onScrubbingChanged?(nil)
-                        withAnimation(.spring(response: 0.26, dampingFraction: 0.82)) {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.80)) {
                             isDragging = false
                         }
                     }
             )
+            .scaleEffect(x: isDragging ? 1.012 : 1.0, y: 1.0)
             .animation(.spring(response: 0.22, dampingFraction: 0.78), value: isDragging)
         }
-        .frame(height: 28)
+        .frame(height: 30)
     }
 }
 
@@ -1020,6 +1170,7 @@ struct DynamicArtworkBackdropView: View {
     let palette: ArtworkPalette
     var artworkKey: String?
     var isPlaying: Bool = false
+    var audioLevel: Float = 0.0
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
@@ -1030,10 +1181,11 @@ struct DynamicArtworkBackdropView: View {
     }
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 15.0, paused: !shouldAnimate)) { timeline in
+        TimelineView(.animation(minimumInterval: 1.0 / 20.0, paused: !shouldAnimate)) { timeline in
             let t = shouldAnimate ? timeline.date.timeIntervalSinceReferenceDate : 0
-            let dx = Float(sin(t * 0.24) * 0.11)
-            let dy = Float(cos(t * 0.19) * 0.11)
+            let energy = Double(min(0.35, max(0, audioLevel)))
+            let dx = Float(sin(t * 0.26) * (0.12 + energy * 0.18))
+            let dy = Float(cos(t * 0.21) * (0.12 + energy * 0.18))
 
             ZStack {
                 if #available(iOS 18.0, *) {
@@ -1041,23 +1193,23 @@ struct DynamicArtworkBackdropView: View {
                         width: 3,
                         height: 3,
                         points: [
-                            .init(0.0, 0.0), .init(0.5 + dx * 0.38, 0.0), .init(1.0, 0.0),
-                            .init(0.0, 0.5 + dy * 0.38), .init(0.5 + dx, 0.5 + dy), .init(1.0, 0.5 - dy * 0.38),
-                            .init(0.0, 1.0), .init(0.5 - dx * 0.38, 1.0), .init(1.0, 1.0)
+                            .init(0.0, 0.0), .init(0.5 + dx * 0.42, 0.0), .init(1.0, 0.0),
+                            .init(0.0, 0.5 + dy * 0.42), .init(0.5 + dx, 0.5 + dy), .init(1.0, 0.5 - dy * 0.42),
+                            .init(0.0, 1.0), .init(0.5 - dx * 0.42, 1.0), .init(1.0, 1.0)
                         ],
                         colors: [
-                            palette.primary.opacity(0.68), palette.backgroundTop.opacity(0.95), palette.primary.opacity(0.54),
-                            palette.secondary.opacity(0.58), palette.primary.opacity(0.46), palette.backgroundBottom,
-                            palette.backgroundBottom, palette.secondary.opacity(0.38), Color(red: 0.07, green: 0.07, blue: 0.09)
+                            palette.primary.opacity(0.76), palette.backgroundTop.opacity(0.95), palette.primary.opacity(0.62),
+                            palette.secondary.opacity(0.66), palette.primary.opacity(0.54 + energy * 0.22), palette.backgroundBottom,
+                            palette.backgroundBottom, palette.secondary.opacity(0.46), Color(red: 0.06, green: 0.06, blue: 0.08)
                         ]
                     )
                 } else {
                     LinearGradient(
                         colors: [
-                            palette.primary.opacity(0.64),
+                            palette.primary.opacity(0.72),
                             palette.backgroundTop,
                             palette.backgroundBottom,
-                            Color(red: 0.07, green: 0.07, blue: 0.09)
+                            Color(red: 0.06, green: 0.06, blue: 0.08)
                         ],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
@@ -1066,18 +1218,18 @@ struct DynamicArtworkBackdropView: View {
 
                 if let artworkKey {
                     ArtworkImageView(artworkKey: artworkKey, cornerRadius: 0)
-                        .blur(radius: 92)
-                        .scaleEffect(1.42)
-                        .opacity(0.42)
-                        .saturation(1.18)
+                        .blur(radius: 88)
+                        .scaleEffect(1.45 + CGFloat(energy * 0.08))
+                        .opacity(0.48)
+                        .saturation(1.24)
                 }
 
                 // Balanced editorial scrim so crisp white typography & controls pop effortlessly
                 LinearGradient(
                     colors: [
-                        Color.black.opacity(0.14),
-                        Color.black.opacity(0.24),
-                        Color.black.opacity(0.44)
+                        Color.black.opacity(0.10),
+                        Color.black.opacity(0.22),
+                        Color.black.opacity(0.46)
                     ],
                     startPoint: .top,
                     endPoint: .bottom
@@ -1085,7 +1237,7 @@ struct DynamicArtworkBackdropView: View {
             }
         }
         .ignoresSafeArea()
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.8), value: palette)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.75), value: palette)
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name.NSProcessInfoPowerStateDidChange)) { _ in
             isLowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
         }

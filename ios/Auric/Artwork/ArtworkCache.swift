@@ -139,8 +139,8 @@ actor ArtworkCache {
 
     nonisolated static func extractPalette(from image: UIImage) -> ArtworkPalette {
         guard let cgImage = image.cgImage else { return .defaultAuric }
-        let width = 8
-        let height = 8
+        let width = 16
+        let height = 16
         var rawBytes = [UInt8](repeating: 0, count: width * height * 4)
         let colorSpace = CGColorSpaceCreateDeviceRGB()
         guard let context = CGContext(
@@ -156,9 +156,9 @@ actor ArtworkCache {
         }
         context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
 
-        var rTop: Double = 0, gTop: Double = 0, bTop: Double = 0
-        var rBot: Double = 0, gBot: Double = 0, bBot: Double = 0
-        let halfPixels = Double(width * (height / 2))
+        var topR: Double = 0, topG: Double = 0, topB: Double = 0, topWeight: Double = 0
+        var botR: Double = 0, botG: Double = 0, botB: Double = 0, botWeight: Double = 0
+        var bestR: Double = 0.85, bestG: Double = 0.18, bestB: Double = 0.32, bestScore: Double = -1
 
         for y in 0 ..< height {
             for x in 0 ..< width {
@@ -166,35 +166,95 @@ actor ArtworkCache {
                 let r = Double(rawBytes[idx]) / 255.0
                 let g = Double(rawBytes[idx + 1]) / 255.0
                 let b = Double(rawBytes[idx + 2]) / 255.0
+
+                let maxC = max(r, max(g, b))
+                let minC = min(r, min(g, b))
+                let delta = maxC - minC
+                let sat = maxC > 0.001 ? (delta / maxC) : 0
+                let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+                // Prefer rich mid-tone chromatic pixels over near-black or near-white borders
+                let midToneFactor = max(0.15, 1.0 - abs(lum - 0.48) * 1.45)
+                let weight = 0.25 + (sat * sat * 3.8 + delta * 1.5) * midToneFactor
+
                 if y < height / 2 {
-                    rTop += r; gTop += g; bTop += b
+                    topR += r * weight
+                    topG += g * weight
+                    topB += b * weight
+                    topWeight += weight
                 } else {
-                    rBot += r; gBot += g; bBot += b
+                    botR += r * weight
+                    botG += g * weight
+                    botB += b * weight
+                    botWeight += weight
+                }
+
+                let vibrancyScore = sat * 1.6 * midToneFactor
+                if vibrancyScore > bestScore && lum > 0.10 && lum < 0.90 {
+                    bestScore = vibrancyScore
+                    bestR = r
+                    bestG = g
+                    bestB = b
                 }
             }
         }
 
-        rTop /= halfPixels; gTop /= halfPixels; bTop /= halfPixels
-        rBot /= halfPixels; gBot /= halfPixels; bBot /= halfPixels
+        if topWeight > 0 {
+            topR /= topWeight; topG /= topWeight; topB /= topWeight
+        }
+        if botWeight > 0 {
+            botR /= botWeight; botG /= botWeight; botB /= botWeight
+        }
 
-        let primary = Color(
-            red: min(1.0, max(0.30, rTop * 1.25)),
-            green: min(1.0, max(0.22, gTop * 1.25)),
-            blue: min(1.0, max(0.30, bTop * 1.25))
+        func normalizeColor(r: Double, g: Double, b: Double, targetLumMin: Double, targetLumMax: Double, satBoost: Double) -> (Double, Double, Double) {
+            var uiR = CGFloat(r), uiG = CGFloat(g), uiB = CGFloat(b)
+            var h: CGFloat = 0, s: CGFloat = 0, br: CGFloat = 0, a: CGFloat = 1
+            UIColor(red: uiR, green: uiG, blue: uiB, alpha: 1).getHue(&h, saturation: &s, brightness: &br, alpha: &a)
+            let boostedS = min(0.92, s * CGFloat(satBoost))
+            let clampedB = min(CGFloat(targetLumMax), max(CGFloat(targetLumMin), br))
+            let adjusted = UIColor(hue: h, saturation: boostedS, brightness: clampedB, alpha: 1)
+            adjusted.getRed(&uiR, green: &uiG, blue: &uiB, alpha: &a)
+            return (Double(uiR), Double(uiG), Double(uiB))
+        }
+
+        let p = normalizeColor(
+            r: bestScore > 0.18 ? (bestR * 0.6 + topR * 0.4) : topR,
+            g: bestScore > 0.18 ? (bestG * 0.6 + topG * 0.4) : topG,
+            b: bestScore > 0.18 ? (bestB * 0.6 + topB * 0.4) : topB,
+            targetLumMin: 0.34,
+            targetLumMax: 0.68,
+            satBoost: 1.24
         )
-        let secondary = Color(
-            red: min(1.0, max(0.20, rBot * 1.15)),
-            green: min(1.0, max(0.18, gBot * 1.15)),
-            blue: min(1.0, max(0.25, bBot * 1.15))
+        let s = normalizeColor(
+            r: botR,
+            g: botG,
+            b: botB,
+            targetLumMin: 0.24,
+            targetLumMax: 0.54,
+            satBoost: 1.18
         )
-        let bgTop = Color(red: rTop * 0.45, green: gTop * 0.45, blue: bTop * 0.45)
-        let bgBottom = Color(red: rBot * 0.18, green: gBot * 0.18, blue: bBot * 0.22)
+        let bgT = normalizeColor(
+            r: topR,
+            g: topG,
+            b: topB,
+            targetLumMin: 0.20,
+            targetLumMax: 0.44,
+            satBoost: 1.15
+        )
+        let bgB = normalizeColor(
+            r: botR,
+            g: botG,
+            b: botB,
+            targetLumMin: 0.10,
+            targetLumMax: 0.26,
+            satBoost: 1.12
+        )
 
         return ArtworkPalette(
-            primary: primary,
-            secondary: secondary,
-            backgroundTop: bgTop,
-            backgroundBottom: bgBottom
+            primary: Color(red: p.0, green: p.1, blue: p.2),
+            secondary: Color(red: s.0, green: s.1, blue: s.2),
+            backgroundTop: Color(red: bgT.0, green: bgT.1, blue: bgT.2),
+            backgroundBottom: Color(red: bgB.0, green: bgB.1, blue: bgB.2)
         )
     }
 }
