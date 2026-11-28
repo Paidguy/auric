@@ -39,7 +39,6 @@ enum AnimatedArtworkLocator {
         }
         candidateBaseNames.append(contentsOf: ["cover", "animated", "artwork", "front"])
 
-        // 1. Check video sidecars (.mp4, .mov, .m4v)
         for base in candidateBaseNames {
             for ext in videoExtensions {
                 let candidate = dir.appendingPathComponent("\(base).\(ext)")
@@ -49,7 +48,6 @@ enum AnimatedArtworkLocator {
             }
         }
 
-        // 2. Check animated GIF / APNG sidecars
         for base in candidateBaseNames {
             for ext in animatedImageExtensions {
                 let candidate = dir.appendingPathComponent("\(base).\(ext)")
@@ -68,284 +66,63 @@ enum AnimatedArtworkLocator {
     }
 }
 
-// MARK: - Audiophile Realistic Vinyl Record View
-
-struct RealisticVinylDiscView: View {
-    let artworkKey: String?
-    let isPlaying: Bool
-    var size: CGFloat = 260
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !isPlaying || reduceMotion)) { timeline in
-            let angle = isPlaying && !reduceMotion
-                ? (timeline.date.timeIntervalSinceReferenceDate * 45.0).truncatingRemainder(dividingBy: 360.0)
-                : 0.0
-
-            ZStack {
-                // Vinyl outer disc base
-                Circle()
-                    .fill(
-                        RadialGradient(
-                            colors: [
-                                Color(white: 0.14),
-                                Color(white: 0.06),
-                                Color(white: 0.02)
-                            ],
-                            center: .center,
-                            startRadius: size * 0.15,
-                            endRadius: size * 0.5
-                        )
-                    )
-                    .frame(width: size, height: size)
-                    .shadow(color: Color.black.opacity(0.45), radius: 14, x: 4, y: 6)
-
-                // Concentric sound micro-grooves
-                ForEach([0.44, 0.41, 0.38, 0.35, 0.32, 0.29, 0.26, 0.23], id: \.self) { factor in
-                    Circle()
-                        .stroke(Color.white.opacity(0.04), lineWidth: 1.0)
-                        .frame(width: size * factor * 2, height: size * factor * 2)
-                }
-
-                // Anisotropic dual-cone specular light reflections (rotating with record)
-                AngularGradient(
-                    gradient: Gradient(colors: [
-                        Color.white.opacity(0.0),
-                        Color.white.opacity(0.12),
-                        Color.white.opacity(0.0),
-                        Color.white.opacity(0.0),
-                        Color.white.opacity(0.12),
-                        Color.white.opacity(0.0)
-                    ]),
-                    center: .center
-                )
-                .clipShape(Circle())
-                .frame(width: size, height: size)
-                .rotationEffect(.degrees(angle))
-
-                // Center Label with miniature Album Artwork
-                ZStack {
-                    Circle()
-                        .fill(Color(white: 0.12))
-                        .frame(width: size * 0.38, height: size * 0.38)
-
-                    ArtworkImageView(artworkKey: artworkKey, cornerRadius: size * 0.19, fullResolution: false, showShadow: false)
-                        .frame(width: size * 0.36, height: size * 0.36)
-                        .clipShape(Circle())
-                        .rotationEffect(.degrees(angle))
-
-                    // Center Spindle Hole
-                    Circle()
-                        .fill(Color(white: 0.02))
-                        .frame(width: size * 0.06, height: size * 0.06)
-                        .overlay(Circle().stroke(Color.white.opacity(0.35), lineWidth: 1))
-                }
-            }
-        }
-    }
-}
-
-// MARK: - Interactive Living Animated Cover View (Vinyl / Breathing Shimmer / 3D Touch Parallax)
-
-struct LivingAnimatedCoverView: View {
-    let artworkKey: String?
-    let audioFileURL: URL?
-    let albumTitle: String?
-    let albumFolderPath: String?
-    let isPlaying: Bool
-    let style: ArtworkMotionStyle
-    let palette: ArtworkPalette
-    var cornerRadius: CGFloat = 18
-    var enable3DTouchTilt: Bool = true
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var dragOffset: CGSize = .zero
-    @State private var isTouching: Bool = false
-    @State private var discoveredAsset: AnimatedArtworkAsset?
-
-    var body: some View {
-        GeometryReader { geo in
-            let side = min(geo.size.width - (style == .livingVinyl ? 64 : 44), geo.size.height)
-            let vinylOffset = isPlaying ? side * 0.36 : 0.0
-
-            HStack {
-                Spacer()
-
-                if style == .turntablePlatter {
-                    ZStack {
-                        if isPlaying && !reduceMotion {
-                            Circle()
-                                .fill(
-                                    RadialGradient(
-                                        colors: [palette.primary.opacity(0.42), palette.secondary.opacity(0.20), .clear],
-                                        center: .center,
-                                        startRadius: 20,
-                                        endRadius: side * 0.65
-                                    )
-                                )
-                                .frame(width: side * 1.12, height: side * 1.12)
-                                .blur(radius: 20)
-                        }
-
-                        RealisticVinylDiscView(
-                            artworkKey: artworkKey,
-                            isPlaying: isPlaying,
-                            size: side
-                        )
-                    }
-                } else {
-                    ZStack {
-                        // Ambient breathing glow behind the artwork (in breathing shimmer mode)
-                        if style == .breathingShimmer && isPlaying && !reduceMotion {
-                            RoundedRectangle(cornerRadius: cornerRadius + 6, style: .continuous)
-                                .fill(
-                                    RadialGradient(
-                                        colors: [palette.primary.opacity(0.48), palette.secondary.opacity(0.24), .clear],
-                                        center: .center,
-                                        startRadius: 20,
-                                        endRadius: side * 0.72
-                                    )
-                                )
-                                .frame(width: side * 1.12, height: side * 1.12)
-                                .blur(radius: 24)
-                                .scaleEffect(isPlaying ? 1.04 : 0.98)
-                                .animation(.easeInOut(duration: 2.2).repeatForever(autoreverses: true), value: isPlaying)
-                        }
-
-                        // Living Vinyl Disc (slides out to the right when playing)
-                        if style == .livingVinyl {
-                            RealisticVinylDiscView(
-                                artworkKey: artworkKey,
-                                isPlaying: isPlaying,
-                                size: side * 0.92
-                            )
-                            .offset(x: vinylOffset)
-                            .animation(.spring(response: 0.58, dampingFraction: 0.76), value: isPlaying)
-                        }
-
-                        // Front Album Sleeve / Cover
-                        ZStack {
-                            // Base Artwork
-                            ArtworkImageView(
-                                artworkKey: artworkKey,
-                                cornerRadius: cornerRadius,
-                                fullResolution: true,
-                                showShadow: false
-                            )
-
-                            // If sidecar video/GIF loop mode is active and asset found
-                            if style == .sidecarLoop, let asset = discoveredAsset, isPlaying && !reduceMotion {
-                                switch asset {
-                                case .video(let url):
-                                    SilentLoopingVideoPlayerView(videoURL: url, isPlaying: isPlaying)
-                                        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-                                case .animatedImage(let url):
-                                    AnimatedCGImageSequenceView(imageURL: url)
-                                        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-                                }
-                            }
-
-                            // Subtle specular light sweep overlay in Breathing Shimmer mode
-                            if style == .breathingShimmer && isPlaying && !reduceMotion {
-                                TimelineView(.animation(minimumInterval: 1.0 / 24.0)) { timeline in
-                                    let phase = (timeline.date.timeIntervalSinceReferenceDate * 0.25).truncatingRemainder(dividingBy: 1.0)
-                                    LinearGradient(
-                                        gradient: Gradient(colors: [
-                                            .clear,
-                                            Color.white.opacity(0.08),
-                                            Color.white.opacity(0.18),
-                                            Color.white.opacity(0.08),
-                                            .clear
-                                        ]),
-                                        startPoint: UnitPoint(x: CGFloat(phase * 2.0 - 0.5), y: 0),
-                                        endPoint: UnitPoint(x: CGFloat(phase * 2.0 + 0.5), y: 1)
-                                    )
-                                    .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-                                }
-                            }
-                        }
-                        .frame(width: side, height: side)
-                        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                                .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.8)
-                        )
-                        .shadow(color: Color.black.opacity(0.42), radius: 24, x: 0, y: 12)
-                        // Dynamic 3D Touch Parallax
-                        .rotation3DEffect(
-                            .degrees(enable3DTouchTilt ? Double(dragOffset.width / 14) : 0),
-                            axis: (x: 0.0, y: 1.0, z: 0.0)
-                        )
-                        .rotation3DEffect(
-                            .degrees(enable3DTouchTilt ? Double(-dragOffset.height / 14) : 0),
-                            axis: (x: 1.0, y: 0.0, z: 0.0)
-                        )
-                        .scaleEffect(isTouching ? 0.96 : (isPlaying ? 1.0 : 0.92))
-                        .animation(.spring(response: 0.38, dampingFraction: 0.76), value: isTouching)
-                        .animation(.spring(response: 0.42, dampingFraction: 0.78), value: isPlaying)
-                        .gesture(
-                            DragGesture(minimumDistance: 0)
-                                .onChanged { gesture in
-                                    guard enable3DTouchTilt else { return }
-                                    isTouching = true
-                                    dragOffset = gesture.translation
-                                }
-                                .onEnded { _ in
-                                    guard enable3DTouchTilt else { return }
-                                    Haptics.lightImpact()
-                                    withAnimation(.spring(response: 0.42, dampingFraction: 0.68)) {
-                                        dragOffset = .zero
-                                        isTouching = false
-                                    }
-                                }
-                        )
-                    }
-                    .offset(x: style == .livingVinyl ? -side * 0.16 : 0)
-                }
-
-                Spacer()
-            }
-        }
-        .frame(maxHeight: 330)
-        .task(id: "\(audioFileURL?.path ?? "")_\(style.rawValue)") {
-            if style == .sidecarLoop {
-                discoveredAsset = await Task.detached(priority: .utility) {
-                    AnimatedArtworkLocator.findSidecarAsset(
-                        audioFileURL: audioFileURL,
-                        albumTitle: albumTitle,
-                        albumFolderPath: albumFolderPath
-                    )
-                }.value
-            } else {
-                discoveredAsset = nil
-            }
-        }
-    }
-}
-
-// MARK: - Legacy MotionArtworkView Wrapper for Backward Compatibility
+// MARK: - Apple Music Style Cover Artwork (Static + Automatic Sidecar Motion)
 
 struct MotionArtworkView: View {
     let artworkKey: String?
     let audioFileURL: URL?
     let albumTitle: String?
     let albumFolderPath: String?
-    var cornerRadius: CGFloat = 18
+    var cornerRadius: CGFloat = 14
     var showShadow: Bool = true
-    var allowAnimation: Bool = true
+    var isPlaying: Bool = true
+    var scalesWhenPaused: Bool = false
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var discoveredAsset: AnimatedArtworkAsset?
 
     var body: some View {
-        LivingAnimatedCoverView(
-            artworkKey: artworkKey,
-            audioFileURL: audioFileURL,
-            albumTitle: albumTitle,
-            albumFolderPath: albumFolderPath,
-            isPlaying: allowAnimation,
-            style: allowAnimation ? .breathingShimmer : .staticClassic,
-            palette: .defaultAuric,
-            cornerRadius: cornerRadius
+        ZStack {
+            ArtworkImageView(
+                artworkKey: artworkKey,
+                cornerRadius: cornerRadius,
+                fullResolution: true,
+                showShadow: false
+            )
+
+            if let asset = discoveredAsset, isPlaying && !reduceMotion {
+                switch asset {
+                case .video(let url):
+                    SilentLoopingVideoPlayerView(videoURL: url, isPlaying: isPlaying)
+                        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                case .animatedImage(let url):
+                    AnimatedCGImageSequenceView(imageURL: url)
+                        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                }
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5)
         )
+        .shadow(
+            color: showShadow ? Color.black.opacity(isPlaying ? 0.42 : 0.28) : .clear,
+            radius: showShadow ? (isPlaying ? 26 : 14) : 0,
+            x: 0,
+            y: showShadow ? (isPlaying ? 14 : 6) : 0
+        )
+        .scaleEffect(scalesWhenPaused ? (isPlaying ? 1.0 : 0.88) : 1.0)
+        .animation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.78), value: isPlaying)
+        .task(id: audioFileURL?.path ?? albumFolderPath ?? artworkKey ?? "") {
+            discoveredAsset = await Task.detached(priority: .utility) {
+                AnimatedArtworkLocator.findSidecarAsset(
+                    audioFileURL: audioFileURL,
+                    albumTitle: albumTitle,
+                    albumFolderPath: albumFolderPath
+                )
+            }.value
+        }
     }
 }
 
@@ -420,7 +197,6 @@ final class LoopingPlayerContainerView: UIView {
                 let duration = try await asset.load(.duration)
                 let naturalTransform = (try? await firstVideoTrack.load(.preferredTransform)) ?? .identity
 
-                // Build an AVMutableComposition containing ONLY the video track so it never touches AVAudioSession
                 let composition = AVMutableComposition()
                 guard let compVideoTrack = composition.addMutableTrack(
                     withMediaType: .video,

@@ -14,25 +14,15 @@ struct PlaylistsListView: View {
                 ContentUnavailableView {
                     Label("No Playlists", systemImage: "music.note.list")
                 } description: {
-                    Text("Create a standard playlist, a rule-based Smart Playlist, or import an existing .m3u / .m3u8 file.")
+                    Text("Create a playlist or import an .m3u / .m3u8 playlist from Files.")
                 } actions: {
-                    HStack(spacing: 12) {
-                        Button {
-                            showCreateSheet = true
-                        } label: {
-                            Text("New Playlist")
-                                .fontWeight(.semibold)
-                        }
-                        .buttonStyle(.borderedProminent)
-
-                        Button {
-                            showCreateSmartSheet = true
-                        } label: {
-                            Label("Smart Playlist", systemImage: "sparkles")
-                                .fontWeight(.semibold)
-                        }
-                        .buttonStyle(.bordered)
+                    Button {
+                        showCreateSheet = true
+                    } label: {
+                        Text("New Playlist")
+                            .fontWeight(.semibold)
                     }
+                    .buttonStyle(.borderedProminent)
                 }
             } else {
                 ForEach(appState.playlists) { pl in
@@ -42,27 +32,20 @@ struct PlaylistsListView: View {
                         HStack(spacing: 14) {
                             PlaylistMosaicCoverView(
                                 artworkKeys: pl.artworkKeys,
-                                cornerRadius: 10,
+                                cornerRadius: 8,
                                 isSmartPlaylist: pl.playlist.isSmart
                             )
                             .frame(width: 56, height: 56)
 
                             VStack(alignment: .leading, spacing: 3) {
-                                HStack(spacing: 6) {
-                                    Text(pl.playlist.name)
-                                        .font(.headline)
-                                    if pl.playlist.isSmart {
-                                        Image(systemName: "sparkles")
-                                            .font(.caption2)
-                                            .foregroundStyle(AuricTheme.hiResGold)
-                                    }
-                                }
-                                Text("\(pl.tracks.count) songs • \(Formatters.formatDuration(pl.totalDuration))")
+                                Text(pl.playlist.name)
+                                    .font(.body.weight(.medium))
+                                Text("\(pl.tracks.count) songs · \(Formatters.formatDuration(pl.totalDuration))")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
                         }
-                        .padding(.vertical, 4)
+                        .padding(.vertical, 3)
                     }
                     .swipeActions(edge: .trailing) {
                         Button(role: .destructive) {
@@ -77,26 +60,28 @@ struct PlaylistsListView: View {
         .listStyle(.plain)
         .navigationTitle("Playlists")
         .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                Button {
-                    showM3UPicker = true
-                } label: {
-                    Label("Import M3U", systemImage: "square.and.arrow.down")
-                }
-
+            ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button {
                         newName = ""
                         newDetails = ""
                         showCreateSheet = true
                     } label: {
-                        Label("New Standard Playlist", systemImage: "music.note.list")
+                        Label("New Playlist", systemImage: "music.note.list")
                     }
 
                     Button {
                         showCreateSmartSheet = true
                     } label: {
-                        Label("New Smart Playlist...", systemImage: "sparkles")
+                        Label("New Smart Playlist", systemImage: "sparkles")
+                    }
+
+                    Divider()
+
+                    Button {
+                        showM3UPicker = true
+                    } label: {
+                        Label("Import M3U Playlist", systemImage: "square.and.arrow.down")
                     }
                 } label: {
                     Image(systemName: "plus")
@@ -106,7 +91,7 @@ struct PlaylistsListView: View {
         .sheet(isPresented: $showCreateSheet) {
             NavigationStack {
                 Form {
-                    Section("Playlist Info") {
+                    Section {
                         TextField("Playlist Title", text: $newName)
                         TextField("Description (optional)", text: $newDetails)
                     }
@@ -156,8 +141,8 @@ struct SmartPlaylistEditorSheet: View {
     init(appState: AppState, existingPlaylist: PlaylistWithTracks?) {
         self.appState = appState
         self.existingPlaylist = existingPlaylist
-        _name = State(initialValue: existingPlaylist?.playlist.name ?? "Hi-Res Favorites")
-        _rules = State(initialValue: existingPlaylist?.smartRules ?? SmartPlaylistRules(hiResOnly: true))
+        _name = State(initialValue: existingPlaylist?.playlist.name ?? "Favorites Mix")
+        _rules = State(initialValue: existingPlaylist?.smartRules ?? SmartPlaylistRules(favoritesOnly: true))
     }
 
     private var previewCount: Int {
@@ -167,26 +152,15 @@ struct SmartPlaylistEditorSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Smart Playlist Name") {
+                Section("Playlist Name") {
                     TextField("Name", text: $name)
                 }
 
-                Section("Audio Fidelity & Status Rules") {
-                    Toggle("Hi-Res Lossless Only (>16-bit or >48kHz)", isOn: $rules.hiResOnly)
-                    Toggle("Lossless Only", isOn: $rules.losslessOnly)
+                Section("Rules") {
                     Toggle("Favorites Only", isOn: $rules.favoritesOnly)
+                    Toggle("Lossless Only", isOn: $rules.losslessOnly)
+                    Toggle("Hi-Res Lossless Only", isOn: $rules.hiResOnly)
 
-                    Picker("Minimum Sample Rate", selection: $rules.minimumSampleRateHz) {
-                        Text("Any Rate").tag(0)
-                        Text("44.1 kHz+").tag(44_100)
-                        Text("48 kHz+").tag(48_000)
-                        Text("88.2 kHz+").tag(88_200)
-                        Text("96 kHz+").tag(96_000)
-                        Text("192 kHz").tag(192_000)
-                    }
-                }
-
-                Section("Tag Filters") {
                     LabeledContent("Genre Contains") {
                         TextField("Any Genre", text: $rules.genreContains)
                             .multilineTextAlignment(.trailing)
@@ -195,10 +169,9 @@ struct SmartPlaylistEditorSheet: View {
                         TextField("Any Artist", text: $rules.artistContains)
                             .multilineTextAlignment(.trailing)
                     }
-                    Stepper("Min Play Count: \(rules.minimumPlayCount)", value: $rules.minimumPlayCount, in: 0 ... 100)
                 }
 
-                Section("Sorting & Limit") {
+                Section("Order & Limit") {
                     Picker("Sort By", selection: $rules.sortField) {
                         ForEach(SmartPlaylistSortField.allCases) { field in
                             Text(field.rawValue).tag(field)
@@ -209,15 +182,12 @@ struct SmartPlaylistEditorSheet: View {
                 }
 
                 Section {
-                    HStack {
-                        Image(systemName: "sparkles")
-                            .foregroundStyle(AuricTheme.hiResGold)
-                        Text("Live Preview: \(previewCount) matching tracks")
-                            .font(.subheadline.weight(.semibold))
-                    }
+                    Text("\(previewCount) matching songs")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
                 }
             }
-            .navigationTitle(existingPlaylist == nil ? "New Smart Playlist" : "Edit Smart Rules")
+            .navigationTitle(existingPlaylist == nil ? "New Smart Playlist" : "Edit Rules")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -263,22 +233,16 @@ struct PlaylistDetailView: View {
                     VStack(spacing: 16) {
                         PlaylistMosaicCoverView(
                             artworkKeys: pl.artworkKeys,
-                            cornerRadius: 18,
+                            cornerRadius: 12,
                             isSmartPlaylist: pl.playlist.isSmart
                         )
-                        .frame(width: 210, height: 210)
-                        .shadow(color: .black.opacity(0.3), radius: 18, x: 0, y: 10)
+                        .frame(width: 224, height: 224)
+                        .shadow(color: .black.opacity(0.28), radius: 18, x: 0, y: 10)
 
                         VStack(spacing: 4) {
-                            HStack(spacing: 6) {
-                                Text(pl.playlist.name)
-                                    .font(.title2.bold())
-                                    .multilineTextAlignment(.center)
-                                if pl.playlist.isSmart {
-                                    Image(systemName: "sparkles")
-                                        .foregroundStyle(AuricTheme.hiResGold)
-                                }
-                            }
+                            Text(pl.playlist.name)
+                                .font(.title2.bold())
+                                .multilineTextAlignment(.center)
 
                             if let details = pl.playlist.details, !details.isEmpty {
                                 Text(details)
@@ -287,7 +251,7 @@ struct PlaylistDetailView: View {
                                     .multilineTextAlignment(.center)
                             }
 
-                            Text("\(pl.tracks.count) songs • \(Formatters.formatDuration(pl.totalDuration))")
+                            Text("\(pl.tracks.count) songs · \(Formatters.formatDuration(pl.totalDuration))")
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(.secondary)
                         }
@@ -304,9 +268,9 @@ struct PlaylistDetailView: View {
                                     .foregroundStyle(.white)
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 12)
-                                    .background(Capsule().fill(AuricTheme.defaultPinkRed))
+                                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(AuricTheme.appleMusicRed))
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(ScaleTouchButtonStyle())
 
                             Button {
                                 Haptics.mediumImpact()
@@ -314,12 +278,12 @@ struct PlaylistDetailView: View {
                             } label: {
                                 Label("Shuffle", systemImage: "shuffle")
                                     .font(.headline)
-                                    .foregroundStyle(AuricTheme.defaultPinkRed)
+                                    .foregroundStyle(AuricTheme.appleMusicRed)
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 12)
-                                    .background(Capsule().fill(AuricTheme.defaultPinkRed.opacity(0.15)))
+                                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(AuricTheme.appleMusicRed.opacity(0.14)))
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(ScaleTouchButtonStyle())
                         }
                     }
                     .frame(maxWidth: .infinity)
@@ -378,7 +342,7 @@ struct PlaylistDetailView: View {
                             Button {
                                 showEditSmartSheet = true
                             } label: {
-                                Label("Edit Smart Rules", systemImage: "sparkles")
+                                Label("Edit Rules", systemImage: "sparkles")
                             }
                         } else {
                             Button {
@@ -386,7 +350,7 @@ struct PlaylistDetailView: View {
                                 editedDetails = pl.playlist.details ?? ""
                                 showEditHeaderSheet = true
                             } label: {
-                                Label("Edit Name & Description", systemImage: "pencil")
+                                Label("Edit Playlist", systemImage: "pencil")
                             }
                         }
 
@@ -394,7 +358,7 @@ struct PlaylistDetailView: View {
                             item: M3UPlaylistCodec.exportM3U8(playlistName: pl.playlist.name, tracks: pl.tracks),
                             preview: SharePreview("\(pl.playlist.name).m3u8")
                         ) {
-                            Label("Export as .M3U8", systemImage: "square.and.arrow.up")
+                            Label("Export Playlist", systemImage: "square.and.arrow.up")
                         }
                     } label: {
                         Image(systemName: "ellipsis.circle")
@@ -451,7 +415,7 @@ struct PlaylistDetailView: View {
                             }
                             Spacer()
                             Image(systemName: "plus.circle")
-                                .foregroundStyle(AuricTheme.defaultPinkRed)
+                                .foregroundStyle(AuricTheme.appleMusicRed)
                         }
                     }
                     .buttonStyle(.plain)

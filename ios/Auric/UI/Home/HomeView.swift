@@ -23,40 +23,28 @@ struct DailyMixModel: Identifiable, Hashable {
 struct HomeView: View {
     @Bindable var appState: AppState
     @State private var showFolderPicker = false
-    @State private var showRecapSheet = false
 
-    private var jumpBackInTracks: [EffectiveTrack] {
+    private var recentlyPlayedItems: [EffectiveTrack] {
         let played = appState.recentlyPlayedTracks.filter { $0.isSupported }
         if !played.isEmpty {
-            return Array(played.prefix(8))
+            return Array(played.prefix(10))
         }
-        return Array(appState.recentlyAddedTracks.filter { $0.isSupported }.prefix(6))
+        return Array(appState.recentlyAddedTracks.filter { $0.isSupported }.prefix(10))
     }
 
-    private var hiResTracks: [EffectiveTrack] {
-        appState.tracks.filter { $0.isHiRes && $0.isSupported }
-    }
-
-    private var rediscoverTracks: [EffectiveTrack] {
-        let unplayedOrOld = appState.tracks
-            .filter { $0.isSupported }
-            .sorted { ($0.raw.lastPlayedAt ?? .distantPast) < ($1.raw.lastPlayedAt ?? .distantPast) }
-        return Array(unplayedOrOld.prefix(8))
-    }
-
-    private var dailyMixes: [DailyMixModel] {
+    private var madeForYouMixes: [DailyMixModel] {
         var mixes: [DailyMixModel] = []
         let genreGroups = Dictionary(grouping: appState.tracks.filter { $0.isSupported }) { track -> String in
             let g = (track.genre ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            return g.isEmpty ? "Eclectic" : g
+            return g.isEmpty ? "Mix" : g
         }
         let sortedGenres = genreGroups.sorted { $0.value.count > $1.value.count }
-        for (idx, pair) in sortedGenres.prefix(3).enumerated() where pair.value.count >= 2 {
+        for pair in sortedGenres.prefix(4) where pair.value.count >= 2 {
             let tracks = Array(pair.value.prefix(25))
             let artistsPreview = Array(Set(tracks.map { $0.artist })).prefix(3).joined(separator: ", ")
             mixes.append(DailyMixModel(
                 id: "genre_\(pair.key)",
-                title: "Daily Mix \(idx + 1): \(pair.key)",
+                title: "\(pair.key) Mix",
                 subtitle: artistsPreview,
                 tracks: tracks
             ))
@@ -69,7 +57,7 @@ struct HomeView: View {
             let artistsPreview = Array(Set(list.map { $0.artist })).prefix(3).joined(separator: ", ")
             mixes.append(DailyMixModel(
                 id: "decade_\(decade)",
-                title: "\(decade)s Time Capsule",
+                title: "\(decade)s Replay",
                 subtitle: artistsPreview,
                 tracks: Array(list.prefix(25))
             ))
@@ -81,53 +69,51 @@ struct HomeView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 28) {
+                VStack(alignment: .leading, spacing: 30) {
                     if appState.scanProgress.isScanning {
                         scanBanner
+                            .padding(.horizontal, 20)
                     }
 
                     if appState.tracks.isEmpty && !appState.scanProgress.isScanning {
                         emptyLibraryCallout
+                            .padding(.horizontal, 20)
+                            .padding(.top, 24)
                     } else {
-                        listeningRecapCard
-
-                        if !jumpBackInTracks.isEmpty {
-                            jumpBackInSection
-                        }
-
                         if !appState.recentlyAddedAlbums.isEmpty {
-                            recentlyAddedAlbumsSection
+                            topPicksSection
                         }
 
-                        if !dailyMixes.isEmpty {
-                            dailyMixesSection
+                        if !recentlyPlayedItems.isEmpty {
+                            recentlyPlayedSection
+                        }
+
+                        if !madeForYouMixes.isEmpty {
+                            madeForYouSection
                         }
 
                         if !appState.favoriteTracks.isEmpty {
-                            favoritesShelfSection
+                            favoritesSection
                         }
 
-                        if !hiResTracks.isEmpty {
-                            hiResLosslessSection
-                        }
-
-                        if !rediscoverTracks.isEmpty {
-                            rediscoverSection
+                        if !appState.artists.isEmpty {
+                            artistsSection
                         }
                     }
                 }
-                .padding(.horizontal, 20)
-                .padding(.top, 12)
-                .padding(.bottom, 105)
+                .padding(.top, 8)
+                .padding(.bottom, 110)
             }
-            .navigationTitle("Listen Now")
+            .navigationTitle("Home")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         showFolderPicker = true
                     } label: {
-                        Label("Add Folder", systemImage: "folder.badge.plus")
+                        Image(systemName: "plus")
+                            .fontWeight(.semibold)
                     }
+                    .accessibilityLabel("Add Music Folder")
                 }
             }
             .sheet(isPresented: $showFolderPicker) {
@@ -135,182 +121,184 @@ struct HomeView: View {
                     appState.addExternalFolderAndScan(url: url)
                 }
             }
-            .sheet(isPresented: $showRecapSheet) {
-                ListeningRecapView(appState: appState)
-            }
         }
     }
 
     private var scanBanner: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                ProgressView()
-                Text("Scanning Library (\(appState.scanProgress.scannedFiles)/\(max(1, appState.scanProgress.totalDiscovered)))")
+        HStack(spacing: 12) {
+            ProgressView()
+                .tint(AuricTheme.appleMusicRed)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Adding Music (\(appState.scanProgress.scannedFiles)/\(max(1, appState.scanProgress.totalDiscovered)))")
                     .font(.subheadline.weight(.semibold))
-                Spacer()
+                if !appState.scanProgress.currentFileName.isEmpty {
+                    Text(appState.scanProgress.currentFileName)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
             }
-            if !appState.scanProgress.currentFileName.isEmpty {
-                Text(appState.scanProgress.currentFileName)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
+            Spacer()
         }
         .padding(14)
         .auricGlassCard(cornerRadius: 14)
     }
 
-    private var listeningRecapCard: some View {
-        Button {
-            Haptics.lightImpact()
-            showRecapSheet = true
-        } label: {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Label("Local Listening Recap", systemImage: "chart.bar.xaxis")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(appState.accentColor.color)
-                    Spacer()
-                    HStack(spacing: 4) {
-                        Text("Details")
-                            .font(.caption.weight(.semibold))
-                        Image(systemName: "chevron.right")
-                            .font(.caption2.weight(.bold))
-                    }
-                    .foregroundStyle(.secondary)
-                }
-
-                HStack(spacing: 16) {
-                    statPill(
-                        value: "\(appState.listeningStats.totalMinutesListened)m",
-                        label: "Listened"
-                    )
-                    statPill(
-                        value: "\(appState.listeningStats.hiResTrackCount)",
-                        label: "Hi-Res Tracks"
-                    )
-                    statPill(
-                        value: "\(appState.listeningStats.bitPerfectPercentage)%",
-                        label: "Bit-Perfect"
-                    )
-                }
-
-                if let topArtist = appState.listeningStats.topArtist {
-                    Text("Top Artist: \(topArtist)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .padding(16)
-            .auricGlassCard(cornerRadius: 18)
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func statPill(value: String, label: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(value)
-                .font(.title3.bold().monospacedDigit())
-            Text(label)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
     private var emptyLibraryCallout: some View {
         VStack(spacing: 18) {
-            Image(systemName: "waveform.badge.plus")
-                .font(.system(size: 52, weight: .light))
-                .foregroundStyle(appState.accentColor.color)
+            Image(systemName: "music.note.house.fill")
+                .font(.system(size: 52, weight: .regular))
+                .foregroundStyle(AuricTheme.appleMusicRed)
 
-            Text("Your Bit-Perfect Library")
+            Text("Your Music Library")
                 .font(.title2.bold())
 
-            Text("Add a folder of FLAC, ALAC, WAV, AIFF, or MP3 files from the Files app or an external USB-C drive—or drop files into On My iPhone › Auric.")
+            Text("Add a music folder from the Files app or copy songs into On My iPhone › Auric to start listening.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-                .padding(.horizontal, 12)
+                .padding(.horizontal, 16)
 
             Button {
+                Haptics.lightImpact()
                 showFolderPicker = true
             } label: {
-                Label("Add Music Folder", systemImage: "folder.badge.plus")
+                Text("Add Music Folder")
                     .font(.headline)
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 24)
-                    .padding(.vertical, 14)
-                    .background(
-                        Capsule()
-                            .fill(appState.accentColor.color)
-                    )
+                    .padding(.horizontal, 28)
+                    .padding(.vertical, 13)
+                    .background(Capsule().fill(AuricTheme.appleMusicRed))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(ScaleTouchButtonStyle())
+            .padding(.top, 4)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 48)
         .padding(.horizontal, 20)
-        .auricGlassCard(cornerRadius: 24)
     }
 
-    private var jumpBackInSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
+    // MARK: - Top Picks (Large Editorial Artwork Showcase)
+
+    private var topPicksSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("Top Picks for You")
+                    .font(.title2.bold())
+                Spacer()
+                NavigationLink {
+                    RecentlyAddedBrowserView(appState: appState)
+                } label: {
+                    Text("See All")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(AuricTheme.appleMusicRed)
+                }
+            }
+            .padding(.horizontal, 20)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 16) {
+                    ForEach(appState.recentlyAddedAlbums.prefix(10)) { album in
+                        NavigationLink {
+                            AlbumDetailView(album: album, appState: appState)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(album.genre?.uppercased() ?? "ALBUM")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+
+                                ArtworkImageView(
+                                    artworkKey: album.artworkKey,
+                                    cornerRadius: 12,
+                                    fullResolution: false
+                                )
+                                .frame(width: 224, height: 224)
+
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(album.title)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
+
+                                    Text(album.albumArtist)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                            }
+                            .frame(width: 224, alignment: .leading)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 20)
+            }
+        }
+    }
+
+    // MARK: - Recently Played (Square Artwork Carousel)
+
+    private var recentlyPlayedSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text(appState.recentlyPlayedTracks.isEmpty ? "Jump Back In" : "Recently Played")
-                    .font(.title3.bold())
+                    .font(.title2.bold())
                 Spacer()
                 if !appState.recentlyPlayedTracks.isEmpty {
                     NavigationLink {
                         RecentlyPlayedBrowserView(appState: appState)
                     } label: {
                         Text("See All")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(appState.accentColor.color)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(AuricTheme.appleMusicRed)
                     }
                 }
             }
+            .padding(.horizontal, 20)
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 14) {
-                    ForEach(jumpBackInTracks) { track in
+                    ForEach(recentlyPlayedItems) { track in
                         Button {
-                            appState.audioEngine.play(track: track, inQueue: jumpBackInTracks)
+                            Haptics.lightImpact()
+                            appState.audioEngine.play(track: track, inQueue: recentlyPlayedItems)
                         } label: {
-                            HStack(spacing: 10) {
-                                ArtworkImageView(artworkKey: track.artworkKey, cornerRadius: 8)
-                                    .frame(width: 52, height: 52)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(track.title)
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(.primary)
-                                        .lineLimit(1)
-                                    Text(track.artist)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                }
-                                Spacer(minLength: 0)
+                            VStack(alignment: .leading, spacing: 6) {
+                                ArtworkImageView(artworkKey: track.artworkKey, cornerRadius: 10)
+                                    .frame(width: 152, height: 152)
+
+                                Text(track.title)
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+
+                                Text(track.artist)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
                             }
-                            .padding(10)
-                            .frame(width: 230)
-                            .auricGlassCard(cornerRadius: 14)
+                            .frame(width: 152, alignment: .leading)
                         }
                         .buttonStyle(.plain)
                     }
                 }
+                .padding(.horizontal, 20)
             }
         }
     }
 
-    private var dailyMixesSection: some View {
+    // MARK: - Made For You
+
+    private var madeForYouSection: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Made For You")
-                .font(.title3.bold())
+            Text("Made for You")
+                .font(.title2.bold())
+                .padding(.horizontal, 20)
 
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 16) {
-                    ForEach(dailyMixes) { mix in
+                HStack(spacing: 14) {
+                    ForEach(madeForYouMixes) { mix in
                         Button {
                             if let first = mix.tracks.first {
                                 Haptics.lightImpact()
@@ -318,8 +306,8 @@ struct HomeView: View {
                             }
                         } label: {
                             VStack(alignment: .leading, spacing: 6) {
-                                PlaylistMosaicCoverView(artworkKeys: mix.artworkKeys, cornerRadius: 14)
-                                    .frame(width: 156, height: 156)
+                                PlaylistMosaicCoverView(artworkKeys: mix.artworkKeys, cornerRadius: 12)
+                                    .frame(width: 164, height: 164)
 
                                 Text(mix.title)
                                     .font(.subheadline.weight(.semibold))
@@ -331,108 +319,84 @@ struct HomeView: View {
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
                             }
-                            .frame(width: 156)
+                            .frame(width: 164, alignment: .leading)
                         }
                         .buttonStyle(.plain)
                     }
                 }
+                .padding(.horizontal, 20)
             }
         }
     }
 
-    private var recentlyAddedAlbumsSection: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text("Recently Added")
-                    .font(.title3.bold())
-                Spacer()
-                NavigationLink {
-                    RecentlyAddedBrowserView(appState: appState)
-                } label: {
-                    Text("See All")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(appState.accentColor.color)
-                }
-            }
+    // MARK: - Favorites
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 16) {
-                    ForEach(appState.recentlyAddedAlbums.prefix(12)) { album in
-                        NavigationLink {
-                            AlbumDetailView(album: album, appState: appState)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 6) {
-                                ArtworkImageView(
-                                    artworkKey: album.artworkKey,
-                                    cornerRadius: 12,
-                                    fullResolution: false
-                                )
-                                .frame(width: 152, height: 152)
-
-                                Text(album.title)
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(1)
-
-                                Text(album.albumArtist)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
-                            .frame(width: 152)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-        }
-    }
-
-    private var favoritesShelfSection: some View {
+    private var favoritesSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Image(systemName: "star.fill")
-                    .foregroundStyle(appState.accentColor.color)
                 Text("Favorites")
-                    .font(.title3.bold())
+                    .font(.title2.bold())
                 Spacer()
                 NavigationLink {
                     FavoritesBrowserView(appState: appState)
                 } label: {
                     Text("See All")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(appState.accentColor.color)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(AuricTheme.appleMusicRed)
                 }
             }
+            .padding(.horizontal, 20)
 
-            ForEach(appState.favoriteTracks.prefix(5)) { track in
-                TrackRowView(track: track, appState: appState, queueContext: appState.favoriteTracks)
+            VStack(spacing: 0) {
+                ForEach(appState.favoriteTracks.prefix(5)) { track in
+                    TrackRowView(track: track, appState: appState, queueContext: appState.favoriteTracks)
+                        .padding(.horizontal, 20)
+                    Divider()
+                        .padding(.leading, 80)
+                }
             }
         }
     }
 
-    private var hiResLosslessSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
+    // MARK: - Artists
+
+    private var artistsSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Image(systemName: "waveform")
-                    .foregroundStyle(AuricTheme.hiResGold)
-                Text("Hi-Res Lossless Masters")
-                    .font(.title3.bold())
+                Text("Artists")
+                    .font(.title2.bold())
+                Spacer()
+                NavigationLink {
+                    ArtistsBrowserView(appState: appState)
+                } label: {
+                    Text("See All")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(AuricTheme.appleMusicRed)
+                }
             }
+            .padding(.horizontal, 20)
 
-            ForEach(hiResTracks.prefix(5)) { track in
-                TrackRowView(track: track, appState: appState, queueContext: hiResTracks)
-            }
-        }
-    }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 18) {
+                    ForEach(appState.artists.prefix(12)) { artist in
+                        NavigationLink {
+                            ArtistDetailView(artist: artist, appState: appState)
+                        } label: {
+                            VStack(spacing: 8) {
+                                ArtworkImageView(artworkKey: artist.representativeArtworkKey, cornerRadius: 52)
+                                    .frame(width: 104, height: 104)
 
-    private var rediscoverSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Rediscover")
-                .font(.title3.bold())
-
-            ForEach(rediscoverTracks.prefix(5)) { track in
-                TrackRowView(track: track, appState: appState, queueContext: rediscoverTracks)
+                                Text(artist.name)
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                    .frame(width: 104)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 20)
             }
         }
     }

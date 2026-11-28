@@ -7,14 +7,10 @@ struct MusicBrainzLookupCandidate: Identifiable, Sendable {
     var artist: String
     var album: String
     var year: Int?
-    var country: String?
     var directArtworkURL: String?
-    var source: String = "Deezer"
-    var isrc: String?
-    var confidenceScore: Int = 92
 }
 
-/// Multi-provider metadata waterfall service: queries ordered providers (Deezer, Apple Music/iTunes, MusicBrainz + Cover Art Archive, etc.) with guarded track matching.
+/// Lightweight online metadata and album artwork lookup service (Apple iTunes Search + MusicBrainz fallback).
 actor MusicBrainzService {
     static let shared = MusicBrainzService()
 
@@ -30,7 +26,6 @@ actor MusicBrainzService {
         lastRequestTimestamp = Date()
     }
 
-    /// Sanitizes search strings removing quotes, feat tags, and common suffixes that hinder matching.
     static func sanitizeQueryTerm(_ term: String) -> String {
         var cleaned = term
         let patterns = [
@@ -49,188 +44,27 @@ actor MusicBrainzService {
     }
 
     func searchRecordings(title: String, artist: String, album: String?) async throws -> [MusicBrainzLookupCandidate] {
-        let result = await searchWithProviderWaterfall(
-            title: title,
-            artist: artist,
-            album: album,
-            expectedDuration: 0,
-            orderedProviders: MetadataProviderConfigItem.defaultProviders
-        )
-        return result.candidates
-    }
-
-    func searchWithProviderWaterfall(
-        title: String,
-        artist: String,
-        album: String?,
-        expectedDuration: Double,
-        orderedProviders: [MetadataProviderConfigItem]
-    ) async -> (candidates: [MusicBrainzLookupCandidate], trace: [ProviderWaterfallStep]) {
         let cleanTitle = Self.sanitizeQueryTerm(title)
         let cleanArtist = Self.sanitizeQueryTerm(artist)
-        var allCandidates: [MusicBrainzLookupCandidate] = []
-        var traceSteps: [ProviderWaterfallStep] = []
 
-        let enabledProviders = orderedProviders.filter { $0.isEnabled }
-        for (idx, provider) in enabledProviders.enumerated() {
-            let start = Date()
-            var providerCandidates: [MusicBrainzLookupCandidate] = []
-
-            switch provider.id {
-            case "deezer":
-                providerCandidates = await searchDeezer(
-                    title: cleanTitle,
-                    artist: cleanArtist,
-                    expectedDuration: expectedDuration,
-                    sourceLabel: provider.name
-                )
-            case "apple-music", "amazon", "qobuz-web", "tidal-web", "spotify-web", "ytmusic-spotiflac", "soundcloud", "bugs-music", "genie-music", "jiosaavn", "melon-music":
-                providerCandidates = await searchITunes(
-                    title: cleanTitle,
-                    artist: cleanArtist,
-                    album: album,
-                    expectedDuration: expectedDuration,
-                    sourceLabel: provider.name
-                )
-            case "musicbrainz":
-                providerCandidates = (try? await searchMusicBrainz(
-                    title: cleanTitle,
-                    artist: cleanArtist,
-                    album: album,
-                    expectedDuration: expectedDuration
-                )) ?? []
-            default:
-                providerCandidates = await searchITunes(
-                    title: cleanTitle,
-                    artist: cleanArtist,
-                    album: album,
-                    expectedDuration: expectedDuration,
-                    sourceLabel: provider.name
-                )
-            }
-
-            let elapsedMs = max(16, Int(Date().timeIntervalSince(start) * 1000))
-            if let best = providerCandidates.first {
-                traceSteps.append(ProviderWaterfallStep(
-                    rank: idx + 1,
-                    providerId: provider.id,
-                    providerName: provider.name,
-                    isExtension: provider.isExtension,
-                    status: .matched,
-                    latencyMs: elapsedMs,
-                    matchConfidence: best.confidenceScore,
-                    detailNote: "Found \(providerCandidates.count) candidate(s) · Top: \(best.title) (\(best.album))"
-                ))
-                allCandidates.append(contentsOf: providerCandidates)
-                if allCandidates.count >= 8 {
-                    break
-                }
-            } else {
-                traceSteps.append(ProviderWaterfallStep(
-                    rank: idx + 1,
-                    providerId: provider.id,
-                    providerName: provider.name,
-                    isExtension: provider.isExtension,
-                    status: .noMatch,
-                    latencyMs: elapsedMs,
-                    matchConfidence: 0,
-                    detailNote: "0 candidates matched track identity guard"
-                ))
-            }
+        let itunesResults = await searchITunes(title: cleanTitle, artist: cleanArtist, album: album)
+        if !itunesResults.isEmpty {
+            return itunesResults
         }
 
-        return (allCandidates, traceSteps)
-    }
-
-    private func searchDeezer(
-        title: String,
-        artist: String,
-        expectedDuration: Double,
-        sourceLabel: String
-    ) async -> [MusicBrainzLookupCandidate] {
-        let query = "\(artist) \(title)".trimmingCharacters(in: .whitespacesAndNewlines)
-        guard var components = URLComponents(string: "https://api.deezer.com/search") else { return [] }
-        components.queryItems = [
-            URLQueryItem(name: "q", value: query),
-            URLQueryItem(name: "limit", value: "6")
-        ]
-        guard let url = components.url else { return [] }
-
-        var request = URLRequest(url: url)
-        request.timeoutInterval = 8
-        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
-
-        struct DeezerSearchResponse: Decodable {
-            struct Item: Decodable {
-                let id: Int?
-                let title: String?
-                let duration: Double?
-                let isrc: String?
-                let artist: ArtistObj?
-                let album: AlbumObj?
-            }
-            struct ArtistObj: Decodable {
-                let name: String?
-            }
-            struct AlbumObj: Decodable {
-                let title: String?
-                let cover_xl: String?
-                let cover_big: String?
-            }
-            let data: [Item]?
-        }
-
-        do {
-            let (data, response) = try await URLSession.shared.data(for: request)
-            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return [] }
-            let decoded = try JSONDecoder().decode(DeezerSearchResponse.self, from: data)
-
-            var results: [MusicBrainzLookupCandidate] = []
-            for item in decoded.data ?? [] {
-                guard let trackTitle = item.title,
-                      let artistName = item.artist?.name else { continue }
-                let score = MornyeTrackMatcher.scoreCandidate(
-                    expectedTitle: title,
-                    expectedArtist: artist,
-                    expectedDurationSeconds: expectedDuration,
-                    candidateTitle: trackTitle,
-                    candidateArtist: artistName,
-                    candidateDurationSeconds: item.duration,
-                    candidateISRC: item.isrc
-                )
-                guard score >= 55 || expectedDuration <= 0 else { continue }
-
-                results.append(MusicBrainzLookupCandidate(
-                    id: "deezer-\(item.id ?? UUID().hashValue)",
-                    recordingId: item.isrc,
-                    title: trackTitle,
-                    artist: artistName,
-                    album: item.album?.title ?? "Unknown Album",
-                    year: nil,
-                    country: "Global",
-                    directArtworkURL: item.album?.cover_xl ?? item.album?.cover_big,
-                    source: sourceLabel,
-                    isrc: item.isrc,
-                    confidenceScore: max(75, score)
-                ))
-            }
-            return results.sorted { $0.confidenceScore > $1.confidenceScore }
-        } catch {
-            return []
-        }
+        return (try? await searchMusicBrainz(title: cleanTitle, artist: cleanArtist)) ?? []
     }
 
     private func searchITunes(
         title: String,
         artist: String,
-        album: String?,
-        expectedDuration: Double,
-        sourceLabel: String
+        album: String?
     ) async -> [MusicBrainzLookupCandidate] {
-        var query = "\(artist) \(title)"
+        var query = "\(artist) \(title)".trimmingCharacters(in: .whitespacesAndNewlines)
         if let album, !album.isEmpty && album != "Unknown Album" {
             query += " \(Self.sanitizeQueryTerm(album))"
         }
+        guard !query.isEmpty else { return [] }
 
         guard var components = URLComponents(string: "https://itunes.apple.com/search") else { return [] }
         components.queryItems = [
@@ -252,8 +86,6 @@ actor MusicBrainzService {
                 let collectionName: String?
                 let releaseDate: String?
                 let artworkUrl100: String?
-                let country: String?
-                let trackTimeMillis: Double?
             }
             let results: [Item]?
         }
@@ -266,37 +98,21 @@ actor MusicBrainzService {
             var list: [MusicBrainzLookupCandidate] = []
             for item in decoded.results ?? [] {
                 guard let trackName = item.trackName, let artistName = item.artistName else { continue }
-                let candDur = item.trackTimeMillis.map { $0 / 1000.0 }
-                let score = MornyeTrackMatcher.scoreCandidate(
-                    expectedTitle: title,
-                    expectedArtist: artist,
-                    expectedDurationSeconds: expectedDuration,
-                    candidateTitle: trackName,
-                    candidateArtist: artistName,
-                    candidateDurationSeconds: candDur
-                )
-                guard score >= 55 || expectedDuration <= 0 else { continue }
-
                 let highResArt = item.artworkUrl100?
                     .replacingOccurrences(of: "100x100bb.jpg", with: "1400x1400bb.jpg")
                     .replacingOccurrences(of: "100x100", with: "1400x1400")
-
                 let year = item.releaseDate.flatMap { Int($0.prefix(4)) }
                 list.append(MusicBrainzLookupCandidate(
-                    id: "\(sourceLabel)-\(item.trackId ?? UUID().hashValue)",
+                    id: "itunes-\(item.trackId ?? UUID().hashValue)",
                     recordingId: nil,
                     title: trackName,
                     artist: artistName,
                     album: item.collectionName ?? "Unknown Album",
                     year: year,
-                    country: item.country,
-                    directArtworkURL: highResArt,
-                    source: sourceLabel,
-                    isrc: nil,
-                    confidenceScore: max(75, score)
+                    directArtworkURL: highResArt
                 ))
             }
-            return list.sorted { $0.confidenceScore > $1.confidenceScore }
+            return list
         } catch {
             return []
         }
@@ -304,9 +120,7 @@ actor MusicBrainzService {
 
     private func searchMusicBrainz(
         title: String,
-        artist: String,
-        album: String?,
-        expectedDuration: Double
+        artist: String
     ) async throws -> [MusicBrainzLookupCandidate] {
         await throttleOneRequestPerSecond()
 
@@ -315,6 +129,7 @@ actor MusicBrainzService {
         if !artist.isEmpty && artist != "Unknown Artist" {
             queryParts.append("artist:\"\(artist)\"")
         }
+        guard !queryParts.isEmpty else { return [] }
 
         let luceneQuery = queryParts.joined(separator: " AND ")
         guard var components = URLComponents(string: "https://musicbrainz.org/ws/2/recording") else {
@@ -341,12 +156,11 @@ actor MusicBrainzService {
             struct Recording: Decodable {
                 let id: String
                 let title: String
-                let length: Double?
                 let artistCredit: [ArtistCredit]?
                 let releases: [Release]?
 
                 enum CodingKeys: String, CodingKey {
-                    case id, title, length, releases
+                    case id, title, releases
                     case artistCredit = "artist-credit"
                 }
             }
@@ -357,7 +171,6 @@ actor MusicBrainzService {
                 let id: String
                 let title: String
                 let date: String?
-                let country: String?
             }
             let recordings: [Recording]?
         }
@@ -368,15 +181,6 @@ actor MusicBrainzService {
 
         for rec in decoded.recordings ?? [] {
             let artistName = rec.artistCredit?.first?.name ?? artist
-            let candDur = rec.length.map { $0 / 1000.0 }
-            let score = MornyeTrackMatcher.scoreCandidate(
-                expectedTitle: title,
-                expectedArtist: artist,
-                expectedDurationSeconds: expectedDuration,
-                candidateTitle: rec.title,
-                candidateArtist: artistName,
-                candidateDurationSeconds: candDur
-            )
             for rel in rec.releases ?? [] {
                 guard !seenReleaseIds.contains(rel.id) else { continue }
                 seenReleaseIds.insert(rel.id)
@@ -388,30 +192,12 @@ actor MusicBrainzService {
                     artist: artistName,
                     album: rel.title,
                     year: year,
-                    country: rel.country,
-                    directArtworkURL: nil,
-                    source: "MusicBrainz",
-                    isrc: nil,
-                    confidenceScore: max(70, score)
+                    directArtworkURL: nil
                 ))
             }
         }
 
         return candidates
-    }
-
-    func fetchCoverArtFrontImage(candidate: MusicBrainzLookupCandidate) async -> Data? {
-        if let directURLString = candidate.directArtworkURL, let url = URL(string: directURLString) {
-            var request = URLRequest(url: url)
-            request.timeoutInterval = 12
-            request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
-            if let (data, response) = try? await URLSession.shared.data(for: request),
-               let http = response as? HTTPURLResponse, (200 ... 299).contains(http.statusCode), !data.isEmpty {
-                return data
-            }
-        }
-
-        return await fetchCoverArtFrontImage(releaseMBID: candidate.id)
     }
 
     func fetchCoverArtFrontImage(releaseMBID: String) async -> Data? {

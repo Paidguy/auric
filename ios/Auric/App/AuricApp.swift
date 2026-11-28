@@ -7,7 +7,7 @@ struct AuricApp: App {
     var body: some Scene {
         WindowGroup {
             AuricRootTabView(appState: appState)
-                .tint(appState.accentColor.color)
+                .tint(AuricTheme.appleMusicRed)
                 .preferredColorScheme(appState.appearanceMode.colorScheme)
                 .onOpenURL { incomingURL in
                     appState.handleIncomingFileURL(incomingURL)

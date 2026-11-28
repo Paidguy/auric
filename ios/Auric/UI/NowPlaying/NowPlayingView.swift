@@ -5,12 +5,12 @@ struct NowPlayingView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var dragOffset: CGFloat = 0
-    @State private var showSignalPathSheet = false
+    @State private var showAudioQualitySheet = false
     @State private var showEqualizerSheet = false
     @State private var showQueueSheet = false
     @State private var showAddToPlaylistSheet = false
     @State private var showTrackInfoSheet = false
-    @State private var isFullScreenLyricsActive = false
+    @State private var isLyricsActive = false
     @State private var palette: ArtworkPalette = .defaultAuric
 
     private var engine: AudioPlayerEngine { appState.audioEngine }
@@ -25,82 +25,34 @@ struct NowPlayingView: View {
             DynamicArtworkBackdropView(
                 palette: palette,
                 artworkKey: track?.artworkKey,
-                isPlaying: engine.isPlaying,
-                style: appState.backdropStyle
+                isPlaying: engine.isPlaying
             )
 
-            if appState.animatedArtworkEnabled && appState.animatedBackdropEnabled,
-               let track {
-                MotionArtworkView(
-                    artworkKey: track.artworkKey,
-                    audioFileURL: currentTrackURL,
-                    albumTitle: track.album,
-                    albumFolderPath: nil,
-                    cornerRadius: 0,
-                    showShadow: false,
-                    allowAnimation: true
-                )
-                .blur(radius: 40)
-                .opacity(0.35)
-                .ignoresSafeArea()
-            }
-
             VStack(spacing: 0) {
-                topBar
-                    .padding(.horizontal, 20)
-                    .padding(.top, 12)
+                topGrabberBar
+                    .padding(.top, 10)
                     .padding(.bottom, 6)
 
-                if isFullScreenLyricsActive {
-                    lyricsModeHeader
-                        .padding(.horizontal, 24)
-                        .padding(.bottom, 8)
-
-                    if let lyricsDoc = appState.currentLyrics {
-                        AppleStyleLyricsView(
-                            document: lyricsDoc,
-                            appState: appState,
-                            palette: palette
-                        )
-                    } else {
-                        NoLyricsPlaceholderView(appState: appState)
-                    }
-                } else {
-                    Spacer(minLength: 4)
-
-                    artworkSection
-
-                    Spacer(minLength: 8)
-
-                    if appState.visualizerStyle != .off {
-                        LiveSpectrumVisualizerView(
-                            isPlaying: engine.isPlaying,
-                            style: appState.visualizerStyle,
-                            accentColor: appState.accentColor.color
-                        )
-                        .padding(.horizontal, 36)
-                        .padding(.bottom, 8)
-                    }
-
-                    if appState.nowPlayingLayout == .audiophileConsole {
-                        audiophileSignalConsoleStrip
-                            .padding(.horizontal, 24)
-                            .padding(.bottom, 10)
-                    } else if appState.nowPlayingLayout == .classicStudio,
-                              let lyricsDoc = appState.currentLyrics,
-                              !lyricsDoc.lines.isEmpty {
-                        CompactLyricsPreviewCard(
-                            document: lyricsDoc,
-                            playbackTime: max(0, engine.currentTime - engine.outputLatency)
-                        ) {
-                            Haptics.selection()
-                            withAnimation(.spring(response: 0.42, dampingFraction: 0.84)) {
-                                isFullScreenLyricsActive = true
-                            }
-                        }
+                if isLyricsActive {
+                    lyricsCompactHeader
                         .padding(.horizontal, 28)
                         .padding(.bottom, 10)
+
+                    if let lyricsDoc = appState.currentLyrics, !lyricsDoc.lines.isEmpty {
+                        AppleStyleLyricsView(
+                            document: lyricsDoc,
+                            appState: appState
+                        )
+                    } else {
+                        NoLyricsPlaceholderView()
                     }
+                } else {
+                    Spacer(minLength: 8)
+
+                    artworkSection
+                        .padding(.horizontal, 28)
+
+                    Spacer(minLength: 16)
 
                     trackHeaderSection
                         .padding(.horizontal, 28)
@@ -108,27 +60,27 @@ struct NowPlayingView: View {
 
                 scrubberSection
                     .padding(.horizontal, 28)
-                    .padding(.top, isFullScreenLyricsActive ? 6 : 14)
+                    .padding(.top, isLyricsActive ? 8 : 16)
 
                 transportSection
-                    .padding(.horizontal, 28)
-                    .padding(.top, isFullScreenLyricsActive ? 12 : 18)
+                    .padding(.horizontal, 36)
+                    .padding(.top, isLyricsActive ? 14 : 22)
 
-                if !isFullScreenLyricsActive && appState.nowPlayingLayout != .minimalistCanvas {
+                if !isLyricsActive {
                     volumeSection
                         .padding(.horizontal, 28)
-                        .padding(.top, 14)
+                        .padding(.top, 20)
                 }
 
-                bottomAccessoryRow
-                    .padding(.horizontal, 28)
-                    .padding(.top, 14)
+                bottomAccessoryBar
+                    .padding(.horizontal, 44)
+                    .padding(.top, 16)
                     .padding(.bottom, 18)
             }
         }
         .offset(y: max(0, dragOffset))
         .simultaneousGesture(
-            DragGesture(minimumDistance: 12)
+            DragGesture(minimumDistance: 16)
                 .onChanged { value in
                     if value.translation.height > 0 && abs(value.translation.height) > abs(value.translation.width) {
                         dragOffset = value.translation.height
@@ -139,14 +91,14 @@ struct NowPlayingView: View {
                         Haptics.lightImpact()
                         dismiss()
                     } else {
-                        withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) {
                             dragOffset = 0
                         }
                     }
                 }
         )
         .preferredColorScheme(.dark)
-        .sheet(isPresented: $showSignalPathSheet) {
+        .sheet(isPresented: $showAudioQualitySheet) {
             SignalPathSheetView(snapshot: engine.signalPath)
         }
         .sheet(isPresented: $showEqualizerSheet) {
@@ -171,350 +123,265 @@ struct NowPlayingView: View {
         }
     }
 
-    private var topBar: some View {
-        HStack(alignment: .center) {
+    // MARK: - Top Grabber
+
+    private var topGrabberBar: some View {
+        ZStack {
             Button {
                 Haptics.lightImpact()
                 dismiss()
             } label: {
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 19, weight: .bold))
-                    .foregroundStyle(.white.opacity(0.85))
-                    .frame(width: 44, height: 44)
+                Capsule()
+                    .fill(Color.white.opacity(0.32))
+                    .frame(width: 38, height: 5)
+                    .frame(width: 68, height: 28)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Dismiss Now Playing")
 
             if engine.sleepTimerOption != .off {
-                HStack(spacing: 5) {
-                    Image(systemName: "moon.zzz.fill")
-                        .font(.caption2)
-                    if let rem = engine.sleepTimerRemainingSeconds {
-                        Text(Formatters.formatDuration(rem))
-                            .font(.caption2.monospacedDigit())
-                    } else {
-                        Text("End of Track")
+                HStack {
+                    Spacer()
+                    HStack(spacing: 4) {
+                        Image(systemName: "moon.zzz.fill")
                             .font(.caption2)
+                        if let rem = engine.sleepTimerRemainingSeconds {
+                            Text(Formatters.formatDuration(rem))
+                                .font(.caption2.monospacedDigit())
+                        } else {
+                            Text("End of Track")
+                                .font(.caption2)
+                        }
+                    }
+                    .foregroundStyle(.white.opacity(0.82))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(.white.opacity(0.14)))
+                    .padding(.trailing, 24)
+                }
+            }
+        }
+    }
+
+    // MARK: - Artwork
+
+    private var artworkSection: some View {
+        GeometryReader { geo in
+            let side = min(geo.size.width, geo.size.height)
+            HStack {
+                Spacer(minLength: 0)
+                MotionArtworkView(
+                    artworkKey: track?.artworkKey,
+                    audioFileURL: currentTrackURL,
+                    albumTitle: track?.album,
+                    albumFolderPath: nil,
+                    cornerRadius: 12,
+                    showShadow: true,
+                    isPlaying: engine.isPlaying,
+                    scalesWhenPaused: true
+                )
+                .frame(width: side, height: side)
+                .gesture(
+                    DragGesture(minimumDistance: 36)
+                        .onEnded { value in
+                            if abs(value.translation.width) > abs(value.translation.height) {
+                                if value.translation.width < -50 {
+                                    Haptics.lightImpact()
+                                    engine.skipToNext()
+                                } else if value.translation.width > 50 {
+                                    Haptics.lightImpact()
+                                    engine.skipToPrevious()
+                                }
+                            }
+                        }
+                )
+                Spacer(minLength: 0)
+            }
+        }
+        .frame(maxHeight: 344)
+    }
+
+    // MARK: - Lyrics Compact Header
+
+    private var lyricsCompactHeader: some View {
+        HStack(spacing: 12) {
+            Button {
+                withAnimation(.spring(response: 0.42, dampingFraction: 0.84)) {
+                    isLyricsActive = false
+                }
+            } label: {
+                HStack(spacing: 12) {
+                    ArtworkImageView(artworkKey: track?.artworkKey, cornerRadius: 8)
+                        .frame(width: 48, height: 48)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(track?.title ?? "Not Playing")
+                            .font(.headline)
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                        Text(track?.artist ?? "")
+                            .font(.subheadline)
+                            .foregroundStyle(.white.opacity(0.68))
+                            .lineLimit(1)
                     }
                 }
-                .foregroundStyle(.white.opacity(0.85))
-                .padding(.horizontal, 9)
-                .padding(.vertical, 4)
-                .background(Capsule().fill(.white.opacity(0.18)))
-            }
-
-            Spacer()
-
-            Button {
-                Haptics.lightImpact()
-                dismiss()
-            } label: {
-                Capsule()
-                    .fill(Color.white.opacity(0.35))
-                    .frame(width: 42, height: 5)
-                    .frame(width: 60, height: 44)
-                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Dismiss Now Playing")
 
             Spacer()
 
-            Menu {
-                if let track {
-                    Button {
-                        showAddToPlaylistSheet = true
-                    } label: {
-                        Label("Add to Playlist...", systemImage: "music.note.list")
-                    }
+            trackActionsMenu
+        }
+    }
 
-                    Button {
-                        showTrackInfoSheet = true
-                    } label: {
-                        Label("Track Info & Online Metadata", systemImage: "info.circle")
-                    }
+    // MARK: - Track Header (Title, Artist, Favorite, More Menu)
 
-                    Button {
-                        Haptics.lightImpact()
-                        appState.toggleFavorite(for: track)
-                    } label: {
-                        Label(
-                            track.isFavorite ? "Remove from Favorites" : "Favorite",
-                            systemImage: track.isFavorite ? "star.slash" : "star"
-                        )
-                    }
+    private var trackHeaderSection: some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(track?.title ?? "Not Playing")
+                    .font(.system(size: 21, weight: .bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+
+                Text(track?.artist ?? "")
+                    .font(.system(size: 18, weight: .regular))
+                    .foregroundStyle(.white.opacity(0.70))
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 8)
+
+            if let track {
+                Button {
+                    Haptics.lightImpact()
+                    appState.toggleFavorite(for: track)
+                } label: {
+                    Image(systemName: track.isFavorite ? "star.fill" : "star")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(track.isFavorite ? .white : .white.opacity(0.82))
+                        .frame(width: 34, height: 34)
+                        .background(Circle().fill(.white.opacity(0.14)))
+                }
+                .buttonStyle(ScaleTouchButtonStyle())
+                .accessibilityLabel(track.isFavorite ? "Undo Favorite" : "Favorite")
+            }
+
+            trackActionsMenu
+        }
+    }
+
+    private var trackActionsMenu: some View {
+        Menu {
+            if let track {
+                Button {
+                    showAddToPlaylistSheet = true
+                } label: {
+                    Label("Add to a Playlist...", systemImage: "text.badge.plus")
+                }
+
+                Button {
+                    showTrackInfoSheet = true
+                } label: {
+                    Label("Song Info", systemImage: "info.circle")
+                }
+
+                Button {
+                    Haptics.lightImpact()
+                    appState.toggleFavorite(for: track)
+                } label: {
+                    Label(
+                        track.isFavorite ? "Undo Favorite" : "Favorite",
+                        systemImage: track.isFavorite ? "star.slash" : "star"
+                    )
                 }
 
                 Divider()
+            }
 
-                Button {
-                    showEqualizerSheet = true
-                } label: {
-                    Label("Parametric EQ & Audio DSP...", systemImage: "slider.vertical.3")
-                }
+            Button {
+                engine.refreshSignalPath()
+                showAudioQualitySheet = true
+            } label: {
+                Label("Audio Quality", systemImage: "waveform")
+            }
 
-                Menu {
-                    ForEach(NowPlayingLayoutStyle.allCases) { layout in
-                        Button {
-                            Haptics.selection()
-                            appState.nowPlayingLayout = layout
-                        } label: {
-                            HStack {
-                                Text(layout.displayName)
-                                if appState.nowPlayingLayout == layout {
-                                    Image(systemName: "checkmark")
-                                }
+            Button {
+                showEqualizerSheet = true
+            } label: {
+                Label("Equalizer", systemImage: "slider.vertical.3")
+            }
+
+            Menu {
+                ForEach(SleepTimerOption.allCases) { opt in
+                    Button {
+                        Haptics.selection()
+                        engine.setSleepTimer(opt)
+                    } label: {
+                        HStack {
+                            Text(opt.rawValue)
+                            if engine.sleepTimerOption == opt {
+                                Image(systemName: "checkmark")
                             }
                         }
                     }
-                } label: {
-                    Label("Player Layout", systemImage: "rectangle.3.group")
-                }
-
-                Menu {
-                    ForEach(SleepTimerOption.allCases) { opt in
-                        Button {
-                            Haptics.selection()
-                            engine.setSleepTimer(opt)
-                        } label: {
-                            HStack {
-                                Text(opt.rawValue)
-                                if engine.sleepTimerOption == opt {
-                                    Image(systemName: "checkmark")
-                                }
-                            }
-                        }
-                    }
-                } label: {
-                    Label("Sleep Timer", systemImage: "moon.zzz")
                 }
             } label: {
-                Image(systemName: "ellipsis.circle.fill")
-                    .font(.system(size: 24))
-                    .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(.white.opacity(0.85))
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
+                Label("Sleep Timer", systemImage: "moon.zzz")
             }
-            .accessibilityLabel("More Track Options")
-        }
-    }
-
-    private var lyricsModeHeader: some View {
-        HStack(spacing: 12) {
-            ArtworkImageView(artworkKey: track?.artworkKey, cornerRadius: 8)
-                .frame(width: 46, height: 46)
-                .onTapGesture {
-                    withAnimation(.spring(response: 0.42, dampingFraction: 0.84)) {
-                        isFullScreenLyricsActive = false
-                    }
-                }
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(track?.title ?? "Not Playing")
-                    .font(.headline)
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                Text(track?.artist ?? "")
-                    .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.7))
-                    .lineLimit(1)
-            }
-
-            Spacer()
-
-            if let track {
-                Button {
-                    Haptics.lightImpact()
-                    appState.toggleFavorite(for: track)
-                } label: {
-                    Image(systemName: track.isFavorite ? "star.fill" : "star")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(track.isFavorite ? appState.accentColor.color : .white.opacity(0.75))
-                        .frame(width: 38, height: 38)
-                        .background(Circle().fill(.white.opacity(0.12)))
-                }
-                .buttonStyle(.plain)
-            }
-        }
-    }
-
-    private var artworkSection: some View {
-        LivingAnimatedCoverView(
-            artworkKey: track?.artworkKey,
-            audioFileURL: currentTrackURL,
-            albumTitle: track?.album,
-            albumFolderPath: nil,
-            isPlaying: engine.isPlaying,
-            style: appState.artworkMotionStyle,
-            palette: palette,
-            cornerRadius: appState.artworkCornerStyle.cornerRadius,
-            enable3DTouchTilt: appState.enable3DTouchTilt
-        )
-    }
-
-    private var audiophileSignalConsoleStrip: some View {
-        Button {
-            Haptics.lightImpact()
-            engine.refreshSignalPath()
-            showSignalPathSheet = true
         } label: {
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("SOURCE")
-                        .font(.system(size: 9, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.5))
-                    Text("\(track?.codec ?? "PCM") · \(Formatters.formatSampleRate(track?.sampleRate ?? 44_100))")
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                }
-
-                Spacer(minLength: 4)
-
-                Image(systemName: "arrow.right")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(.white.opacity(0.35))
-
-                Spacer(minLength: 4)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("ENGINE")
-                        .font(.system(size: 9, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.5))
-                    Text(engine.bitPerfectMode ? "Bit-Perfect 1.0x" : (engine.eqEnabled ? "6-Band EQ (\(engine.eqPreset.rawValue))" : "Float32 Mixer"))
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(engine.bitPerfectMode ? AuricTheme.bitPerfectGreen : AuricTheme.hiResGold)
-                        .lineLimit(1)
-                }
-
-                Spacer(minLength: 4)
-
-                Image(systemName: "arrow.right")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(.white.opacity(0.35))
-
-                Spacer(minLength: 4)
-
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text("OUTPUT DAC")
-                        .font(.system(size: 9, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.5))
-                    Text(engine.signalPath.output.routeName)
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                }
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 9)
-            .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color.white.opacity(0.10))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5)
-                    )
-            )
+            Image(systemName: "ellipsis")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.86))
+                .frame(width: 34, height: 34)
+                .background(Circle().fill(.white.opacity(0.14)))
         }
-        .buttonStyle(.plain)
+        .accessibilityLabel("More")
     }
 
-    private var trackHeaderSection: some View {
-        HStack(alignment: .center, spacing: 14) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(track?.title ?? "Not Playing")
-                    .font(.system(size: 22, weight: .bold))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-
-                Text(track?.artist ?? "Select a track to begin")
-                    .font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.72))
-                    .lineLimit(1)
-            }
-
-            Spacer()
-
-            if let track {
-                Button {
-                    Haptics.lightImpact()
-                    appState.toggleFavorite(for: track)
-                } label: {
-                    Image(systemName: track.isFavorite ? "star.fill" : "star")
-                        .font(.system(size: 20, weight: .semibold))
-                        .foregroundStyle(track.isFavorite ? appState.accentColor.color : .white.opacity(0.75))
-                        .frame(width: 44, height: 44)
-                        .background(Circle().fill(.white.opacity(0.12)))
-                }
-                .buttonStyle(ScaleTouchButtonStyle())
-                .accessibilityLabel(track.isFavorite ? "Remove from Favorites" : "Add to Favorites")
-            }
-        }
-    }
+    // MARK: - Scrubber & Subtle Lossless Pill
 
     private var scrubberSection: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 4) {
             CustomInteractiveScrubber(
                 currentTime: engine.currentTime,
                 duration: engine.duration,
-                accentColor: appState.accentColor.color,
-                style: appState.scrubberStyle,
-                trackSeed: track?.id ?? 1,
                 onSeek: { targetTime in
-                    Haptics.selection()
                     engine.seek(to: targetTime)
                 }
             )
 
             HStack {
                 Text(Formatters.formatDuration(engine.currentTime))
-                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.65))
+                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                    .foregroundStyle(.white.opacity(0.58))
 
                 Spacer()
 
-                if let track {
+                if let track, track.isLossless {
                     QualityBadgeButton(
-                        badgeText: track.qualityBadge,
-                        isHiRes: track.isHiRes,
-                        isBitPerfect: engine.signalPath.verification.isBitPerfect
+                        label: track.isHiRes ? "Hi-Res Lossless" : "Lossless",
+                        isHiRes: track.isHiRes
                     ) {
                         engine.refreshSignalPath()
-                        showSignalPathSheet = true
+                        showAudioQualitySheet = true
                     }
                 }
 
                 Spacer()
 
-                Text(Formatters.formatRemainingDuration(
-                    engine.currentTime,
-                    total: engine.duration
-                ))
-                .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                .foregroundStyle(.white.opacity(0.65))
+                Text(Formatters.formatRemainingDuration(engine.currentTime, total: engine.duration))
+                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                    .foregroundStyle(.white.opacity(0.58))
             }
         }
     }
 
+    // MARK: - Borderless Apple Music Transport Controls
+
     private var transportSection: some View {
         HStack {
-            Button {
-                Haptics.selection()
-                engine.toggleShuffle()
-            } label: {
-                Image(systemName: "shuffle")
-                    .font(.system(size: 19, weight: .semibold))
-                    .foregroundStyle(engine.isShuffleEnabled ? appState.accentColor.color : .white.opacity(0.6))
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Shuffle")
-
-            Spacer()
-
             Button {
                 Haptics.lightImpact()
                 engine.skipToPrevious()
@@ -522,7 +389,7 @@ struct NowPlayingView: View {
                 Image(systemName: "backward.fill")
                     .font(.system(size: 32, weight: .semibold))
                     .foregroundStyle(.white)
-                    .frame(width: 52, height: 52)
+                    .frame(width: 56, height: 56)
                     .contentShape(Rectangle())
             }
             .buttonStyle(ScaleTouchButtonStyle())
@@ -534,17 +401,11 @@ struct NowPlayingView: View {
                 Haptics.mediumImpact()
                 engine.togglePlayPause()
             } label: {
-                ZStack {
-                    Circle()
-                        .fill(Color.white)
-                        .frame(width: 68, height: 68)
-                        .shadow(color: Color.black.opacity(0.25), radius: 8, x: 0, y: 3)
-
-                    Image(systemName: engine.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 30, weight: .bold))
-                        .foregroundStyle(Color.black)
-                        .offset(x: engine.isPlaying ? 0 : 2)
-                }
+                Image(systemName: engine.isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: 46, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 72, height: 72)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(ScaleTouchButtonStyle())
             .accessibilityLabel(engine.isPlaying ? "Pause" : "Play")
@@ -558,94 +419,52 @@ struct NowPlayingView: View {
                 Image(systemName: "forward.fill")
                     .font(.system(size: 32, weight: .semibold))
                     .foregroundStyle(.white)
-                    .frame(width: 52, height: 52)
+                    .frame(width: 56, height: 56)
                     .contentShape(Rectangle())
             }
             .buttonStyle(ScaleTouchButtonStyle())
             .accessibilityLabel("Next")
-
-            Spacer()
-
-            Button {
-                Haptics.selection()
-                engine.cycleRepeatMode()
-            } label: {
-                Image(systemName: engine.repeatMode.systemImage)
-                    .font(.system(size: 19, weight: .semibold))
-                    .foregroundStyle(engine.repeatMode != .off ? appState.accentColor.color : .white.opacity(0.6))
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Repeat")
         }
     }
+
+    // MARK: - System Volume
 
     private var volumeSection: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 12) {
             Image(systemName: "speaker.fill")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.6))
-                .frame(width: 28, height: 38)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.55))
 
             SystemVolumeSlider()
-                .frame(height: 38)
+                .frame(height: 32)
 
             Image(systemName: "speaker.wave.3.fill")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.6))
-                .frame(width: 28, height: 38)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.55))
         }
     }
 
-    private var bottomAccessoryRow: some View {
+    // MARK: - Authentic 3-Icon Bottom Bar (Lyrics · AirPlay · Playing Next)
+
+    private var bottomAccessoryBar: some View {
         HStack {
             Button {
                 Haptics.selection()
                 withAnimation(.spring(response: 0.42, dampingFraction: 0.84)) {
-                    isFullScreenLyricsActive.toggle()
+                    isLyricsActive.toggle()
                 }
             } label: {
-                Image(systemName: "quote.bubble.fill")
-                    .font(.system(size: 19, weight: .semibold))
-                    .foregroundStyle(isFullScreenLyricsActive ? appState.accentColor.color : .white.opacity(0.82))
+                Image(systemName: isLyricsActive ? "quote.bubble.fill" : "quote.bubble")
+                    .font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(isLyricsActive ? .white : .white.opacity(0.72))
                     .frame(width: 44, height: 44)
                     .background(
-                        Circle()
-                            .fill(isFullScreenLyricsActive ? .white.opacity(0.18) : .clear)
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(isLyricsActive ? Color.white.opacity(0.20) : Color.clear)
                     )
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Lyrics")
-
-            Spacer()
-
-            Button {
-                Haptics.lightImpact()
-                showEqualizerSheet = true
-            } label: {
-                Image(systemName: "slider.vertical.3")
-                    .font(.system(size: 19, weight: .semibold))
-                    .foregroundStyle((!engine.bitPerfectMode && engine.eqEnabled) ? appState.accentColor.color : .white.opacity(0.82))
-                    .frame(width: 44, height: 44)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Equalizer & Audio DSP")
-
-            Spacer()
-
-            Button {
-                Haptics.lightImpact()
-                engine.refreshSignalPath()
-                showSignalPathSheet = true
-            } label: {
-                Image(systemName: "point.3.connected.trianglepath.dotted")
-                    .font(.system(size: 19, weight: .semibold))
-                    .foregroundStyle(engine.signalPath.verification.isBitPerfect ? AuricTheme.bitPerfectGreen : .white.opacity(0.8))
-                    .frame(width: 44, height: 44)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Signal Path")
 
             Spacer()
 
@@ -659,62 +478,41 @@ struct NowPlayingView: View {
                 showQueueSheet = true
             } label: {
                 Image(systemName: "list.bullet")
-                    .font(.system(size: 19, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.85))
+                    .font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.78))
                     .frame(width: 44, height: 44)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Up Next Queue")
+            .accessibilityLabel("Playing Next")
         }
     }
 }
 
-// MARK: - Mornye-Style No Lyrics Placeholder with Online LRCLIB Search Trigger
+// MARK: - Clean No Lyrics Placeholder
 
 struct NoLyricsPlaceholderView: View {
-    @Bindable var appState: AppState
-    @State private var showOnlineSearchSheet = false
-
     var body: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: 12) {
             Spacer()
             Image(systemName: "quote.bubble")
-                .font(.system(size: 44, weight: .light))
-                .foregroundStyle(.white.opacity(0.6))
+                .font(.system(size: 40, weight: .light))
+                .foregroundStyle(.white.opacity(0.5))
 
-            Text("No Lyrics Found")
+            Text("No Lyrics Available")
                 .font(.title3.bold())
                 .foregroundStyle(.white)
 
-            Text("Add a sidecar .ttml or .lrc file in the same folder, embed LYRICS/USLT tags, or search LRCLIB online below.")
+            Text("Lyrics will appear automatically when available for this song.")
                 .font(.subheadline)
-                .foregroundStyle(.white.opacity(0.7))
+                .foregroundStyle(.white.opacity(0.65))
                 .multilineTextAlignment(.center)
-                .padding(.horizontal, 36)
-
-            if let track = appState.audioEngine.currentTrack {
-                Button {
-                    Haptics.lightImpact()
-                    showOnlineSearchSheet = true
-                } label: {
-                    Label("Search Online Lyrics (LRCLIB)", systemImage: "magnifyingglass")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 20)
-                        .padding(.vertical, 12)
-                        .background(Capsule().fill(appState.accentColor.color))
-                }
-                .buttonStyle(.plain)
-                .sheet(isPresented: $showOnlineSearchSheet) {
-                    OnlineLyricsSearchSheet(track: track, appState: appState)
-                }
-            }
+                .padding(.horizontal, 40)
             Spacer()
         }
     }
 }
 
-// MARK: - Mornye-Style 6-Band Parametric Equalizer & DSP Studio Sheet
+// MARK: - Clean Equalizer Sheet
 
 struct EqualizerSheetView: View {
     @Bindable var appState: AppState
@@ -723,155 +521,65 @@ struct EqualizerSheetView: View {
     var body: some View {
         @Bindable var engine = appState.audioEngine
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    // Bit-Perfect Bypass Banner
-                    VStack(alignment: .leading, spacing: 10) {
-                        Toggle(isOn: $engine.bitPerfectMode) {
-                            HStack(spacing: 10) {
-                                Image(systemName: engine.bitPerfectMode ? "checkmark.seal.fill" : "waveform.path.ecg")
-                                    .foregroundStyle(engine.bitPerfectMode ? AuricTheme.bitPerfectGreen : appState.accentColor.color)
-                                    .font(.title3)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("Bit-Perfect Hardware Lock")
-                                        .font(.headline)
-                                    Text(engine.bitPerfectMode ? "All DSP bypassed · Unity gain (1.0)" : "Custom DSP active · 32-bit float mixer")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                        }
+            Form {
+                if engine.bitPerfectMode {
+                    Section {
+                        Text("Turn off Bit-Perfect Output in Settings to use the Equalizer.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
                     }
-                    .padding(16)
-                    .auricGlassCard(cornerRadius: 18)
-
-                    // 6-Band Parametric Equalizer Card
-                    VStack(alignment: .leading, spacing: 16) {
-                        HStack {
-                            Toggle("6-Band Parametric EQ", isOn: $engine.eqEnabled)
-                                .font(.headline)
-                                .disabled(engine.bitPerfectMode)
-                        }
-
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                ForEach(EQPreset.allCases) { preset in
-                                    let isSelected = engine.eqPreset == preset
-                                    Button {
-                                        Haptics.selection()
-                                        engine.eqPreset = preset
-                                    } label: {
-                                        Text(preset.rawValue)
-                                            .font(.caption.weight(.semibold))
-                                            .foregroundStyle(isSelected ? .white : .primary)
-                                            .padding(.horizontal, 12)
-                                            .padding(.vertical, 7)
-                                            .background(
-                                                Capsule()
-                                                    .fill(isSelected ? appState.accentColor.color : Color.secondary.opacity(0.14))
-                                            )
-                                    }
-                                    .buttonStyle(.plain)
-                                    .disabled(engine.bitPerfectMode || !engine.eqEnabled)
-                                }
-                            }
-                        }
-
-                        // Preamp Gain Slider
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
-                                Text("Preamp Gain")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.secondary)
-                                Spacer()
-                                Text(String(format: "%+.1f dB", engine.preampGainDb))
-                                    .font(.caption.monospacedDigit().weight(.bold))
-                                    .foregroundStyle(appState.accentColor.color)
-                            }
-                            Slider(value: $engine.preampGainDb, in: -12.0 ... 6.0, step: 0.5)
-                                .disabled(engine.bitPerfectMode || !engine.eqEnabled)
-                        }
-
-                        Divider()
-
-                        // 6 Vertical Band Controls
-                        let currentGains = engine.activeEQGainsDb
-                        HStack(spacing: 8) {
-                            ForEach(0 ..< 6, id: \.self) { idx in
-                                let gainVal = idx < currentGains.count ? currentGains[idx] : 0.0
-                                VStack(spacing: 8) {
-                                    Text(String(format: "%+.1f", gainVal))
-                                        .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                        .foregroundStyle(gainVal == 0 ? .secondary : appState.accentColor.color)
-
-                                    VerticalBandSlider(
-                                        value: Binding(
-                                            get: { idx < engine.activeEQGainsDb.count ? engine.activeEQGainsDb[idx] : 0.0 },
-                                            set: { newVal in engine.updateEQBand(index: idx, gainDb: newVal) }
-                                        ),
-                                        accentColor: appState.accentColor.color,
-                                        isEnabled: !engine.bitPerfectMode && engine.eqEnabled
-                                    )
-                                    .frame(height: 150)
-
-                                    Text(EQPreset.bandFrequenciesLabels[idx])
-                                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                                        .foregroundStyle(.secondary)
-                                }
-                                .frame(maxWidth: .infinity)
-                            }
-                        }
-                        .padding(.vertical, 6)
-
-                        HStack {
-                            Button("Flatten All Bands (0 dB)") {
-                                Haptics.selection()
-                                engine.eqPreset = .flat
-                                engine.preampGainDb = 0.0
-                            }
-                            .font(.caption.weight(.semibold))
-                            .disabled(engine.bitPerfectMode || !engine.eqEnabled)
-
-                            Spacer()
-                        }
-                    }
-                    .padding(16)
-                    .auricGlassCard(cornerRadius: 18)
-                    .opacity(engine.bitPerfectMode ? 0.55 : 1.0)
-
-                    // ReplayGain & AutoMix / Crossfade
-                    VStack(alignment: .leading, spacing: 14) {
-                        Text("Loudness & Transitions")
-                            .font(.headline)
-
-                        Toggle("ReplayGain Normalization", isOn: $engine.replayGainEnabled)
-                            .disabled(engine.bitPerfectMode)
-
-                        Toggle("Gapless Sample Pre-Scheduling", isOn: $engine.gaplessEnabled)
-
-                        Toggle("AutoMix Crossfade", isOn: $engine.crossfadeEnabled)
-                            .disabled(engine.bitPerfectMode)
-
-                        if !engine.bitPerfectMode && engine.crossfadeEnabled {
-                            VStack(alignment: .leading, spacing: 4) {
-                                HStack {
-                                    Text("Crossfade Duration")
-                                        .font(.caption)
-                                    Spacer()
-                                    Text(String(format: "%.0f s", engine.crossfadeSeconds))
-                                        .font(.caption.monospacedDigit())
-                                        .foregroundStyle(.secondary)
-                                }
-                                Slider(value: $engine.crossfadeSeconds, in: 1 ... 12, step: 1)
-                            }
-                        }
-                    }
-                    .padding(16)
-                    .auricGlassCard(cornerRadius: 18)
                 }
-                .padding(20)
+
+                Section {
+                    Toggle("Equalizer", isOn: $engine.eqEnabled)
+                        .disabled(engine.bitPerfectMode)
+
+                    Picker("Preset", selection: $engine.eqPreset) {
+                        ForEach(EQPreset.allCases) { preset in
+                            Text(preset.rawValue).tag(preset)
+                        }
+                    }
+                    .disabled(engine.bitPerfectMode || !engine.eqEnabled)
+                }
+
+                Section("6-Band Equalizer") {
+                    let currentGains = engine.activeEQGainsDb
+                    HStack(spacing: 8) {
+                        ForEach(0 ..< 6, id: \.self) { idx in
+                            let gainVal = idx < currentGains.count ? currentGains[idx] : 0.0
+                            VStack(spacing: 8) {
+                                Text(String(format: "%+.0f", gainVal))
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+
+                                VerticalBandSlider(
+                                    value: Binding(
+                                        get: { idx < engine.activeEQGainsDb.count ? engine.activeEQGainsDb[idx] : 0.0 },
+                                        set: { newVal in engine.updateEQBand(index: idx, gainDb: newVal) }
+                                    ),
+                                    accentColor: AuricTheme.appleMusicRed,
+                                    isEnabled: !engine.bitPerfectMode && engine.eqEnabled
+                                )
+                                .frame(height: 150)
+
+                                Text(EQPreset.bandFrequenciesLabels[idx])
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                    }
+                    .padding(.vertical, 8)
+
+                    Button("Reset to Flat") {
+                        Haptics.selection()
+                        engine.eqPreset = .flat
+                        engine.preampGainDb = 0.0
+                    }
+                    .disabled(engine.bitPerfectMode || !engine.eqEnabled)
+                }
             }
-            .navigationTitle("Equalizer & Audio DSP")
+            .navigationTitle("Equalizer")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -892,7 +600,6 @@ struct VerticalBandSlider: View {
     var body: some View {
         GeometryReader { geo in
             let height = max(20, geo.size.height)
-            // Map [-12, +12] to [0, 1] from bottom to top
             let normalized = CGFloat((value + 12.0) / 24.0)
             let clampedNorm = min(1.0, max(0.0, normalized))
             let knobY = height * (1.0 - clampedNorm)
@@ -901,27 +608,25 @@ struct VerticalBandSlider: View {
             ZStack(alignment: .top) {
                 Capsule()
                     .fill(Color.secondary.opacity(0.20))
-                    .frame(width: 6, height: height)
+                    .frame(width: 5, height: height)
 
-                // Zero dB center tick
                 Rectangle()
-                    .fill(Color.secondary.opacity(0.45))
-                    .frame(width: 16, height: 1)
+                    .fill(Color.secondary.opacity(0.35))
+                    .frame(width: 14, height: 1)
                     .offset(y: centerY)
 
-                // Active gain fill from center
                 let fillHeight = abs(knobY - centerY)
                 let fillTop = min(knobY, centerY)
                 Capsule()
                     .fill(isEnabled ? accentColor : Color.secondary)
-                    .frame(width: 6, height: max(2, fillHeight))
+                    .frame(width: 5, height: max(2, fillHeight))
                     .offset(y: fillTop)
 
                 Circle()
                     .fill(Color.white)
                     .frame(width: 18, height: 18)
-                    .shadow(color: .black.opacity(0.25), radius: 3, x: 0, y: 1)
-                    .overlay(Circle().stroke(isEnabled ? accentColor : .secondary, lineWidth: 2))
+                    .shadow(color: .black.opacity(0.22), radius: 3, x: 0, y: 1)
+                    .overlay(Circle().stroke(isEnabled ? accentColor : .secondary, lineWidth: 1.5))
                     .offset(y: max(0, min(height - 18, knobY - 9)))
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -942,6 +647,8 @@ struct VerticalBandSlider: View {
     }
 }
 
+// MARK: - Playing Next Queue Sheet (with Apple Music Shuffle & Repeat Controls)
+
 struct NowPlayingQueueSheet: View {
     @Bindable var appState: AppState
     @Environment(\.dismiss) private var dismiss
@@ -954,16 +661,52 @@ struct NowPlayingQueueSheet: View {
         var id: String { rawValue }
     }
 
+    private var engine: AudioPlayerEngine { appState.audioEngine }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                Picker("Queue Mode", selection: $selectedTab) {
-                    ForEach(QueueTab.allCases) { tab in
-                        Text(tab.rawValue).tag(tab)
+                HStack(spacing: 10) {
+                    Picker("Queue", selection: $selectedTab) {
+                        ForEach(QueueTab.allCases) { tab in
+                            Text(tab.rawValue).tag(tab)
+                        }
                     }
+                    .pickerStyle(.segmented)
+
+                    Button {
+                        Haptics.selection()
+                        engine.toggleShuffle()
+                    } label: {
+                        Image(systemName: "shuffle")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(engine.isShuffleEnabled ? .white : .primary)
+                            .frame(width: 34, height: 32)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(engine.isShuffleEnabled ? AuricTheme.appleMusicRed : Color(uiColor: .tertiarySystemFill))
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Shuffle")
+
+                    Button {
+                        Haptics.selection()
+                        engine.cycleRepeatMode()
+                    } label: {
+                        Image(systemName: engine.repeatMode.systemImage)
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(engine.repeatMode != .off ? .white : .primary)
+                            .frame(width: 34, height: 32)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(engine.repeatMode != .off ? AuricTheme.appleMusicRed : Color(uiColor: .tertiarySystemFill))
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Repeat")
                 }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 20)
+                .padding(.horizontal, 16)
                 .padding(.vertical, 10)
 
                 switch selectedTab {
@@ -973,20 +716,20 @@ struct NowPlayingQueueSheet: View {
                     historyList
                 }
             }
-            .navigationTitle("Queue")
+            .navigationTitle("Playing Next")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    if selectedTab == .upNext && appState.audioEngine.queue.count > 1 {
+                    if selectedTab == .upNext && engine.queue.count > 1 {
                         EditButton()
                     }
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    if selectedTab == .upNext && appState.audioEngine.queue.count > 1 {
+                    if selectedTab == .upNext && engine.queue.count > 1 {
                         Button("Clear") {
-                            appState.audioEngine.clearUpNext()
+                            engine.clearUpNext()
                         }
-                        .foregroundStyle(.red)
+                        .foregroundStyle(AuricTheme.appleMusicRed)
                     }
                     Button("Done") { dismiss() }
                         .fontWeight(.semibold)
@@ -997,20 +740,20 @@ struct NowPlayingQueueSheet: View {
 
     private var upNextList: some View {
         List {
-            if appState.audioEngine.queue.isEmpty {
+            if engine.queue.isEmpty {
                 ContentUnavailableView("Queue is Empty", systemImage: "music.note.list")
             } else {
-                ForEach(Array(appState.audioEngine.queue.enumerated()), id: \.element.id) { index, item in
+                ForEach(Array(engine.queue.enumerated()), id: \.element.id) { index, item in
                     Button {
-                        appState.audioEngine.play(track: item, inQueue: appState.audioEngine.queue)
+                        engine.play(track: item, inQueue: engine.queue)
                     } label: {
                         HStack(spacing: 12) {
-                            ArtworkImageView(artworkKey: item.artworkKey, cornerRadius: 6)
-                                .frame(width: 42, height: 42)
+                            ArtworkImageView(artworkKey: item.artworkKey, cornerRadius: 7)
+                                .frame(width: 44, height: 44)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(item.title)
-                                    .font(.subheadline.weight(index == appState.audioEngine.currentIndex ? .bold : .regular))
-                                    .foregroundStyle(index == appState.audioEngine.currentIndex ? appState.accentColor.color : .primary)
+                                    .font(.subheadline.weight(index == engine.currentIndex ? .semibold : .regular))
+                                    .foregroundStyle(index == engine.currentIndex ? AuricTheme.appleMusicRed : .primary)
                                     .lineLimit(1)
                                 Text(item.artist)
                                     .font(.caption)
@@ -1018,10 +761,10 @@ struct NowPlayingQueueSheet: View {
                                     .lineLimit(1)
                             }
                             Spacer()
-                            if index == appState.audioEngine.currentIndex {
-                                Image(systemName: "speaker.wave.2.fill")
+                            if index == engine.currentIndex {
+                                Image(systemName: "waveform")
                                     .font(.caption)
-                                    .foregroundStyle(appState.accentColor.color)
+                                    .foregroundStyle(AuricTheme.appleMusicRed)
                             } else {
                                 Text(Formatters.formatDuration(item.duration))
                                     .font(.caption.monospacedDigit())
@@ -1032,10 +775,10 @@ struct NowPlayingQueueSheet: View {
                     .buttonStyle(.plain)
                 }
                 .onMove { source, destination in
-                    appState.audioEngine.moveQueueItem(from: source, to: destination)
+                    engine.moveQueueItem(from: source, to: destination)
                 }
                 .onDelete { offsets in
-                    appState.audioEngine.removeFromQueue(at: offsets)
+                    engine.removeFromQueue(at: offsets)
                 }
             }
         }
@@ -1044,16 +787,16 @@ struct NowPlayingQueueSheet: View {
 
     private var historyList: some View {
         List {
-            if appState.audioEngine.history.isEmpty {
-                ContentUnavailableView("No Recent History", systemImage: "clock.arrow.circlepath")
+            if engine.history.isEmpty {
+                ContentUnavailableView("No Recent History", systemImage: "clock")
             } else {
-                ForEach(appState.audioEngine.history) { item in
+                ForEach(engine.history) { item in
                     Button {
-                        appState.audioEngine.play(track: item, inQueue: appState.audioEngine.queue)
+                        engine.play(track: item, inQueue: engine.queue)
                     } label: {
                         HStack(spacing: 12) {
-                            ArtworkImageView(artworkKey: item.artworkKey, cornerRadius: 6)
-                                .frame(width: 42, height: 42)
+                            ArtworkImageView(artworkKey: item.artworkKey, cornerRadius: 7)
+                                .frame(width: 44, height: 44)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(item.title)
                                     .font(.subheadline)
