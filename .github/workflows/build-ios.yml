@@ -1,0 +1,172 @@
+name: Build iOS IPA
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-ios:
+    name: Build Unsigned iOS IPA
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Print Xcode version & SDKs
+        run: |
+          xcodebuild -version
+          xcodebuild -showsdks
+          swift --version
+
+      - name: Ensure AppIcon PNG & Run Pre-Build Verification
+        run: |
+          if [ ! -f "ios/Auric/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png" ]; then
+            python3 ios/scripts/generate_icon.py
+          fi
+          python3 ios/scripts/verify_ios_project.py
+          ls -lh "ios/Auric/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
+
+      - name: Install XcodeGen & xcbeautify
+        run: |
+          which xcodegen >/dev/null 2>&1 || brew install xcodegen
+          which xcbeautify >/dev/null 2>&1 || brew install xcbeautify || true
+
+      - name: Cache Swift Package Manager
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/org.swift.swiftpm
+            ios/build/DerivedData/SourcePackages
+          key: ${{ runner.os }}-spm-grdb-6.29.3-${{ hashFiles('ios/project.yml') }}
+          restore-keys: |
+            ${{ runner.os }}-spm-grdb-
+
+      - name: Generate Xcode project
+        run: |
+          cd ios
+          xcodegen generate
+
+      - name: Resolve Swift Package Dependencies
+        run: |
+          cd ios
+          xcodebuild -resolvePackageDependencies \
+            -project Auric.xcodeproj \
+            -scheme Auric \
+            -derivedDataPath build/DerivedData
+
+      - name: Archive iOS App (Unsigned)
+        id: archive
+        run: |
+          cd ios
+          set -o pipefail
+          if command -v xcbeautify >/dev/null 2>&1; then
+            xcodebuild archive \
+              -project Auric.xcodeproj \
+              -scheme Auric \
+              -configuration Release \
+              -sdk iphoneos \
+              -destination 'generic/platform=iOS' \
+              -archivePath build/Auric.xcarchive \
+              -derivedDataPath build/DerivedData \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGN_IDENTITY="" \
+              AD_HOC_CODE_SIGNING_ALLOWED=YES \
+              2>&1 | tee build.log | xcbeautify
+          else
+            xcodebuild archive \
+              -project Auric.xcodeproj \
+              -scheme Auric \
+              -configuration Release \
+              -sdk iphoneos \
+              -destination 'generic/platform=iOS' \
+              -archivePath build/Auric.xcarchive \
+              -derivedDataPath build/DerivedData \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGN_IDENTITY="" \
+              AD_HOC_CODE_SIGNING_ALLOWED=YES \
+              2>&1 | tee build.log
+          fi
+
+      - name: Package IPA
+        run: |
+          cd ios
+          APP_PATH=$(find build/Auric.xcarchive/Products/Applications -name "*.app" -maxdepth 1 | head -n 1)
+          if [ -z "$APP_PATH" ]; then
+            echo "Error: No .app bundle found in archive!"
+            exit 1
+          fi
+          echo "Found app bundle at: $APP_PATH"
+
+          # Apply ad-hoc local signature so sideloaders (AltStore / SideStore / Sideloadly) can inspect entitlements cleanly
+          codesign --force --deep --sign - "$APP_PATH" 2>/dev/null || true
+
+          rm -rf Payload Auric.ipa Auric.xcarchive.zip
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          ditto -c -k --sequesterRsrc --keepParent Payload Auric.ipa
+          ditto -c -k --sequesterRsrc --keepParent build/Auric.xcarchive Auric.xcarchive.zip
+          ls -lh Auric.ipa Auric.xcarchive.zip
+          echo "✓ Successfully packaged Auric.ipa and Auric.xcarchive.zip"
+
+      - name: Upload Auric.ipa Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Auric-ipa
+          path: ios/Auric.ipa
+          if-no-files-found: error
+
+      - name: Upload Auric.xcarchive Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Auric-xcarchive
+          path: ios/Auric.xcarchive.zip
+          if-no-files-found: warn
+
+      - name: Upload build.log Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: ios/build.log
+          if-no-files-found: warn
+
+      - name: Publish or Update 'latest' GitHub Release
+        uses: softprops/action-gh-release@v2
+        if: success()
+        continue-on-error: true
+        with:
+          tag_name: latest
+          name: "Auric v1.0.0 (com.paidguy.auric) — Unsigned iOS Build"
+          body: "Automated unsigned iOS Release build of **Auric** (`com.paidguy.auric` by `paidguy`). Install using AltStore, SideStore, or Sideloadly with a free Apple ID. Licensed under the PolyForm Noncommercial License 1.0.0."
+          prerelease: false
+          files: |
+            ios/Auric.ipa
+            ios/Auric.xcarchive.zip
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Write Build Errors to Job Summary on Failure
+        if: failure()
+        run: |
+          echo "### Xcode Build Failure (Last 80 Error Lines)" >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          if [ -f ios/build.log ]; then
+            grep -E "(error:|fatal error:|Undefined symbols|ld: |❌)" ios/build.log | tail -n 80 >> $GITHUB_STEP_SUMMARY || tail -n 80 ios/build.log >> $GITHUB_STEP_SUMMARY
+          else
+            echo "No ios/build.log found." >> $GITHUB_STEP_SUMMARY
+          fi
+          echo '```' >> $GITHUB_STEP_SUMMARY

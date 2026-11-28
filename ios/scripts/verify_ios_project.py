@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""
+Static & structural pre-build verifier for the Auric iOS project.
+Verifies:
+1. AppIcon.png exists and is a valid 1024x1024 8-bit/color RGB PNG (no alpha channel).
+2. All Swift files in ios/Auric have balanced delimiters ({}, (), []) ignoring string literals and comments.
+3. No known deprecated/broken API calls or mismatched symbols remain.
+"""
+
+import re
+import struct
+import sys
+from pathlib import Path
+
+
+def strip_swift_comments_and_strings(source: str) -> str:
+    # Remove multi-line strings """...""", single-line strings "...", block comments /*...*/, line comments //...
+    pattern = re.compile(
+        r'"""[\s\S]*?"""|"(?:\\.|[^"\\])*"|/\*[\s\S]*?\*/|//[^\n]*',
+        re.MULTILINE,
+    )
+    return pattern.sub(lambda m: " " * len(m.group(0)), source)
+
+
+def verify_app_icon(icon_path: Path) -> list[str]:
+    errors: list[str] = []
+    if not icon_path.exists():
+        errors.append(f"Missing AppIcon PNG at {icon_path}")
+        return errors
+
+    data = icon_path.read_bytes()
+    if len(data) < 32 or data[:8] != b"\x89PNG\r\n\x1a\n":
+        errors.append(f"Invalid PNG signature in {icon_path}")
+        return errors
+
+    width, height, bit_depth, color_type = struct.unpack(">IIBB", data[16:26])
+    if (width, height) != (1024, 1024):
+        errors.append(f"AppIcon dimensions must be 1024x1024, got {width}x{height}")
+    if bit_depth != 8 or color_type != 2:
+        errors.append(f"AppIcon must be 8-bit RGB (color_type=2, no alpha), got bit_depth={bit_depth}, color_type={color_type}")
+    return errors
+
+
+def verify_swift_files(auric_dir: Path) -> list[str]:
+    errors: list[str] = []
+    swift_files = sorted(auric_dir.rglob("*.swift"))
+    if not swift_files:
+        errors.append(f"No .swift files found in {auric_dir}")
+        return errors
+
+    forbidden_patterns = [
+        ("matchingPrefixIn:", "Use FTS5Pattern(matchingAllPrefixesIn:) instead of non-existent matchingPrefixIn:"),
+        ("FTS5Pattern(rawPattern:", "Use FTS5Pattern(matchingAllPrefixesIn:) instead of non-existent FTS5Pattern(rawPattern:)"),
+        ("?? (try ", "Swift nil-coalescing operator ?? is rethrows; do not put 'try' only on the RHS of ??"),
+        ("?? try ", "Swift nil-coalescing operator ?? is rethrows; do not put 'try' only on the RHS of ??"),
+        ("MusicBrainzCandidate", "Use MusicBrainzLookupCandidate instead of non-existent MusicBrainzCandidate"),
+        ("showsRouteButton", "MPVolumeView.showsRouteButton is deprecated; omit it"),
+        ("ArtworkCache.shared.store(", "Use ArtworkCache.shared.storeArtworkData(_:) instead"),
+    ]
+
+    pairs = {"{": "}", "(": ")", "[": "]"}
+    closing = {v: k for k, v in pairs.items()}
+
+    for sf in swift_files:
+        raw = sf.read_text(encoding="utf-8")
+        for pat, msg in forbidden_patterns:
+            if pat in raw:
+                errors.append(f"{sf}: Found '{pat}' -> {msg}")
+
+        cleaned = strip_swift_comments_and_strings(raw)
+        stack: list[tuple[str, int]] = []
+        for idx, ch in enumerate(cleaned):
+            if ch in pairs:
+                line_no = raw.count("\n", 0, idx) + 1
+                stack.append((ch, line_no))
+            elif ch in closing:
+                line_no = raw.count("\n", 0, idx) + 1
+                if not stack or stack[-1][0] != closing[ch]:
+                    errors.append(f"{sf}:{line_no}: Unmatched closing '{ch}'")
+                    break
+                stack.pop()
+        if stack:
+            open_ch, open_line = stack[-1]
+            errors.append(f"{sf}:{open_line}: Unclosed '{open_ch}'")
+
+    print(f"✓ Audited {len(swift_files)} Swift source files in {auric_dir}")
+    return errors
+
+
+def verify_project_yml(project_yml: Path) -> list[str]:
+    errors: list[str] = []
+    if not project_yml.exists():
+        errors.append(f"Missing XcodeGen configuration at {project_yml}")
+        return errors
+    content = project_yml.read_text(encoding="utf-8")
+    if "bundleIdPrefix: com.paidguy" not in content:
+        errors.append("ios/project.yml must specify 'bundleIdPrefix: com.paidguy'")
+    if "APP_BUNDLE_ID: com.paidguy.auric" not in content:
+        errors.append("ios/project.yml must specify 'APP_BUNDLE_ID: com.paidguy.auric'")
+    return errors
+
+
+def main() -> int:
+    repo_root = Path(__file__).resolve().parents[2]
+    auric_dir = repo_root / "ios" / "Auric"
+    project_yml = repo_root / "ios" / "project.yml"
+    icon_path = auric_dir / "Resources" / "Assets.xcassets" / "AppIcon.appiconset" / "AppIcon.png"
+
+    errors = []
+    errors.extend(verify_project_yml(project_yml))
+    errors.extend(verify_app_icon(icon_path))
+    errors.extend(verify_swift_files(auric_dir))
+
+    if errors:
+        print("❌ Verification failed with errors:", file=sys.stderr)
+        for err in errors:
+            print(f"  - {err}", file=sys.stderr)
+        return 1
+
+    print("✓ Verified bundle identifier: com.paidguy.auric")
+    print("✓ All iOS project verification checks passed!")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+

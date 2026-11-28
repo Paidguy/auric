@@ -1,0 +1,51 @@
+name: Verify Project & Build CI
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  pull_request:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Verify iOS Project & Studio Companion Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Verify iOS Swift Sources, AppIcon & Bundle ID (com.paidguy.auric)
+        run: |
+          python3 ios/scripts/generate_icon.py
+          python3 ios/scripts/verify_ios_project.py
+
+      - name: Install Dependencies
+        run: npm ci || npm install
+
+      - name: Run TypeScript Typecheck & Production Build
+        run: |
+          npm run lint
+          npm run build

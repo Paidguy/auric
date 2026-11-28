@@ -1,0 +1,66 @@
+name: Bug Report
+description: Report a bug in Auric (iOS native app or Web Audio Studio Companion)
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting an issue in **Auric** (`com.paidguy.auric`). Please complete the fields below so we can reproduce and fix the bug quickly.
+
+  - type: dropdown
+    id: target
+    attributes:
+      label: Target Environment
+      description: Which target of Auric is affected?
+      options:
+        - Native iOS App (com.paidguy.auric / Swift & SwiftUI)
+        - Interactive Web Audio Studio Companion (/src)
+        - Both Targets
+        - Build / XcodeGen / GitHub Actions Workflow
+    validations:
+      required: true
+
+  - type: input
+    id: device_info
+    attributes:
+      label: Device, OS Version & DAC / Audio Route
+      description: Example - iPhone 16 Pro, iOS 18.2, Apple USB-C DAC or AirPods Pro 2
+      placeholder: "iPhone 16 Pro • iOS 18.2 • USB-C Lossless DAC"
+    validations:
+      required: true
+
+  - type: input
+    id: audio_format
+    attributes:
+      label: Audio File Format & Sample Rate (if applicable)
+      description: Example - 24-bit / 96 kHz FLAC, 16-bit / 44.1 kHz ALAC, sidecar .ttml / .lrc
+      placeholder: "24-bit / 96 kHz FLAC"
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Bug Description
+      description: A clear and concise description of what went wrong.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      description: Exact steps to trigger the issue.
+      placeholder: |
+        1. Open Settings -> Audio Output, 6-Band EQ & Playback
+        2. Enable Bit-Perfect Mode
+        3. Play a 24-bit/192kHz FLAC track
+        4. Observe Signal Path Inspector
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Build Logs or Console Diagnostics (Optional)
+      description: Paste any relevant compiler output, Xcode logs, or console output here.
+      render: shell

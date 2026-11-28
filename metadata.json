@@ -1,0 +1,8 @@
+{
+  "name": "Remix Auric iOS — Bit-Perfect Hi-Res Music Player",
+  "description": "Native Swift \u0026 SwiftUI offline FLAC and Hi-Res lossless music player for iOS with bit-perfect USB DAC audio engine, signal path inspector, and GRDB SQLite library.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

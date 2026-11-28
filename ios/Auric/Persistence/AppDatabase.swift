@@ -1,0 +1,744 @@
+import Foundation
+import GRDB
+
+struct ListeningStatsSummary: Sendable, Equatable {
+    var totalPlays: Int = 0
+    var totalMinutesListened: Int = 0
+    var bitPerfectPercentage: Int = 100
+    var topArtist: String?
+    var topAlbum: String?
+    var hiResTrackCount: Int = 0
+    var losslessTrackCount: Int = 0
+}
+
+struct PlaylistWithTracks: Identifiable, Hashable, Sendable {
+    var playlist: PlaylistRecord
+    var tracks: [EffectiveTrack]
+
+    var id: Int64 { playlist.id ?? 0 }
+
+    var smartRules: SmartPlaylistRules? {
+        guard playlist.isSmart else { return nil }
+        return SmartPlaylistRules.decode(from: playlist.smartRulesJSON)
+    }
+
+    var artworkKeys: [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        for t in tracks {
+            if let key = t.artworkKey, !key.isEmpty, !seen.contains(key) {
+                seen.insert(key)
+                result.append(key)
+                if result.count == 4 { break }
+            }
+        }
+        return result
+    }
+
+    var totalDuration: Double {
+        tracks.reduce(0.0) { $0 + $1.duration }
+    }
+}
+
+struct GenreSummary: Identifiable, Hashable, Sendable {
+    var name: String
+    var trackCount: Int
+    var albumCount: Int
+    var representativeArtworkKey: String?
+
+    var id: String { name }
+}
+
+final class AppDatabase: Sendable {
+    let dbWriter: any DatabaseWriter
+
+    static let shared: AppDatabase = {
+        do {
+            let fileManager = FileManager.default
+            let appSupportURL = try fileManager.url(
+                for: .applicationSupportDirectory,
+                in: .userDomainMask,
+                appropriateFor: nil,
+                create: true
+            )
+            let dbDirectory = appSupportURL.appendingPathComponent("Database", isDirectory: true)
+            try fileManager.createDirectory(at: dbDirectory, withIntermediateDirectories: true)
+            let dbURL = dbDirectory.appendingPathComponent("auric_library.sqlite")
+
+            var config = Configuration()
+            config.prepareDatabase { db in
+                try db.execute(sql: "PRAGMA foreign_keys = ON")
+            }
+
+            let dbPool = try DatabasePool(path: dbURL.path, configuration: config)
+            return try AppDatabase(dbPool)
+        } catch {
+            AppLogger.database.error("Failed to open on-disk SQLite DB, falling back to in-memory: \(error.localizedDescription, privacy: .public)")
+            let queue = try! DatabaseQueue()
+            return try! AppDatabase(queue)
+        }
+    }()
+
+    init(_ dbWriter: any DatabaseWriter) throws {
+        self.dbWriter = dbWriter
+        try migrator.migrate(dbWriter)
+    }
+
+    private var migrator: DatabaseMigrator {
+        var migrator = DatabaseMigrator()
+
+        migrator.registerMigration("v1_initial_schema") { db in
+            // 1. library_folders
+            try db.create(table: "library_folders", ifNotExists: true) { t in
+                t.autoIncrementedPrimaryKey("id")
+                t.column("displayName", .text).notNull()
+                t.column("relativePathHint", .text).notNull()
+                t.column("bookmarkData", .blob)
+                t.column("isBuiltInDocuments", .boolean).notNull().defaults(to: false)
+                t.column("lastScanDate", .datetime)
+                t.column("isAvailable", .boolean).notNull().defaults(to: true)
+            }
+
+            // 2. artists
+            try db.create(table: "artists", ifNotExists: true) { t in
+                t.autoIncrementedPrimaryKey("id")
+                t.column("name", .text).notNull().unique(onConflict: .replace)
+                t.column("sortName", .text).notNull().indexed()
+                t.column("musicBrainzArtistId", .text)
+                t.column("albumCount", .integer).notNull().defaults(to: 0)
+                t.column("trackCount", .integer).notNull().defaults(to: 0)
+                t.column("representativeArtworkKey", .text)
+            }
+
+            // 3. albums
+            try db.create(table: "albums", ifNotExists: true) { t in
+                t.autoIncrementedPrimaryKey("id")
+                t.column("title", .text).notNull()
+                t.column("sortTitle", .text).notNull().indexed()
+                t.column("albumArtist", .text).notNull()
+                t.column("sortAlbumArtist", .text).notNull().indexed()
+                t.column("artistId", .integer).references("artists", onDelete: .setNull)
+                t.column("year", .integer)
+                t.column("genre", .text)
+                t.column("isCompilation", .boolean).notNull().defaults(to: false)
+                t.column("discCount", .integer).notNull().defaults(to: 1)
+                t.column("trackCount", .integer).notNull().defaults(to: 0)
+                t.column("totalDuration", .double).notNull().defaults(to: 0)
+                t.column("isHiRes", .boolean).notNull().defaults(to: false)
+                t.column("isLossless", .boolean).notNull().defaults(to: false)
+                t.column("artworkKey", .text)
+                t.column("folderPath", .text)
+                t.column("dateAdded", .datetime).notNull()
+                t.column("musicBrainzAlbumId", .text)
+                t.uniqueKey(["albumArtist", "title"], onConflict: .replace)
+            }
+
+            // 4. tracks
+            try db.create(table: "tracks", ifNotExists: true) { t in
+                t.autoIncrementedPrimaryKey("id")
+                t.column("folderId", .integer).references("library_folders", onDelete: .cascade).indexed()
+                t.column("relativePath", .text).notNull()
+                t.column("absolutePathBookmarkHint", .text).notNull()
+                t.column("fileName", .text).notNull()
+                t.column("fileSize", .integer).notNull()
+                t.column("modifiedAt", .double).notNull()
+
+                t.column("title", .text).notNull()
+                t.column("sortTitle", .text).notNull().indexed()
+                t.column("artist", .text).notNull().indexed()
+                t.column("sortArtist", .text).notNull()
+                t.column("albumArtist", .text).notNull()
+                t.column("sortAlbumArtist", .text).notNull()
+                t.column("album", .text).notNull().indexed()
+                t.column("sortAlbum", .text).notNull()
+                t.column("albumId", .integer).references("albums", onDelete: .setNull).indexed()
+                t.column("artistId", .integer).references("artists", onDelete: .setNull).indexed()
+
+                t.column("trackNumber", .integer)
+                t.column("trackTotal", .integer)
+                t.column("discNumber", .integer)
+                t.column("discTotal", .integer)
+                t.column("year", .integer)
+                t.column("genre", .text).indexed()
+                t.column("composer", .text)
+                t.column("comment", .text)
+                t.column("isCompilation", .boolean).notNull().defaults(to: false)
+
+                t.column("replayGainTrackDb", .double)
+                t.column("replayGainAlbumDb", .double)
+                t.column("musicBrainzTrackId", .text)
+                t.column("musicBrainzAlbumId", .text)
+                t.column("musicBrainzArtistId", .text)
+
+                t.column("duration", .double).notNull().defaults(to: 0)
+                t.column("codec", .text).notNull()
+                t.column("bitDepth", .integer)
+                t.column("sampleRate", .integer).notNull().defaults(to: 44100)
+                t.column("channels", .integer).notNull().defaults(to: 2)
+                t.column("bitrateKbps", .integer)
+                t.column("isLossless", .boolean).notNull().defaults(to: false)
+                t.column("isHiRes", .boolean).notNull().defaults(to: false).indexed()
+                t.column("isSupported", .boolean).notNull().defaults(to: true)
+                t.column("unsupportedReason", .text)
+
+                t.column("artworkKey", .text)
+                t.column("embeddedLyrics", .text)
+                t.column("dateAdded", .datetime).notNull().indexed()
+                t.column("lastPlayedAt", .datetime).indexed()
+                t.column("playCount", .integer).notNull().defaults(to: 0)
+
+                t.uniqueKey(["folderId", "relativePath"], onConflict: .replace)
+            }
+
+            // 5. overrides (never modifies source audio files)
+            try db.create(table: "overrides", ifNotExists: true) { t in
+                t.primaryKey("trackId", .integer).references("tracks", onDelete: .cascade)
+                t.column("title", .text)
+                t.column("artist", .text)
+                t.column("albumArtist", .text)
+                t.column("album", .text)
+                t.column("trackNumber", .integer)
+                t.column("discNumber", .integer)
+                t.column("year", .integer)
+                t.column("genre", .text)
+                t.column("composer", .text)
+                t.column("comment", .text)
+                t.column("customArtworkKey", .text)
+                t.column("updatedAt", .datetime).notNull()
+            }
+
+            // 6. favorites
+            try db.create(table: "favorites", ifNotExists: true) { t in
+                t.primaryKey("trackId", .integer).references("tracks", onDelete: .cascade)
+                t.column("createdAt", .datetime).notNull()
+            }
+
+            // 7. playlists & playlist_items
+            try db.create(table: "playlists", ifNotExists: true) { t in
+                t.autoIncrementedPrimaryKey("id")
+                t.column("name", .text).notNull()
+                t.column("details", .text)
+                t.column("isSmart", .boolean).notNull().defaults(to: false)
+                t.column("smartRulesJSON", .text)
+                t.column("createdAt", .datetime).notNull()
+                t.column("updatedAt", .datetime).notNull()
+            }
+
+            try db.create(table: "playlist_items", ifNotExists: true) { t in
+                t.autoIncrementedPrimaryKey("id")
+                t.column("playlistId", .integer).notNull().references("playlists", onDelete: .cascade).indexed()
+                t.column("trackId", .integer).notNull().references("tracks", onDelete: .cascade).indexed()
+                t.column("position", .integer).notNull()
+                t.column("addedAt", .datetime).notNull()
+            }
+
+            // 8. play_history
+            try db.create(table: "play_history", ifNotExists: true) { t in
+                t.autoIncrementedPrimaryKey("id")
+                t.column("trackId", .integer).notNull().references("tracks", onDelete: .cascade).indexed()
+                t.column("playedAt", .datetime).notNull().indexed()
+                t.column("listenedSeconds", .double).notNull()
+                t.column("wasBitPerfect", .boolean).notNull().defaults(to: false)
+            }
+
+            // 9. lyrics_cache
+            try db.create(table: "lyrics_cache", ifNotExists: true) { t in
+                t.primaryKey("trackId", .integer).references("tracks", onDelete: .cascade)
+                t.column("source", .text).notNull()
+                t.column("format", .text).notNull()
+                t.column("rawContent", .text).notNull()
+                t.column("updatedAt", .datetime).notNull()
+            }
+
+            // 10. FTS5 Full-Text Search table
+            try db.create(virtualTable: "tracks_fts", using: FTS5()) { t in
+                t.synchronize(withTable: "tracks")
+                t.tokenizer = .unicode61()
+                t.column("title")
+                t.column("artist")
+                t.column("albumArtist")
+                t.column("album")
+                t.column("genre")
+                t.column("composer")
+            }
+        }
+
+        return migrator
+    }
+
+    // MARK: - Core Track, Album & Artist Queries
+
+    func fetchAllEffectiveTracks() throws -> [EffectiveTrack] {
+        try dbWriter.read { db in
+            let tracks = try TrackRecord
+                .order(Column("sortTitle").asc, Column("trackNumber").asc)
+                .fetchAll(db)
+            return try hydrateEffectiveTracks(tracks, in: db)
+        }
+    }
+
+    private func hydrateEffectiveTracks(_ tracks: [TrackRecord], in db: Database) throws -> [EffectiveTrack] {
+        let overrides = try MetadataOverrideRecord.fetchAll(db)
+        let favIds = try Int64.fetchSet(db, sql: "SELECT trackId FROM favorites")
+        let overridesByTrackId = Dictionary(uniqueKeysWithValues: overrides.map { ($0.trackId, $0) })
+
+        return tracks.compactMap { track in
+            guard let tid = track.id else { return nil }
+            return EffectiveTrack(
+                raw: track,
+                overrideRecord: overridesByTrackId[tid],
+                isFavorite: favIds.contains(tid)
+            )
+        }
+    }
+
+    func fetchAlbums() throws -> [AlbumRecord] {
+        try dbWriter.read { db in
+            try AlbumRecord.order(Column("sortTitle").asc).fetchAll(db)
+        }
+    }
+
+    func fetchArtists() throws -> [ArtistRecord] {
+        try dbWriter.read { db in
+            try ArtistRecord.order(Column("sortName").asc).fetchAll(db)
+        }
+    }
+
+    func fetchTracks(forAlbumId albumId: Int64) throws -> [EffectiveTrack] {
+        try dbWriter.read { db in
+            let tracks = try TrackRecord
+                .filter(Column("albumId") == albumId)
+                .fetchAll(db)
+            let hydrated = try hydrateEffectiveTracks(tracks, in: db)
+            return hydrated.sorted { a, b in
+                let dA = a.discNumber ?? 1
+                let dB = b.discNumber ?? 1
+                if dA != dB { return dA < dB }
+                let tA = a.trackNumber ?? Int.max
+                let tB = b.trackNumber ?? Int.max
+                if tA != tB { return tA < tB }
+                return a.title.localizedCaseInsensitiveCompare(b.title) == .orderedAscending
+            }
+        }
+    }
+
+    func fetchAlbums(forArtistId artistId: Int64, artistName: String) throws -> [AlbumRecord] {
+        try dbWriter.read { db in
+            try AlbumRecord
+                .filter(Column("artistId") == artistId || Column("albumArtist") == artistName)
+                .order(Column("year").desc, Column("sortTitle").asc)
+                .fetchAll(db)
+        }
+    }
+
+    func fetchTracks(forArtistId artistId: Int64, artistName: String) throws -> [EffectiveTrack] {
+        try dbWriter.read { db in
+            let allTracks = try TrackRecord.fetchAll(db)
+            let hydrated = try hydrateEffectiveTracks(allTracks, in: db)
+            let matched = hydrated.filter {
+                $0.raw.artistId == artistId ||
+                $0.artist.caseInsensitiveCompare(artistName) == .orderedSame ||
+                $0.albumArtist.caseInsensitiveCompare(artistName) == .orderedSame
+            }
+            return matched.sorted { a, b in
+                if a.raw.playCount != b.raw.playCount { return a.raw.playCount > b.raw.playCount }
+                if a.album != b.album { return a.album.localizedCaseInsensitiveCompare(b.album) == .orderedAscending }
+                return (a.trackNumber ?? Int.max) < (b.trackNumber ?? Int.max)
+            }
+        }
+    }
+
+    func fetchGenres() throws -> [GenreSummary] {
+        try dbWriter.read { db in
+            let rawTracks = try TrackRecord.fetchAll(db)
+            let tracks = try hydrateEffectiveTracks(rawTracks, in: db)
+            var grouped: [String: [EffectiveTrack]] = [:]
+            for t in tracks {
+                let g = (t.genre ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let label = g.isEmpty ? "Unspecified Genre" : g
+                grouped[label, default: []].append(t)
+            }
+            return grouped.map { name, list in
+                let albumsCount = Set(list.map { $0.album }).count
+                let art = list.compactMap { $0.artworkKey }.first
+                return GenreSummary(
+                    name: name,
+                    trackCount: list.count,
+                    albumCount: albumsCount,
+                    representativeArtworkKey: art
+                )
+            }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        }
+    }
+
+    // MARK: - Search (FTS5)
+
+    func searchTracksFTS(_ query: String) throws -> [EffectiveTrack] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+
+        return try dbWriter.read { db in
+            let tracks: [TrackRecord]
+            let ftsPattern: FTS5Pattern? =
+                FTS5Pattern(matchingAllPrefixesIn: trimmed)
+                ?? FTS5Pattern(matchingAllTokensIn: trimmed)
+                ?? FTS5Pattern(matchingAnyTokenIn: trimmed)
+            if let pattern = ftsPattern {
+                let sql = """
+                    SELECT tracks.*
+                    FROM tracks
+                    JOIN tracks_fts ON tracks_fts.rowid = tracks.id
+                    WHERE tracks_fts MATCH ?
+                    ORDER BY bm25(tracks_fts)
+                    LIMIT 150
+                """
+                tracks = try TrackRecord.fetchAll(db, sql: sql, arguments: [pattern])
+            } else {
+                let likePattern = "%\(trimmed)%"
+                tracks = try TrackRecord
+                    .filter(
+                        Column("title").like(likePattern) ||
+                        Column("artist").like(likePattern) ||
+                        Column("album").like(likePattern) ||
+                        Column("composer").like(likePattern)
+                    )
+                    .limit(150)
+                    .fetchAll(db)
+            }
+
+            return try hydrateEffectiveTracks(tracks, in: db)
+        }
+    }
+
+    // MARK: - Favorites & Metadata Overrides
+
+    func toggleFavorite(trackId: Int64) throws -> Bool {
+        try dbWriter.write { db in
+            if try FavoriteRecord.exists(db, key: trackId) {
+                try FavoriteRecord.deleteOne(db, key: trackId)
+                return false
+            } else {
+                let fav = FavoriteRecord(trackId: trackId, createdAt: Date())
+                try fav.insert(db)
+                return true
+            }
+        }
+    }
+
+    func fetchMetadataOverride(trackId: Int64) throws -> MetadataOverrideRecord? {
+        try dbWriter.read { db in
+            try MetadataOverrideRecord.fetchOne(db, key: trackId)
+        }
+    }
+
+    func saveMetadataOverride(_ overrideRecord: MetadataOverrideRecord) throws {
+        try dbWriter.write { db in
+            var record = overrideRecord
+            record.updatedAt = Date()
+            try record.save(db)
+        }
+    }
+
+    func clearMetadataOverride(forTrackId trackId: Int64) throws {
+        try dbWriter.write { db in
+            _ = try MetadataOverrideRecord.deleteOne(db, key: trackId)
+        }
+    }
+
+    func deleteTrackRecord(trackId: Int64) throws {
+        try dbWriter.write { db in
+            _ = try TrackRecord.deleteOne(db, key: trackId)
+        }
+        try rebuildAlbumsAndArtists()
+    }
+
+    // MARK: - Standard & Smart Playlists
+
+    func fetchPlaylistsWithTracks() throws -> [PlaylistWithTracks] {
+        try dbWriter.read { db in
+            let playlists = try PlaylistRecord.order(Column("updatedAt").desc).fetchAll(db)
+            let allItems = try PlaylistItemRecord.order(Column("position").asc).fetchAll(db)
+            let allTracks = try TrackRecord.fetchAll(db)
+            let hydrated = try hydrateEffectiveTracks(allTracks, in: db)
+            let trackById = Dictionary(uniqueKeysWithValues: hydrated.map { ($0.id, $0) })
+
+            let itemsByPlaylist = Dictionary(grouping: allItems, by: { $0.playlistId })
+            return playlists.compactMap { pl in
+                guard let pid = pl.id else { return nil }
+                if pl.isSmart, let rules = SmartPlaylistRules.decode(from: pl.smartRulesJSON) {
+                    let smartMatched = SmartPlaylistEvaluator.evaluate(rules: rules, against: hydrated)
+                    return PlaylistWithTracks(playlist: pl, tracks: smartMatched)
+                } else {
+                    let items = itemsByPlaylist[pid] ?? []
+                    let tracks = items.compactMap { trackById[$0.trackId] }
+                    return PlaylistWithTracks(playlist: pl, tracks: tracks)
+                }
+            }
+        }
+    }
+
+    @discardableResult
+    func createPlaylist(name: String, details: String? = nil, initialTrackIds: [Int64] = []) throws -> PlaylistRecord {
+        try dbWriter.write { db in
+            let now = Date()
+            var pl = PlaylistRecord(
+                id: nil,
+                name: name.trimmingCharacters(in: .whitespacesAndNewlines),
+                details: details,
+                isSmart: false,
+                smartRulesJSON: nil,
+                createdAt: now,
+                updatedAt: now
+            )
+            try pl.insert(db)
+            if let pid = pl.id {
+                for (index, tid) in initialTrackIds.enumerated() {
+                    var item = PlaylistItemRecord(
+                        id: nil,
+                        playlistId: pid,
+                        trackId: tid,
+                        position: index,
+                        addedAt: now
+                    )
+                    try item.insert(db)
+                }
+            }
+            return pl
+        }
+    }
+
+    @discardableResult
+    func createSmartPlaylist(name: String, details: String?, rules: SmartPlaylistRules) throws -> PlaylistRecord {
+        try dbWriter.write { db in
+            let now = Date()
+            var pl = PlaylistRecord(
+                id: nil,
+                name: name.trimmingCharacters(in: .whitespacesAndNewlines),
+                details: details ?? rules.summaryDescription,
+                isSmart: true,
+                smartRulesJSON: rules.encodeToJSON(),
+                createdAt: now,
+                updatedAt: now
+            )
+            try pl.insert(db)
+            return pl
+        }
+    }
+
+    func updateSmartPlaylist(id: Int64, name: String, details: String?, rules: SmartPlaylistRules) throws {
+        try dbWriter.write { db in
+            try db.execute(
+                sql: "UPDATE playlists SET name = ?, details = ?, smartRulesJSON = ?, updatedAt = ? WHERE id = ?",
+                arguments: [name, details ?? rules.summaryDescription, rules.encodeToJSON(), Date(), id]
+            )
+        }
+    }
+
+    func updatePlaylist(id: Int64, name: String, details: String?) throws {
+        try dbWriter.write { db in
+            try db.execute(
+                sql: "UPDATE playlists SET name = ?, details = ?, updatedAt = ? WHERE id = ?",
+                arguments: [name, details, Date(), id]
+            )
+        }
+    }
+
+    func deletePlaylist(id: Int64) throws {
+        try dbWriter.write { db in
+            _ = try PlaylistRecord.deleteOne(db, key: id)
+        }
+    }
+
+    func addTrack(_ trackId: Int64, toPlaylist playlistId: Int64) throws {
+        try dbWriter.write { db in
+            let maxPos = try Int.fetchOne(
+                db,
+                sql: "SELECT COALESCE(MAX(position), -1) FROM playlist_items WHERE playlistId = ?",
+                arguments: [playlistId]
+            ) ?? -1
+            let now = Date()
+            var item = PlaylistItemRecord(
+                id: nil,
+                playlistId: playlistId,
+                trackId: trackId,
+                position: maxPos + 1,
+                addedAt: now
+            )
+            try item.insert(db)
+            try db.execute(
+                sql: "UPDATE playlists SET updatedAt = ? WHERE id = ?",
+                arguments: [now, playlistId]
+            )
+        }
+    }
+
+    func replacePlaylistTracks(playlistId: Int64, orderedTrackIds: [Int64]) throws {
+        try dbWriter.write { db in
+            try db.execute(sql: "DELETE FROM playlist_items WHERE playlistId = ?", arguments: [playlistId])
+            let now = Date()
+            for (idx, tid) in orderedTrackIds.enumerated() {
+                var item = PlaylistItemRecord(
+                    id: nil,
+                    playlistId: playlistId,
+                    trackId: tid,
+                    position: idx,
+                    addedAt: now
+                )
+                try item.insert(db)
+            }
+            try db.execute(
+                sql: "UPDATE playlists SET updatedAt = ? WHERE id = ?",
+                arguments: [now, playlistId]
+            )
+        }
+    }
+
+    // MARK: - Playback History & Local Listening Recap
+
+    func recordPlayback(trackId: Int64, listenedSeconds: Double, wasBitPerfect: Bool) throws {
+        try dbWriter.write { db in
+            let now = Date()
+            try db.execute(
+                sql: "UPDATE tracks SET playCount = playCount + 1, lastPlayedAt = ? WHERE id = ?",
+                arguments: [now, trackId]
+            )
+            var history = PlayHistoryRecord(
+                id: nil,
+                trackId: trackId,
+                playedAt: now,
+                listenedSeconds: listenedSeconds,
+                wasBitPerfect: wasBitPerfect
+            )
+            try history.insert(db)
+        }
+    }
+
+    func fetchListeningStats() throws -> ListeningStatsSummary {
+        try dbWriter.read { db in
+            let totalPlays = try PlayHistoryRecord.fetchCount(db)
+            let totalSeconds = try Double.fetchOne(db, sql: "SELECT COALESCE(SUM(listenedSeconds), 0) FROM play_history") ?? 0
+            let bpCount = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM play_history WHERE wasBitPerfect = 1") ?? 0
+            let bpPercent = totalPlays > 0 ? Int((Double(bpCount) / Double(totalPlays) * 100.0).rounded()) : 100
+
+            let topArtist = try String.fetchOne(
+                db,
+                sql: "SELECT artist FROM tracks WHERE playCount > 0 GROUP BY artist ORDER BY SUM(playCount) DESC LIMIT 1"
+            )
+            let topAlbum = try String.fetchOne(
+                db,
+                sql: "SELECT album FROM tracks WHERE playCount > 0 GROUP BY album ORDER BY SUM(playCount) DESC LIMIT 1"
+            )
+            let hiResCount = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM tracks WHERE isHiRes = 1") ?? 0
+            let losslessCount = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM tracks WHERE isLossless = 1") ?? 0
+
+            return ListeningStatsSummary(
+                totalPlays: totalPlays,
+                totalMinutesListened: Int((totalSeconds / 60.0).rounded()),
+                bitPerfectPercentage: bpPercent,
+                topArtist: topArtist,
+                topAlbum: topAlbum,
+                hiResTrackCount: hiResCount,
+                losslessTrackCount: losslessCount
+            )
+        }
+    }
+
+    // MARK: - Album & Artist Index Rebuild
+
+    func rebuildAlbumsAndArtists() throws {
+        try dbWriter.write { db in
+            try db.execute(sql: "DELETE FROM albums")
+            try db.execute(sql: "DELETE FROM artists")
+
+            let rawTracks = try TrackRecord.fetchAll(db)
+            guard !rawTracks.isEmpty else { return }
+            let tracks = try hydrateEffectiveTracks(rawTracks, in: db)
+
+            var artistGroups: [String: [EffectiveTrack]] = [:]
+            for track in tracks {
+                let primaryArtist = track.raw.isCompilation ? "Various Artists" : (track.albumArtist.isEmpty ? track.artist : track.albumArtist)
+                artistGroups[primaryArtist, default: []].append(track)
+            }
+
+            var artistIdByName: [String: Int64] = [:]
+            for (artistName, group) in artistGroups {
+                let uniqueAlbums = Set(group.map { $0.album })
+                let artKey = group.compactMap { $0.artworkKey }.first
+                let mbArtist = group.compactMap { $0.raw.musicBrainzArtistId }.first
+                var record = ArtistRecord(
+                    id: nil,
+                    name: artistName,
+                    sortName: Formatters.canonicalSortName(artistName),
+                    musicBrainzArtistId: mbArtist,
+                    albumCount: uniqueAlbums.count,
+                    trackCount: group.count,
+                    representativeArtworkKey: artKey
+                )
+                try record.insert(db)
+                if let id = record.id {
+                    artistIdByName[artistName] = id
+                }
+            }
+
+            struct AlbumGroupKey: Hashable {
+                let albumArtist: String
+                let albumTitle: String
+            }
+
+            var albumGroups: [AlbumGroupKey: [EffectiveTrack]] = [:]
+            for track in tracks {
+                let effectiveAlbumArtist = track.raw.isCompilation ? "Various Artists" : (track.albumArtist.isEmpty ? track.artist : track.albumArtist)
+                let key = AlbumGroupKey(albumArtist: effectiveAlbumArtist, albumTitle: track.album)
+                albumGroups[key, default: []].append(track)
+            }
+
+            for (key, group) in albumGroups {
+                let artistId = artistIdByName[key.albumArtist]
+                let year = group.compactMap { $0.year }.first
+                let genre = group.compactMap { $0.genre }.first
+                let isCompilation = group.contains { $0.raw.isCompilation }
+                let maxDisc = group.compactMap { $0.discNumber }.max() ?? 1
+                let totalDuration = group.reduce(0.0) { $0 + $1.duration }
+                let isHiRes = group.contains { $0.isHiRes }
+                let isLossless = group.contains { $0.isLossless }
+                let artKey = group.compactMap { $0.artworkKey }.first
+                let dateAdded = group.map { $0.raw.dateAdded }.max() ?? Date()
+                let mbAlbum = group.compactMap { $0.raw.musicBrainzAlbumId }.first
+                let firstFolderPath = (group.first?.raw.absolutePathBookmarkHint as NSString?)?.deletingLastPathComponent
+
+                var albumRecord = AlbumRecord(
+                    id: nil,
+                    title: key.albumTitle,
+                    sortTitle: Formatters.canonicalSortName(key.albumTitle),
+                    albumArtist: key.albumArtist,
+                    sortAlbumArtist: Formatters.canonicalSortName(key.albumArtist),
+                    artistId: artistId,
+                    year: year,
+                    genre: genre,
+                    isCompilation: isCompilation,
+                    discCount: max(1, maxDisc),
+                    trackCount: group.count,
+                    totalDuration: totalDuration,
+                    isHiRes: isHiRes,
+                    isLossless: isLossless,
+                    artworkKey: artKey,
+                    folderPath: firstFolderPath,
+                    dateAdded: dateAdded,
+                    musicBrainzAlbumId: mbAlbum
+                )
+                try albumRecord.insert(db)
+
+                if let albumId = albumRecord.id {
+                    let trackIds = group.compactMap { $0.raw.id }
+                    for tid in trackIds {
+                        try db.execute(
+                            sql: "UPDATE tracks SET albumId = ?, artistId = ? WHERE id = ?",
+                            arguments: [albumId, artistId, tid]
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

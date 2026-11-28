@@ -1,0 +1,37 @@
+name: Feature Request
+description: Propose an enhancement for Auric's playback engine, Apple Music HIG interface, or library tools
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Suggest an improvement for **Auric** (`com.paidguy.auric`). Please ensure the proposal aligns with Auric's **Apple Music iOS HIG design language** and **offline-first audiophile architecture**.
+
+  - type: dropdown
+    id: subsystem
+    attributes:
+      label: Subsystem
+      options:
+        - Audio Engine, Bit-Perfect Routing & Parametric EQ
+        - Apple Music Now Playing Sheet & Scrubber
+        - Library, Smart Playlists & Watched Folders
+        - Synced Lyrics (.ttml / .lrc) & Provider Waterfall
+        - Metadata & High-Res Artwork Waterfall
+        - Appearance, Themes & Section Customisation
+    validations:
+      required: true
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: Feature Summary & Use Case
+      description: Describe the feature and how it improves the listening or library management experience.
+    validations:
+      required: true
+
+  - type: textarea
+    id: design_notes
+    attributes:
+      label: Design & Technical Considerations (Optional)
+      description: Any details regarding Apple Music HIG layout, CoreAudio/AVAudioEngine behavior, or file format support.

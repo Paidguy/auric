@@ -1,0 +1,40 @@
+{
+  "name": "@paidguy/auric",
+  "private": false,
+  "version": "1.0.0",
+  "description": "Auric — Native iOS Swift/SwiftUI & Web Audio Bit-Perfect Hi-Res Lossless Music Player",
+  "author": "paidguy",
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/paidguy/Auric.git"
+  },
+  "bugs": {
+    "url": "https://github.com/paidguy/Auric/issues"
+  },
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port=3000 --host=0.0.0.0",
+    "build": "vite build",
+    "preview": "vite preview",
+    "clean": "rm -rf dist",
+    "lint": "tsc --noEmit",
+    "verify:ios": "python3 ios/scripts/verify_ios_project.py",
+    "verify": "tsc --noEmit && vite build && python3 ios/scripts/verify_ios_project.py"
+  },
+  "dependencies": {
+    "@tailwindcss/vite": "^4.3.3",
+    "@vitejs/plugin-react": "^6.1.1",
+    "lucide-react": "^0.546.0",
+    "react": "^19.0.1",
+    "react-dom": "^19.0.1",
+    "vite": "^8.3.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.14.0",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "tailwindcss": "^4.3.3",
+    "typescript": "^7.0.2"
+  }
+}

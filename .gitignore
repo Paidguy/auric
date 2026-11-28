@@ -1,0 +1,50 @@
+# Node / Web Companion Build Artefacts
+node_modules/
+dist/
+build/
+coverage/
+*.tsbuildinfo
+
+# iOS / Xcode / SwiftPM Build Artefacts
+ios/Auric.xcodeproj/
+ios/build/
+ios/DerivedData/
+ios/Payload/
+ios/*.ipa
+ios/*.xcarchive
+ios/*.xcarchive.zip
+ios/build.log
+.build/
+.swiftpm/
+DerivedData/
+*.ipa
+*.dSYM.zip
+*.dSYM
+*.xcarchive
+xcuserdata/
+*.PBUser
+*.mode1v3
+*.mode2v3
+*.perspectivev3
+!default.pbxuser
+!default.mode1v3
+!default.mode2v3
+!default.perspectivev3
+
+# Python Bytecode
+__pycache__/
+*.py[cod]
+*$py.class
+
+# OS & Editor Files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
+*.log
+
+# Environment Variables & Local Secrets
+.env*
+!.env.example
