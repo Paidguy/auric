@@ -1,157 +1,338 @@
-# Auric — Bit-Perfect Hi-Res Lossless Music Player
+<div align="center">
 
-[![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/License-PolyForm_Noncommercial_1.0.0-FA2D48?style=flat-square)](./LICENSE)
-[![Bundle ID: com.paidguy.auric](https://img.shields.io/badge/Bundle_ID-com.paidguy.auric-1C1C1E?style=flat-square)](./ios/project.yml)
-[![Platform: iOS 17.0+ | Web Audio](https://img.shields.io/badge/Platform-iOS_17.0%2B_%7C_Web_Audio-0A84FF?style=flat-square)](./docs/ARCHITECTURE.md)
-[![Version: 1.0.0](https://img.shields.io/badge/Release-v1.0.0-30D158?style=flat-square)](./CHANGELOG.md)
+<img src="ios/Auric/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png" alt="Auric App Icon" width="116" height="116" style="border-radius: 26px;" />
 
-**Auric** (`com.paidguy.auric` / `@paidguy/auric`) is a source-available, audiophile-grade offline music player engineered by **paidguy** around an authentic **Apple Music iOS Human Interface Guidelines (HIG)** design system.
+# Auric
 
-It combines a native **Swift 5 + SwiftUI** iOS application (`/ios`) with an interactive **64-bit Web Audio DSP Studio Companion** (`/src`), delivering bit-perfect lossless playback, 6-band biquad parametric equalization, pure-Swift FLAC metadata/artwork extraction, a `GRDB.swift` SQLite WAL + FTS5 full-text library index, and a multi-provider synced lyrics & metadata waterfall engine.
+### Native iOS Bit-Perfect FLAC & Hi-Res Lossless Music Player
+
+A refined, offline-first **Swift & SwiftUI** music player for iPhone and iPad combining an **Apple Music-grade interface** with a **64-bit `AVAudioEngine` playback pipeline**, **binary FLAC metadata parsing**, **word-synced TTML/LRC lyrics**, and **GRDB SQLite FTS5 indexing**.
+
+[![Latest Release](https://img.shields.io/github/v/release/paidguy/auric?include_prereleases&label=Release&color=FA243C&logo=apple&logoColor=white)](https://github.com/paidguy/auric/releases/latest)
+[![Build iOS IPA](https://img.shields.io/github/actions/workflow/status/paidguy/auric/build-ios.yml?branch=main&label=iOS%20IPA%20Build&logo=githubactions&logoColor=white)](https://github.com/paidguy/auric/actions/workflows/build-ios.yml)
+[![Verify CI](https://img.shields.io/github/actions/workflow/status/paidguy/auric/verify-ci.yml?branch=main&label=Static%20Verification&logo=swift&logoColor=white)](https://github.com/paidguy/auric/actions/workflows/verify-ci.yml)
+[![Platform](https://img.shields.io/badge/Platform-iOS%2017.0%2B%20%7C%20iOS%2026-000000?logo=apple&logoColor=white)](./ios/project.yml)
+[![Swift](https://img.shields.io/badge/Swift-5.0%2B%20%7C%20SwiftUI-F05138?logo=swift&logoColor=white)](./ios/Auric)
+[![Bundle ID](https://img.shields.io/badge/Bundle%20ID-com.paidguy.auric-1C1C1E)](./ios/project.yml)
+[![License](https://img.shields.io/badge/License-PolyForm%20Noncommercial%201.0.0-F5B731)](./LICENSE)
+[![Stars](https://img.shields.io/github/stars/paidguy/auric?style=flat&color=FA243C)](https://github.com/paidguy/auric/stargazers)
+[![Issues](https://img.shields.io/github/issues/paidguy/auric?color=6E6E73)](https://github.com/paidguy/auric/issues)
+[![Pull Requests](https://img.shields.io/github/issues-pr/paidguy/auric?color=6E6E73)](https://github.com/paidguy/auric/pulls)
+
+<br />
+
+<img src="docs/assets/auric-banner.svg" alt="Auric — Native iOS Hi-Res Lossless Music Player Banner" width="100%" />
+
+<br />
+
+[**Download Latest IPA**](https://github.com/paidguy/auric/releases/latest) · [**Installation Guide**](#installation--downloads) · [**Feature Highlights**](#feature-highlights) · [**Architecture**](#architecture--signal-path) · [**Build from Source**](#building-from-source) · [**Troubleshooting**](./docs/TROUBLESHOOTING.md)
+
+</div>
 
 ---
 
-## Non-Commercial Licensing Notice
+## Visual Overview
 
-> **Important**: Auric is **source-available software**, **not** OSI-approved open-source software.
->
-> Copyright © 2026 **paidguy**. Licensed under the **[PolyForm Noncommercial License 1.0.0](./LICENSE)** (`https://polyformproject.org/licenses/noncommercial/1.0.0`).
->
-> - **Permitted**: Personal study, private entertainment, hobbyist sideloading, academic research, educational use, and non-commercial charitable use.
-> - **Strictly Prohibited**: Any commercial use, paid App Store redistribution, commercial bundling, or for-profit corporate deployment without separate written authorization from **paidguy**.
+Auric is built natively in SwiftUI for **iOS 17.0+** (with adaptive **iOS 26 Liquid Glass** `.glassEffect` and `.tabViewBottomAccessory` support), modeled directly after Apple Music's visual hierarchy, gesture physics, and typography.
+
+<div align="center">
+  <img src="docs/assets/auric-now-playing-preview.svg" alt="Auric Now Playing, Word-Synced Lyrics, and Playing Next Queue Preview" width="100%" />
+  <br /><br />
+  <img src="docs/assets/auric-library-sorting-preview.svg" alt="Auric Library Organisation, Non-Destructive Sorting, and App Interface Customisation Preview" width="100%" />
+</div>
 
 ---
 
-## Core Capabilities
+## Feature Highlights
 
-### 1. Apple Music iOS HIG Experience
-- **Dynamic Blurred Artwork Mesh Backdrop**: Multi-layered album color extraction with configurable materials (`Dynamic Mesh`, `Frosted Glass`, `Deep Obsidian`, and `True OLED Pitch Black`).
-- **Spring-Scaled Floating Cover Art**: Physics-driven cover scaling (`100%` playing vs `84%` paused) with deep ambient elevation, horizontal swipe-to-skip, and customizable double-tap actions.
-- **Expanding Pill Scrubber & Lossless Telemetry**: Interactive touch scrubber with bookmark ticks, A–B section looping, and a centered `Hi-Res Lossless • 24-bit/96kHz FLAC` badge that opens the real-time 3-node **Signal Path Inspector**.
-- **Apple Music Navigation & Library**: Translucent bottom tab bar (`Home`, `Library`, `Search`, `Settings`), floating glass mini-player pill, customizable vertical Library category rows (`Playlists`, `Artists`, `Albums`, `Songs`, `Favorite Songs`, `Hi-Res Lossless`, `On My iPhone & Folders`), and `Recently Added` 2-column square album grid.
-- **Native iOS Inset Grouped Controls**: Authentic `.insetGrouped` tables (`13px` continuous corners with hairline inset dividers) and `51×31px` iOS capsule switches across all Settings screens.
+### 1. Music Playback & Acoustic Engine
+- **Native Lossless Decoding**: Plays local `.flac`, `.alac`, `.m4a`, `.wav`, `.aiff`, `.aac`, and `.mp3` files through a custom `AVAudioEngine` graph (`AudioPlayerEngine.swift` & `AudioDecoder.swift`) up to **32-bit / 192 kHz**.
+- **True Gapless Pre-Scheduling**: Dual `AVAudioPlayerNode` architecture (`activePlayer` + `nextPlayer`) pre-buffers and schedules the upcoming track in the queue for sample-accurate transitions on live and concept albums.
+- **Equal-Power Crossfade**: Optional smooth crossfade (`1 s` to `12 s`) when Bit-Perfect Mode is off.
+- **System Integration**: Full Lock Screen, Control Center, Dynamic Island, wired headset, Bluetooth, and AirPlay integration via `MPNowPlayingInfoCenter` and `MPRemoteCommandCenter`, plus automatic audio interruption and route-change handling.
 
-### 2. Bit-Perfect & 64-Bit Acoustic Engine
-- **Hardware Sample-Rate Switching (`ios/Auric/Audio`)**: Native `AVAudioEngine` + `AVAudioSession` sample-rate matching (`44.1 kHz` up to `192 kHz`) with zero-entitlement USB-C DAC compatibility.
-- **Bit-Perfect Exclusive Bypass**: Hardware pass-through mode that bypasses all software EQ, preamp, and ReplayGain processing for `0.0 dBFS` bit-exact output.
-- **6-Band Parametric Equalizer & AutoEq**: Interactive biquad filter cascade (`60 Hz`, `230 Hz`, `910 Hz`, `3.6 kHz`, `10 kHz`, `16 kHz`) with `-12 dB` to `+12 dB` preamp headroom and reference headphone compensation curves (`Sennheiser HD 650`, `HD 800 S`, `IE 600`, `Apple AirPods Max USB-C`, `AirPods Pro 2`, `HIFIMAN Sundara`, `Audeze LCD-X`).
-- **Gapless Playback, Crossfade & ReplayGain**: Configurable `0–12s` equal-power crossfade, Track/Album ReplayGain normalization, stereo balance, stereo width (`50%–150%`), and binaural crossfeed.
+### 2. Now Playing Experience
+- **Dynamic Artwork Backdrop**: Extracts dominant, secondary, and accent colors from the current cover (`ArtworkCache.swift`) to drive an animated multi-stop ambient backdrop (`DynamicArtworkBackdropView`).
+- **Interactive Cover Art & Gestures**: Physics-based spring scaling between playing (`100%`) and paused (`86%`) states, horizontal swipe left/right to skip tracks with tactile haptic feedback, and optional local `.mp4` / `.mov` / `.gif` motion cover loops (`AnimatedArtworkView.swift`).
+- **Precision Scrubber & Quality Pill**: Expanding touch scrubber with live elapsed/remaining timestamps and a centered **Audio Quality Badge** (`Hi-Res Lossless`, `Lossless`, or codec label) that opens the **Signal Path Inspector**.
+- **Inline Lyrics & Playing Next Queue**: Dedicated bottom bar toggles smoothly between the main artwork stage, word/line-synced **Lyrics**, **AirPlay Route Picker**, and the interactive **Playing Next** queue (with Shuffle, Repeat All/One, Autoplay infinity toggle, drag-to-reorder, and swipe-to-remove).
 
-### 3. Pure-Swift Lossless Parser & GRDB SQLite + FTS5 Library
-- **Binary FLAC Parser (`FLACStreamInfoParser.swift`)**: Reads 34-byte `STREAMINFO` headers (exact sample rate, bit depth, total PCM samples), `VORBIS_COMMENT` tags (`TITLE`, `ARTIST`, `ALBUM`, `ISRC`, `REPLAYGAIN_*`, `LYRICS`), and `PICTURE` blocks without loading entire lossless files into RAM.
-- **Security-Scoped Folder Indexing (`FolderScannerService.swift`)**: Recursively indexes external folders inside the iOS `Files` app or external USB-C drives and persists access via security-scoped bookmarks.
-- **Instant Full-Text Search (`AppDatabase.swift`)**: `GRDB.swift` SQLite database in WAL mode with `tracks_fts` FTS5 prefix indexing across track titles, artists, albums, genres, codecs, and lyrics.
+### 3. Music Organisation & Universal Sorting
+- **Persistent Sorting Everywhere**: Every library and playlist screen includes a dedicated sorting menu with ascending/descending order indicators and automatic `UserDefaults` / SQLite persistence:
+  - **Songs**: Title (`A–Z` / `Z–A`), Artist, Album, Recently Added, Recently Played, Duration.
+  - **Albums**: Album Title, Artist, Release Year, Recently Added.
+  - **Artists**: Artist Name, Number of Songs, Recently Added.
+  - **Playlists**: Custom Order (manual drag-and-drop persisted in SQLite), Playlist Name, Date Created, Recently Updated.
+  - **Inside Playlists**: Non-destructive view sorting by **Custom / Manual Order**, **Title**, **Artist**, **Album**, **Duration**, **Date Added**, or **Track Number**—changing the sort view never overwrites your manual playlist order unless you explicitly reorder tracks in Custom mode.
+  - **Favorites, Genres & Watched Folders**: Dedicated sorting menus tailored to each view.
 
-### 4. Synced Lyrics & Metadata Priority Waterfall
-- **Multi-Source Lyrics Waterfall**: Prioritizes local sidecar `.ttml` (word-by-word) and `.lrc` (line/syllable) files alongside embedded tags (`USLT`/`SYLT`, `VORBIS_COMMENT`, `©lyr`), then falls back to ordered online providers (`Apple Music`, `Zarz-LRC`, `lrc.red`, `LRCLIB`, `BetterLyrics`, `LyricsPlus`, `Musixmatch`, `NetEase`).
-- **Lyrics Studio**: Interactive word-by-word karaoke fill, optical depth-of-field blur on inactive lines, multi-person vocalist tags (`Lead`, `Duet`, `Harmony`), translations, romanized pronunciation, `.lrc` import/export, and per-track millisecond sync offset (`-2000 ms` to `+2000 ms`).
-- **Metadata & High-Res Cover Waterfall**: Ordered metadata enrichment across `Deezer` (`1400×1400` cover art), `Apple Music / iTunes`, and `MusicBrainz + Cover Art Archive` with guarded duration/title/artist scoring.
+### 4. Playlists & Smart Playlists
+- **Manual Playlists**: Create, rename, delete, and reorder playlists; add single or multiple tracks with duplicate protection; swipe to remove or drag to reorder tracks.
+- **`.m3u` / `.m3u8` Import & Export**: Full standards-compliant playlist import and export (`M3UPlaylistCodec.swift`) with relative and filename fallback matching.
+- **Rule-Based Smart Playlists**: Dynamic evaluation engine (`SmartPlaylistEvaluator.swift`) with built-in and custom rules (`Lossless Audio`, `Hi-Res Audio >= 88.2 kHz`, `Favorites`, `Top 25 Most Played`, `Recently Added`, genre, artist, play count, and sample rate filters).
+
+### 5. Library Management & Offline Listening
+- **100% Offline Local Architecture**: All tracks, playlists, artwork thumbnails, and lyrics are indexed on-device in a concurrent **GRDB SQLite WAL** database (`AppDatabase.swift`) with **FTS5** full-text prefix search (`tracks_fts`).
+- **Security-Scoped Watched Folders**: Link folders directly from the iOS `Files` app (`On My iPhone`, iPad storage, or external USB-C SSDs/flash drives) using persistent iOS security-scoped bookmarks (`FolderBookmarkManager.swift`) without duplicating large audio files.
+- **Pure-Swift Binary FLAC Parser**: Reads `STREAMINFO` (exact bit depth, sample rate, channel count, total samples), `VORBIS_COMMENT` tags (including `ISRC` and `REPLAYGAIN_*`), and embedded `PICTURE` blocks (`FLACParser.swift` & `SafeBinaryReader.swift`) without loading audio frames into memory.
+- **Song Info & Non-Destructive Tag Editor**: Inspect complete file specifications and edit Title, Artist, Album, Album Artist, Genre, Year, Track/Disc numbers, or cover art (`TrackInfoSheetView.swift`), with optional on-demand metadata/artwork lookup via Apple iTunes Search, MusicBrainz, and Cover Art Archive (`MusicBrainzService.swift`).
+
+### 6. Synced Lyrics Engine
+- **Local-First Resolution**: Automatically discovers sidecar `.ttml` (Apple Music syllable/word-synced XML via `TTMLParser.swift`), sidecar `.lrc` (line and `<mm:ss.xx>` enhanced word timestamps via `LRCParser.swift`), and embedded lyrics tags, with automatic `LRCLIB` lookup and local SQLite caching (`LyricsProvider.swift`).
+- **Interactive Lyrics View**: Auto-scrolling blurred lyrics lines with tap-to-seek and live word-by-word progress fill (`LyricsView.swift`).
+
+### 7. Interface Customisation (`Settings › App Interface`)
+- **Appearance Mode**: Switch between **System**, **Light**, and **Dark** themes.
+- **Now Playing Cover Style**: Choose between **Immersive Full-Bleed**, **Floating Studio Card**, and **Minimal Framed** cover presentations via interactive visual preview cards.
+- **Home & Interaction Preferences**: Toggle global **Haptic Feedback**, **Animated Motion Covers**, **Lossless Format Badges**, and customize visible **Home Screen Sections** (`Top Picks`, `Recently Played`, `Made For You`, `Favorite Tracks`, `Artists`).
+
+### 8. Audio & Playback Settings
+- **Bit-Perfect Mode**: Bypasses software EQ and gain stages (`0.0 dBFS`) and requests native track sample-rate switching (`44.1 kHz` – `192 kHz`) on compatible external USB-C DACs.
+- **6-Band Parametric Equalizer**: Biquad EQ (`60 Hz`, `230 Hz`, `910 Hz`, `3.6 kHz`, `10 kHz`, `16 kHz`) with `-12 dB` to `+12 dB` preamp headroom and built-in acoustic presets (`Flat`, `Acoustic`, `Bass Boost`, `Classical`, `Electronic`, `Jazz`, `Late Night`, `Loudness`, `Rock`, `Vocal Boost`, `Custom`).
+- **ReplayGain / Sound Check**: Supports **Off**, **Track Gain**, and **Album Gain** normalization modes with adjustable preamp (`-6 dB` to `+6 dB`).
+- **Live Signal Path Inspector**: Tap the Now Playing quality badge at any time to verify the 3-stage chain (**Source File** → **Auric Audio Engine** → **Hardware Output Route & Active Sample Rate**).
+
+---
+
+## Installation & Downloads
+
+### Direct Download (Unsigned iOS `.ipa`)
+
+Every commit to `main` builds and verifies a clean, unsigned `Auric.ipa` on GitHub Actions and publishes it to the [**Latest Release**](https://github.com/paidguy/auric/releases/latest):
+
+| Asset | Description | Direct Link |
+| :--- | :--- | :--- |
+| **`Auric.ipa`** | Unsigned iOS Release package (`arm64`, `iOS 17.0+`) verified against `marmelroy/Zip` v2.1.2, `unzip`, and `ditto` | [**Download `Auric.ipa`**](https://github.com/paidguy/auric/releases/latest/download/Auric.ipa) |
+| **`Auric.ipa.sha256`** | SHA-256 checksum sidecar for download integrity verification | [**Download `Auric.ipa.sha256`**](https://github.com/paidguy/auric/releases/latest/download/Auric.ipa.sha256) |
+| **All Release Assets** | Release notes, build-numbered `.ipa`, and `.xcarchive.zip` | [**View Latest Release**](https://github.com/paidguy/auric/releases/latest) |
+
+### System Requirements
+- **Operating System**: **iOS 17.0 or later** / **iPadOS 17.0 or later** (includes adaptive **iOS 26** Liquid Glass support).
+- **Hardware**: Any `arm64` iPhone or iPad. External USB-C DAC recommended for bit-perfect `88.2 kHz` – `192 kHz` sample-rate switching.
+- **Apple Developer Account**: **Free Apple ID** (Auric uses zero paid entitlements—no iCloud, Push Notifications, or App Groups—so it signs cleanly with any personal Apple ID).
+
+### How to Install (Sideloading)
+
+#### Method 1: AltStore or SideStore (Recommended for On-Device Refresh)
+1. Install [AltStore](https://altstore.io/) or [SideStore](https://sidestore.io/) on your iPhone or iPad.
+2. Download **[`Auric.ipa`](https://github.com/paidguy/auric/releases/latest/download/Auric.ipa)** in Safari.
+3. Open **AltStore** or **SideStore** → navigate to **My Apps** → tap **`+`** in the top-left corner → select `Auric.ipa`.
+4. Once installed, trust your developer certificate in **Settings → General → VPN & Device Management** and ensure **Settings → Privacy & Security → Developer Mode** is enabled.
+
+#### Method 2: Sideloadly (macOS / Windows / Linux)
+1. Download and launch [Sideloadly](https://sideloadly.io/).
+2. Connect your iPhone or iPad via USB and tap **Trust This Computer**.
+3. Drag `Auric.ipa` into Sideloadly, enter your Apple ID, and click **Start**.
+
+#### Method 3: Feather, ESign, KSign, or TrollStore
+1. Download **[`Auric.ipa`](https://github.com/paidguy/auric/releases/latest/download/Auric.ipa)** (or the build-numbered `Auric-b<N>.ipa` asset on the [Latest Release](https://github.com/paidguy/auric/releases/latest) page to bypass Safari filename caching).
+2. Import the `.ipa` into your signer and sign/install as usual. (`Auric.ipa` is packaged with strict PKZIP 2.0 headers and verified in CI against `marmelroy/Zip` v2.1.2 to guarantee zero `Zip.ZipError 1` extraction failures.)
+
+### Updating Auric Without Losing Your Library
+When installing a newer `Auric.ipa` release or refreshing your 7-day free Apple ID signature:
+- **Install directly over the existing Auric app** using the same signing tool and Apple ID.
+- **Do not delete Auric first**—installing over the existing app preserves your SQLite database, playlists, custom sort orders, watched folder bookmarks, and EQ presets.
+
+---
+
+## Architecture & Signal Path
+
+```text
+┌──────────────────────────────────────────────────────────────────────────────┐
+│                     Local Audio Files & Watched Folders                      │
+│       FLAC (16/24/32-bit) · ALAC · WAV · AIFF · M4A / AAC · MP3 · M3U8       │
+└───────────────────┬──────────────────────────────────────┬───────────────────┘
+                    │                                      │
+      [Indexing & Metadata Pipeline]            [Real-Time Playback Graph]
+                    │                                      │
+                    ▼                                      ▼
+┌───────────────────────────────────────┐  ┌───────────────────────────────────┐
+│ FLACParser + AVMetadataExtractor      │  │ AudioDecoder (AVAudioFile PCM)    │
+│ • Binary STREAMINFO & Vorbis Comments │  │ • Dual AVAudioPlayerNode Gapless  │
+│ • Embedded PICTURE -> ArtworkCache    │  └───────────────┬───────────────────┘
+└───────────────────┬───────────────────┘                  │
+                    │                        ┌─────────────┴─────────────┐
+                    ▼                        │ Bit-Perfect Mode Enabled? │
+┌───────────────────────────────────────┐    └─────┬───────────────┬─────┘
+│ AppDatabase (GRDB SQLite WAL + FTS5)  │          │ YES           │ NO
+│ • tracks, albums, artists, playlists  │          ▼               ▼
+│ • tracks_fts prefix search index      │  ┌───────────────┐ ┌─────────────────┐
+│ • v1 / v2 / v3 schema migrations      │  │ Bypass EQ/DSP │ │ ReplayGain +    │
+└───────────────────────────────────────┘  │ Lock 0.0 dBFS │ │ 6-Band Biquad   │
+                                           │ Request Native│ │ Parametric EQ + │
+                                           │ Sample Rate   │ │ Crossfade       │
+                                           └───────┬───────┘ └────────┬────────┘
+                                                   └─────────┬────────┘
+                                                             ▼
+                                           ┌───────────────────────────────────┐
+                                           │ Hardware Output & SignalPath      │
+                                           │ USB-C DAC · Headphones · AirPlay  │
+                                           └───────────────────────────────────┘
+```
+
+For an in-depth technical walkthrough of every subsystem, see **[`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md)**.
 
 ---
 
 ## Repository Structure
 
-This repository is strictly an **application-only** project (no marketing website or GitHub Pages deployment):
+All application code lives under `ios/Auric/` (**36 Swift source files** organized by architectural domain):
 
 ```text
-Auric/
+.
 ├── .github/
-│   ├── ISSUE_TEMPLATE/             # Structured Bug Report & Feature Request templates
-│   ├── PULL_REQUEST_TEMPLATE.md    # Pull Request verification checklist
+│   ├── ISSUE_TEMPLATE/                  # Bug report & feature request forms
+│   ├── PULL_REQUEST_TEMPLATE.md         # PR checklist & design standards
 │   └── workflows/
-│       ├── build-ios.yml           # macOS XcodeGen + unsigned Release Auric.ipa packaging
-│       └── verify-ci.yml           # Automated iOS static verifier + TypeScript/Vite CI
+│       ├── build-ios.yml                # Automated macOS XcodeGen + xcodebuild IPA release pipeline
+│       └── verify-ci.yml                # Fast static verification of Swift sources, AppIcon & bundle ID
 ├── docs/
-│   ├── ARCHITECTURE.md             # Audio DSP, FLAC parser, GRDB FTS5 & UI architecture
-│   ├── BUILD_AND_INSTALLATION.md   # XcodeGen, GitHub Actions IPA & sideloading guide
-│   └── TROUBLESHOOTING.md          # DAC routing, sideloading & build diagnostics
-├── ios/                            # Native iOS 17.0+ Swift 5 & SwiftUI Application
-│   ├── Auric/
-│   │   ├── App/                    # App entry point, AppState & RootTabView
-│   │   ├── Artwork/                # Two-tier ArtworkCache & K-Means dominant color extractor
-│   │   ├── Audio/                  # AudioPlayerEngine, 6-band EQ & NowPlayingBridge
-│   │   ├── Library/                # FolderScannerService & SmartPlaylistEvaluator
-│   │   ├── Lyrics/                 # LRCParser, TTMLParser & LyricsProvider waterfall
-│   │   ├── Metadata/               # FLACStreamInfoParser, MetadataExtractor & MusicBrainzService
-│   │   ├── Persistence/            # GRDB AppDatabase (WAL + FTS5) & Record models
-│   │   ├── Resources/              # Info.plist & Assets.xcassets (1024x1024 RGB AppIcon)
-│   │   ├── UI/                     # Apple Music HIG SwiftUI Views (Home, Library, Player, Settings)
-│   │   └── Utilities/              # AppLogger (com.paidguy.auric), Haptics & Formatters
-│   ├── project.yml                 # XcodeGen specification (Bundle ID: com.paidguy.auric)
-│   └── scripts/
-│       ├── generate_icon.py        # Zero-dependency stdlib 1024x1024 24-bit RGB PNG generator
-│       └── verify_ios_project.py   # Static Swift delimiter, symbol, AppIcon & Bundle ID verifier
-├── src/                            # Interactive Web Audio 64-Bit DSP Studio Companion
-│   ├── audio/                      # Web Audio API 6-band biquad EQ & gapless engine
-│   ├── components/                 # Apple Music iOS HIG React/TypeScript components
-│   ├── data/                       # Reference lossless library, EQ presets & AutoEq curves
-│   ├── services/                   # Live LRCLIB, iTunes & MusicBrainz waterfall client
-│   └── types/                      # Strict TypeScript domain models
-├── CHANGELOG.md                    # Release history
-├── CODE_OF_CONDUCT.md              # Contributor Covenant v2.1
-├── CONTRIBUTING.md                 # Developer workflow & non-commercial contribution terms
-├── LICENSE                         # PolyForm Noncommercial License 1.0.0
-├── SECURITY.md                     # Security policy & vulnerability disclosure
-├── THIRD_PARTY_NOTICES.md          # Complete third-party license attributions
-└── package.json                    # @paidguy/auric build & verification scripts
+│   ├── assets/                          # SVG hero banner & interface previews
+│   ├── ARCHITECTURE.md                  # Audio engine, FLAC parser & GRDB database architecture
+│   ├── BUILD_AND_INSTALLATION.md        # Sideloading, XcodeGen & CI build instructions
+│   └── TROUBLESHOOTING.md               # Build, sideloading & USB-C DAC diagnostics
+├── ios/
+│   ├── project.yml                      # XcodeGen project specification (source of truth)
+│   ├── README.md                        # iOS target quick reference
+│   ├── scripts/
+│   │   ├── build_clean_ipa.py           # Strict PKZIP 2.0 IPA packager & byte-level header auditor
+│   │   ├── generate_icon.py             # Zero-dependency 1024x1024 RGB AppIcon generator
+│   │   ├── package_ipa.sh               # Multi-strategy unsigned IPA packager & extractor test runner
+│   │   ├── verify_ios_project.py        # Static Swift delimiter, symbol, Info.plist & bundle ID verifier
+│   │   └── verify_with_marmelroy_zip.sh # Live marmelroy/Zip v2.1.2 extraction harness
+│   └── Auric/                           # === Native iOS Application Target (36 Swift Files) ===
+│       ├── App/                         # AuricApp.swift (@main), AppState.swift (@Observable coordinator)
+│       ├── Artwork/                     # ArtworkCache.swift (palette + caching), AnimatedArtworkView.swift
+│       ├── Audio/                       # AudioPlayerEngine.swift, AudioDecoder.swift, SignalPath.swift
+│       ├── Library/                     # FolderBookmarkManager, LibraryScanner, M3UPlaylistCodec, SmartPlaylistEvaluator
+│       ├── Lyrics/                      # LyricsProvider.swift, TTMLParser.swift, LRCParser.swift
+│       ├── Metadata/                    # FLACParser.swift, AVMetadataExtractor, AudioMetadataModels, MusicBrainzService
+│       ├── Persistence/                 # AppDatabase.swift (GRDB SQLite + FTS5), Models.swift
+│       ├── Resources/                   # Info.plist, Assets.xcassets (AppIcon & AccentColor)
+│       ├── UI/
+│       │   ├── Components/              # DesignSystem.swift (theme, Liquid Glass modifiers, scrubber, volume)
+│       │   ├── Home/                    # HomeView.swift
+│       │   ├── Library/                 # LibraryView.swift, PlaylistsView.swift, ArtistDetailView, TrackInfoSheetView
+│       │   ├── NowPlaying/              # NowPlayingView.swift, MiniPlayerView, LyricsView, SignalPathSheetView
+│       │   ├── Search/                  # SearchView.swift (scoped FTS5 search & category browse)
+│       │   └── Settings/                # SettingsView.swift (App Interface, Audio, EQ, Library, About)
+│       └── Utilities/                   # AppLogger.swift, Formatters.swift, Haptics.swift, SafeBinaryReader.swift
+├── scripts/
+│   └── docs-server.mjs                  # Lightweight local documentation server (port 3000)
+├── CHANGELOG.md
+├── CODE_OF_CONDUCT.md
+├── CONTRIBUTING.md
+├── LICENSE                              # PolyForm Noncommercial License 1.0.0
+├── PROJECT_STRUCTURE.md                 # Detailed file-by-file module reference
+├── README.md
+├── SECURITY.md
+└── THIRD_PARTY_NOTICES.md
 ```
 
 ---
 
-## Quick Start
+## Technology Stack
 
-### 1. Run Full Project Verification (iOS + Studio Companion)
+| Layer | Technology | Purpose |
+| :--- | :--- | :--- |
+| **Language & UI** | **Swift 5.0+ & SwiftUI** (`@Observable`, `async`/`await`, `actor`) | Declarative native iOS 17.0+ & iOS 26 Liquid Glass interface |
+| **Audio Engine** | **CoreAudio & `AVAudioEngine`** (`AVAudioPlayerNode`, `AVAudioUnitEQ`) | Bit-perfect hardware sample-rate routing, gapless queue, 6-band EQ |
+| **Database & Search** | **[`GRDB.swift`](https://github.com/groue/GRDB.swift) (`v6.29.3`)** | Concurrent SQLite WAL persistence & `FTS5` full-text prefix search |
+| **Binary Tag Parsing** | **Pure-Swift `FLACParser` + `AVFoundation`** | Zero-dependency FLAC `STREAMINFO`, `VORBIS_COMMENT` & `PICTURE` parser |
+| **Lyrics Parsing** | **`TTMLParser` & `LRCParser`** | Word-by-word XML `.ttml` and synced/enhanced `.lrc` engines |
+| **Project Generation** | **[XcodeGen](https://github.com/yonaskolb/XcodeGen) (`ios/project.yml`)** | Deterministic `.xcodeproj` generation without `.pbxproj` conflicts |
+| **CI & Packaging** | **GitHub Actions + `build_clean_ipa.py` + `marmelroy/Zip`** | Automated unsigned `.ipa` archiving and live extraction verification |
 
-Prerequisites: **Node.js 20+** and **Python 3.10+**.
+---
+
+## Building from Source
+
+### Prerequisites
+- **macOS 14.5+** with **Xcode 16.0+** (or **Xcode 26+** for native iOS 26 Liquid Glass SDK features)
+- **XcodeGen** (`brew install xcodegen`)
+- **Python 3.10+** (standard library only; zero external `pip` packages required)
+
+### Local Build & Simulator Execution
 
 ```bash
-npm install
-npm run verify
+# 1. Clone the repository
+git clone https://github.com/paidguy/auric.git
+cd auric
+
+# 2. Ensure the 1024x1024 RGB AppIcon and run static project verification
+python3 ios/scripts/generate_icon.py
+python3 ios/scripts/verify_ios_project.py
+
+# 3. Generate Auric.xcodeproj via XcodeGen
+cd ios
+xcodegen generate
+
+# 4. Open in Xcode and press Cmd + R to run on Simulator or device
+open Auric.xcodeproj
 ```
 
-`npm run verify` executes:
-1. `tsc --noEmit` — Full TypeScript type verification across `/src`.
-2. `vite build` — Production bundle compilation verification.
-3. `python3 ios/scripts/verify_ios_project.py` — Audits all 39 Swift source files in `/ios/Auric`, verifies the `1024×1024` 8-bit RGB `AppIcon.png`, and confirms `com.paidguy.auric` in `ios/project.yml`.
-
-### 2. Launch the Interactive Studio Companion Locally
+### Command-Line Unsigned Release Archive
 
 ```bash
-npm run dev
+cd ios
+xcodegen generate
+
+xcodebuild archive \
+  -project Auric.xcodeproj \
+  -scheme Auric \
+  -configuration Release \
+  -sdk iphoneos \
+  -destination 'generic/platform=iOS' \
+  -archivePath build/Auric.xcarchive \
+  CODE_SIGNING_ALLOWED=NO \
+  CODE_SIGNING_REQUIRED=NO \
+  CODE_SIGN_IDENTITY=""
+
+# Package and verify a clean unsigned Auric.ipa
+./scripts/package_ipa.sh build/Auric.xcarchive Auric.ipa com.paidguy.auric Auric
 ```
 
-Open `http://localhost:3000` to interact with the Apple Music HIG interface, test the 6-band parametric EQ, inspect the 3-node Bit-Perfect Signal Path, import local `.flac`/`.wav`/`.m4a`/`.mp3` files from your computer, and run live LRCLIB / iTunes / MusicBrainz waterfall lookups.
+---
 
-### 3. Build or Sideload the Native iOS App (`com.paidguy.auric`)
+## Troubleshooting & FAQ
 
-- **Automated GitHub Actions Build (No Mac Required)**: Push to `main` or trigger the **Build iOS IPA** workflow in GitHub Actions to produce an unsigned `Auric.ipa` artifact ready for **AltStore**, **SideStore**, or **Sideloadly** with any free Apple ID.
-- **Local Xcode 16+ Build on macOS**:
-  ```bash
-  python3 ios/scripts/generate_icon.py
-  python3 ios/scripts/verify_ios_project.py
-  cd ios && xcodegen generate
-  open Auric.xcodeproj
-  ```
-- See **[docs/BUILD_AND_INSTALLATION.md](./docs/BUILD_AND_INSTALLATION.md)** for full build, signing, and sideloading instructions.
+<details>
+<summary><strong>Q: How do I link my FLAC library from the iOS Files app or an external USB-C SSD?</strong></summary>
+<br />
+Open Auric and tap <strong>Add Folder</strong> on the Home screen, Library tab, or under <strong>Settings → Library &amp; Folders → Add Watched Folder…</strong>. Select any folder in <em>On My iPhone</em> or an external USB-C drive. Auric stores a persistent read-only security-scoped bookmark and indexes your tracks in place without duplicating files.
+</details>
+
+<details>
+<summary><strong>Q: Why does enabling Bit-Perfect Mode disable the 6-Band Equalizer and Crossfade?</strong></summary>
+<br />
+Bit-Perfect Mode guarantees that decoded PCM audio samples are delivered to CoreAudio at <code>0.0 dBFS</code> without software attenuation, biquad filtering, or crossfade mixing, and requests your external DAC's native hardware sample rate (<code>44.1 kHz</code> – <code>192 kHz</code>). Disable Bit-Perfect Mode whenever you want to use the 6-Band Parametric EQ, ReplayGain, or Crossfade.
+</details>
+
+<details>
+<summary><strong>Q: Does changing the sort order inside a playlist overwrite my manual track order?</strong></summary>
+<br />
+No. Sorting inside a playlist by Title, Artist, Album, Duration, Date Added, or Track Number is a non-destructive view sort. Switching the playlist sort menu back to <strong>Custom Order</strong> immediately restores your manual drag-and-drop track sequence.
+</details>
+
+<details>
+<summary><strong>Q: How do I use word-synced lyrics or animated album covers offline?</strong></summary>
+<br />
+Place a <code>.ttml</code> or <code>.lrc</code> file with the exact same base filename in the same folder as your audio track (e.g., <code>01 - Track.flac</code> and <code>01 - Track.ttml</code>). For motion covers, place <code>cover.mp4</code>, <code>artwork.mp4</code>, or <code>&lt;TrackFilename&gt;.mp4</code> (or <code>.mov</code> / <code>.gif</code>) in the album folder.
+</details>
+
+For additional diagnostics (XcodeGen setup, free Apple ID 7-day refresh, and USB-C DAC sample-rate verification), see **[`docs/TROUBLESHOOTING.md`](./docs/TROUBLESHOOTING.md)**.
 
 ---
 
-## Documentation Index
+## Community, Contributing & Security
 
-- **[Architecture & Technical Decisions](./docs/ARCHITECTURE.md)**
-- **[Build, Sideloading & Installation Guide](./docs/BUILD_AND_INSTALLATION.md)**
-- **[Troubleshooting & FAQ](./docs/TROUBLESHOOTING.md)**
-- **[Contributing Guidelines](./CONTRIBUTING.md)**
-- **[Security Policy](./SECURITY.md)**
-- **[Third-Party Open-Source Notices](./THIRD_PARTY_NOTICES.md)**
-- **[Changelog](./CHANGELOG.md)**
+- **Contributing Guidelines**: Please review **[`CONTRIBUTING.md`](./CONTRIBUTING.md)** and **[`CODE_OF_CONDUCT.md`](./CODE_OF_CONDUCT.md)** before opening a pull request.
+- **Bug Reports & Feature Requests**: Open an issue using our structured **[GitHub Issue Templates](https://github.com/paidguy/auric/issues/new/choose)**.
+- **Security Vulnerabilities**: Do not report security issues in public issues. Follow **[`SECURITY.md`](./SECURITY.md)** to submit a private vulnerability report via GitHub Security Advisories.
 
 ---
 
-## Identity & Attribution
+## License & Acknowledgements
 
-- **Application Name**: Auric
-- **Author & Maintainer**: `paidguy`
-- **iOS Bundle Identifier**: `com.paidguy.auric`
-- **Package Name**: `@paidguy/auric`
-- **License**: [PolyForm Noncommercial License 1.0.0](./LICENSE) — Commercial use is strictly prohibited.
+- **License**: Auric is Copyright © 2026 **paidguy** and distributed under the **[PolyForm Noncommercial License 1.0.0](./LICENSE)**. Personal, academic, educational, and non-commercial use, modification, and redistribution are permitted; commercial use is prohibited without prior written authorization.
+- **Third-Party Notices**: Full copyright notices and permissive license texts for **[`GRDB.swift`](https://github.com/groue/GRDB.swift)** (MIT License by Gwendal Roué) and optional public metadata/lyrics endpoints (`LRCLIB`, `MusicBrainz`, `Cover Art Archive`, `Apple iTunes Search`) are documented in **[`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md)**.

@@ -1,28 +1,30 @@
-# Node / Web Companion Build Artefacts
-node_modules/
-dist/
-build/
-coverage/
-*.tsbuildinfo
-
-# iOS / Xcode / SwiftPM Build Artefacts
+# iOS / Xcode / SwiftPM Build Products & DerivedData
 ios/Auric.xcodeproj/
+ios/*.xcworkspace/
 ios/build/
 ios/DerivedData/
 ios/Payload/
 ios/*.ipa
+ios/*.ipa.sha256
 ios/*.xcarchive
 ios/*.xcarchive.zip
 ios/build.log
 .build/
 .swiftpm/
 DerivedData/
+build/
+Payload/
 *.ipa
+*.ipa.sha256
 *.dSYM.zip
 *.dSYM
 *.xcarchive
+*.xcarchive.zip
 xcuserdata/
+*.xccheckout
+*.xcscmblueprint
 *.PBUser
+*.pbxuser
 *.mode1v3
 *.mode2v3
 *.perspectivev3
@@ -31,18 +33,38 @@ xcuserdata/
 !default.mode2v3
 !default.perspectivev3
 
-# Python Bytecode
+# Code Signing & Provisioning Profiles (Never commit signing credentials)
+*.mobileprovision
+*.provisionprofile
+*.p12
+*.cer
+*.certSigningRequest
+
+# Node / Workspace Tooling
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# Python Bytecode & Virtual Environments
 __pycache__/
 *.py[cod]
 *$py.class
+.venv/
+venv/
 
-# OS & Editor Files
+# macOS, Linux, Windows & Editor Files
 .DS_Store
+._*
+.Spotlight-V100
+.Trashes
 Thumbs.db
 .vscode/
 .idea/
 *.swp
 *.swo
+*.tmp
+*.bak
 *.log
 
 # Environment Variables & Local Secrets

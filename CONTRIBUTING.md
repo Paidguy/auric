@@ -1,14 +1,14 @@
 # Contributing to Auric
 
-Thank you for your interest in contributing to **Auric** (`com.paidguy.auric` / `@paidguy/auric`), maintained by **paidguy**.
+Thank you for your interest in contributing to **Auric** (`com.paidguy.auric`), maintained by **paidguy**.
 
-Before submitting an issue or pull request, please read these guidelines carefully—especially the **Non-Commercial Licensing Agreement** and **Design System Standards**.
+Before submitting an issue or pull request, please read these guidelines carefully—especially the **Non-Commercial Licensing Agreement** and **Native iOS Architecture & Design Standards**.
 
 ---
 
 ## 1. Non-Commercial Licensing & Contributor Agreement
 
-Auric is distributed under the **[PolyForm Noncommercial License 1.0.0](./LICENSE)**. It is a **source-available, non-commercial project**, not an OSI-approved permissive open-source project.
+Auric is distributed under the **[PolyForm Noncommercial License 1.0.0](./LICENSE)**. It is a **source-available, non-commercial project**.
 
 By submitting a pull request or contribution to this repository, you agree that:
 1. Your contribution is your original work (or you have the legal right to submit it).
@@ -19,55 +19,50 @@ By submitting a pull request or contribution to this repository, you agree that:
 
 ## 2. Project Scope & Design Philosophy
 
-1. **App-Only Repository**: Auric is strictly an application repository (`/ios` native Swift/SwiftUI app and `/src` interactive Web Audio Studio Companion). Do not add marketing landing pages, promotional websites, telemetry trackers, or GitHub Pages deployment workflows.
-2. **Unified Apple Music iOS HIG Design System**:
-   - Every view, sheet, list row, and control must adhere to Apple’s iOS Human Interface Guidelines and Apple Music’s visual language.
-   - Use `.insetGrouped` rounded tables (`13px` continuous corner radius with hairline inset dividers) and native iOS capsule switches (`51×31px` track with `27px` circular white thumb).
-   - Default to Apple Music Red (`#FA2D48`) and Apple Music Dark (`#000000` / `#1C1C1E`) / Light (`#F2F2F7` / `#FFFFFF`) surfaces.
+1. **Native iOS Application Repository**: Auric is a native Swift & SwiftUI iOS application (`/ios/Auric`). Do not add web marketing pages, telemetry trackers, or analytics SDKs.
+2. **Apple Music iOS HIG & Liquid Glass Design System**:
+   - Every view, sheet, list row, context menu, and control must adhere to Apple’s iOS Human Interface Guidelines and Apple Music’s visual language.
+   - Use adaptive iOS 26 Liquid Glass modifiers (`.auricGlassCard()`, `.auricGlassCapsule()`) and `.insetGrouped` lists with clean typographic hierarchy.
+   - Maintain the signature Apple Music Red (`#FA243C`) and Hi-Res Gold (`#F5B731`) palette across System, Light, and Dark appearances.
 3. **Offline-First & Zero Required Secrets**:
-   - All core playback, DSP, FLAC/ID3 parsing, and SQLite FTS5 indexing must work 100% offline.
-   - Optional online lookups (LRCLIB, iTunes Search, MusicBrainz) must remain strictly opt-in and use unauthenticated public endpoints with a compliant `User-Agent` header (`Auric/1.0.0 (https://github.com/paidguy/Auric; com.paidguy.auric)`).
+   - All core playback, DSP, FLAC/AVFoundation tag parsing, sorting, playlists, and SQLite FTS5 indexing must work 100% offline.
+   - Optional online lookups (`LRCLIB`, `Apple iTunes Search`, `MusicBrainz`, `Cover Art Archive`) must remain strictly client-side and use unauthenticated public endpoints with a compliant `User-Agent` header (`Auric/1.0.0 (https://github.com/paidguy/auric; com.paidguy.auric)`).
 
 ---
 
 ## 3. Development Setup & Verification
 
 ### Prerequisites
-- **Node.js** `20.x` or newer
 - **Python** `3.10` or newer (standard library only; no external `pip` packages required)
-- *(Optional, macOS only)* **Xcode 16.0+** and **XcodeGen** (`brew install xcodegen`)
+- *(macOS for Xcode builds)* **macOS 14.5+**, **Xcode 16.0+** (or **Xcode 26+**), and **XcodeGen** (`brew install xcodegen`)
 
 ### Running Local Verification
-Before opening any pull request, run the full verification suite from the repository root:
+Before opening any pull request, run the verification scripts from the repository root:
 
 ```bash
-npm install
-npm run verify
+python3 ios/scripts/generate_icon.py
+python3 ios/scripts/verify_ios_project.py
 ```
 
-This single command runs:
-- `npm run lint` (`tsc --noEmit`) — Verifies zero TypeScript errors across `/src`.
-- `npm run build` (`vite build`) — Verifies a clean production build.
-- `npm run verify:ios` (`python3 ios/scripts/verify_ios_project.py`) — Audits all Swift files in `/ios/Auric` for balanced delimiters and forbidden deprecated APIs, verifies the `1024×1024` 8-bit RGB `AppIcon.png`, and checks that `ios/project.yml` uses `com.paidguy.auric`.
+This verifies:
+- `AppIcon.png` is a valid `1024×1024` 8-bit RGB PNG without an alpha channel.
+- All Swift source files in `ios/Auric` have balanced delimiters, zero duplicate top-level types or methods, and no deprecated API patterns.
+- `ios/project.yml` and `ios/Auric/Resources/Info.plist` preserve `com.paidguy.auric` and clean IPA packaging rules.
 
 ---
 
-## 4. Coding Standards
+## 4. Coding Standards (`/ios/Auric`)
 
-### Native iOS (`/ios/Auric`)
-- **Language & Concurrency**: Swift 5.0+ with structured concurrency (`async`/`await`, `actor` isolation for `AppDatabase`, `ArtworkCache`, `MusicBrainzService`, and `DefaultLyricsManager`, `@MainActor` for `AppState` and `AudioPlayerEngine`).
-- **Zero Paid Entitlements**: Do not add capabilities to `project.yml` or `Info.plist` that require a paid Apple Developer Program account (e.g., iCloud containers, Push Notifications, or App Groups) so users can always sideload `Auric.ipa` with a free Apple ID.
+- **Language & Concurrency**: Swift 5.0+ with structured concurrency (`async`/`await`, `actor` isolation for `ArtworkCache`, `LyricsProvider`, `LibraryScanner`, `M3UPlaylistCodec`, and `MusicBrainzService`, `@MainActor` for `AppState` and `AudioPlayerEngine`).
+- **Zero Paid Entitlements**: Do not add capabilities to `ios/project.yml` or `Info.plist` that require a paid Apple Developer Program account (e.g., iCloud containers, Push Notifications, or App Groups) so users can always sideload `Auric.ipa` with a free Apple ID.
 - **Bundle Identifier**: Always maintain `com.paidguy.auric` (`bundleIdPrefix: com.paidguy`).
-
-### Interactive Web Audio Studio (`/src`)
-- **TypeScript**: Strict typing (`src/types/auric.ts`). Avoid `any`.
-- **Styling**: Tailwind CSS v4 (`@import "tailwindcss";` in `src/index.css`) paired with `AppleDesignSystem` primitives (`MornyeCardGroup`, `MornyeRow`, `MornyeSwitch`).
+- **Haptic Feedback**: Route tactile feedback through `Haptics` (`ios/Auric/Utilities/Haptics.swift`) so the user's global **Haptic Feedback** toggle in **Settings › App Interface** is respected everywhere.
 
 ---
 
 ## 5. Pull Request Process
 
-1. Fork the repository and create a descriptive feature or bugfix branch (`fix/flac-vorbis-comment-padding` or `feat/autoeq-curve-import`).
+1. Fork the repository and create a descriptive feature or bugfix branch (`fix/flac-vorbis-comment-padding` or `feat/playlist-batch-export`).
 2. Make focused, atomic commits with clear commit messages following Conventional Commits (`feat:`, `fix:`, `docs:`, `refactor:`, `chore:`).
-3. Run `npm run verify` and ensure all checks pass with zero warnings or errors.
+3. Run `python3 ios/scripts/verify_ios_project.py` (and build in Xcode on macOS) and ensure all checks pass with zero warnings or errors.
 4. Complete the Pull Request template (`.github/PULL_REQUEST_TEMPLATE.md`) when opening your PR.

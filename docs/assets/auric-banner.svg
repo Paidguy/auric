@@ -1,0 +1,129 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 340" width="100%" height="100%" role="img" aria-label="Auric — Native iOS Hi-Res Lossless Music Player">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0A0910"/>
+      <stop offset="48%" stop-color="#140D18"/>
+      <stop offset="100%" stop-color="#09090E"/>
+    </linearGradient>
+    <radialGradient id="crimsonGlow" cx="24%" cy="42%" r="55%">
+      <stop offset="0%" stop-color="#FA243C" stop-opacity="0.28"/>
+      <stop offset="60%" stop-color="#FA243C" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#FA243C" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="goldGlow" cx="78%" cy="68%" r="48%">
+      <stop offset="0%" stop-color="#F5B731" stop-opacity="0.18"/>
+      <stop offset="65%" stop-color="#F5B731" stop-opacity="0.03"/>
+      <stop offset="100%" stop-color="#F5B731" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="barCenter" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFF6E6"/>
+      <stop offset="100%" stop-color="#F5B731"/>
+    </linearGradient>
+    <linearGradient id="barMid" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFA544"/>
+      <stop offset="100%" stop-color="#FA243C"/>
+    </linearGradient>
+    <linearGradient id="barOuter" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FC4E5C"/>
+      <stop offset="100%" stop-color="#C31C4B"/>
+    </linearGradient>
+    <linearGradient id="cardStroke" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.18"/>
+      <stop offset="50%" stop-color="#FA243C" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#F5B731" stop-opacity="0.2"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Card Background -->
+  <rect width="1200" height="340" rx="28" fill="url(#bgGrad)"/>
+  <rect width="1200" height="340" rx="28" fill="url(#crimsonGlow)"/>
+  <rect width="1200" height="340" rx="28" fill="url(#goldGlow)"/>
+  <rect x="1" y="1" width="1198" height="338" rx="27" fill="none" stroke="url(#cardStroke)" stroke-width="1.5"/>
+
+  <!-- Subtle Acoustic Grid Lines -->
+  <g stroke="#FFFFFF" stroke-opacity="0.035" stroke-width="1">
+    <line x1="0" y1="85" x2="1200" y2="85"/>
+    <line x1="0" y1="170" x2="1200" y2="170"/>
+    <line x1="0" y1="255" x2="1200" y2="255"/>
+    <line x1="340" y1="0" x2="340" y2="340"/>
+  </g>
+
+  <!-- Left Emblem: Auric Vinyl Platter & Animated 7-Bar Hi-Res Waveform -->
+  <g transform="translate(175, 170)">
+    <circle r="118" fill="#100E16" fill-opacity="0.95"/>
+    <circle r="118" fill="none" stroke="#FA243C" stroke-opacity="0.78" stroke-width="2.5"/>
+    <circle r="106" fill="none" stroke="#F5B731" stroke-opacity="0.35" stroke-width="1.2"/>
+    <circle r="94" fill="none" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="1"/>
+    <circle r="82" fill="none" stroke="#FA243C" stroke-opacity="0.22" stroke-width="1"/>
+    <circle r="70" fill="none" stroke="#FFFFFF" stroke-opacity="0.08" stroke-width="1"/>
+
+    <!-- Top & Bottom Reference Dots -->
+    <circle cx="0" cy="-118" r="4.2" fill="#F5B731"/>
+    <circle cx="0" cy="118" r="4.2" fill="#FA243C"/>
+
+    <!-- 7 Symmetric Animated Waveform Bars -->
+    <rect x="-57" y="-24" width="11" height="48" rx="5.5" fill="url(#barOuter)">
+      <animate attributeName="y" values="-24;-34;-20;-24" dur="2.6s" repeatCount="indefinite"/>
+      <animate attributeName="height" values="48;68;40;48" dur="2.6s" repeatCount="indefinite"/>
+    </rect>
+    <rect x="-39" y="-42" width="11" height="84" rx="5.5" fill="url(#barOuter)">
+      <animate attributeName="y" values="-42;-30;-50;-42" dur="2.2s" repeatCount="indefinite"/>
+      <animate attributeName="height" values="84;60;100;84" dur="2.2s" repeatCount="indefinite"/>
+    </rect>
+    <rect x="-21" y="-64" width="11" height="128" rx="5.5" fill="url(#barMid)">
+      <animate attributeName="y" values="-64;-74;-52;-64" dur="2.8s" repeatCount="indefinite"/>
+      <animate attributeName="height" values="128;148;104;128" dur="2.8s" repeatCount="indefinite"/>
+    </rect>
+    <rect x="-5.5" y="-82" width="11" height="164" rx="5.5" fill="url(#barCenter)">
+      <animate attributeName="y" values="-82;-70;-86;-82" dur="2.4s" repeatCount="indefinite"/>
+      <animate attributeName="height" values="164;140;172;164" dur="2.4s" repeatCount="indefinite"/>
+    </rect>
+    <rect x="10" y="-64" width="11" height="128" rx="5.5" fill="url(#barMid)">
+      <animate attributeName="y" values="-64;-50;-72;-64" dur="2.5s" repeatCount="indefinite"/>
+      <animate attributeName="height" values="128;100;144;128" dur="2.5s" repeatCount="indefinite"/>
+    </rect>
+    <rect x="28" y="-42" width="11" height="84" rx="5.5" fill="url(#barOuter)">
+      <animate attributeName="y" values="-42;-52;-32;-42" dur="2.1s" repeatCount="indefinite"/>
+      <animate attributeName="height" values="84;104;64;84" dur="2.1s" repeatCount="indefinite"/>
+    </rect>
+    <rect x="46" y="-24" width="11" height="48" rx="5.5" fill="url(#barOuter)">
+      <animate attributeName="y" values="-24;-18;-32;-24" dur="2.7s" repeatCount="indefinite"/>
+      <animate attributeName="height" values="48;36;64;48" dur="2.7s" repeatCount="indefinite"/>
+    </rect>
+  </g>
+
+  <!-- Right Typography & Architecture Badges -->
+  <g transform="translate(376, 74)" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif">
+    <!-- Top Pill -->
+    <rect x="0" y="0" width="292" height="28" rx="14" fill="#FA243C" fill-opacity="0.16" stroke="#FA243C" stroke-opacity="0.45" stroke-width="1"/>
+    <circle cx="16" cy="14" r="4" fill="#FA243C"/>
+    <text x="28" y="18.5" fill="#FF6B7E" font-size="12" font-weight="700" letter-spacing="0.8">NATIVE iOS SWIFTUI HI-RES PLAYER</text>
+
+    <!-- Title -->
+    <text x="0" y="84" fill="#FFFFFF" font-size="60" font-weight="800" letter-spacing="-1.5">Auric</text>
+    <text x="164" y="84" fill="#8E8E93" font-size="24" font-weight="500" letter-spacing="-0.3">for iPhone &amp; iPad</text>
+
+    <!-- Subtitle -->
+    <text x="0" y="122" fill="#E5E5EA" font-size="19.5" font-weight="500" letter-spacing="-0.2">
+      Bit-perfect FLAC &amp; Hi-Res lossless playback with an Apple Music-grade interface.
+    </text>
+    <text x="0" y="150" fill="#98989D" font-size="15" font-weight="400">
+      AVAudioEngine · 6-Band Parametric EQ · Binary FLAC Parser · Word-Synced TTML/LRC Lyrics · GRDB SQLite FTS5
+    </text>
+
+    <!-- Spec Badges Row -->
+    <g transform="translate(0, 178)">
+      <rect x="0" y="0" width="138" height="32" rx="9" fill="#1C1C22" stroke="#FFFFFF" stroke-opacity="0.12"/>
+      <text x="69" y="20.5" fill="#F5F5F7" font-size="12.5" font-weight="600" text-anchor="middle">iOS 17.0+ / iOS 26</text>
+
+      <rect x="150" y="0" width="156" height="32" rx="9" fill="#1C1C22" stroke="#FFFFFF" stroke-opacity="0.12"/>
+      <text x="228" y="20.5" fill="#F5B731" font-size="12.5" font-weight="600" text-anchor="middle">24-Bit / 192 kHz DAC</text>
+
+      <rect x="318" y="0" width="152" height="32" rx="9" fill="#1C1C22" stroke="#FFFFFF" stroke-opacity="0.12"/>
+      <text x="394" y="20.5" fill="#F5F5F7" font-size="12.5" font-weight="600" text-anchor="middle">Gapless &amp; Crossfade</text>
+
+      <rect x="482" y="0" width="152" height="32" rx="9" fill="#1C1C22" stroke="#FFFFFF" stroke-opacity="0.12"/>
+      <text x="558" y="20.5" fill="#F5F5F7" font-size="12.5" font-weight="600" text-anchor="middle">Zero Paid Entitlements</text>
+    </g>
+  </g>
+</svg>

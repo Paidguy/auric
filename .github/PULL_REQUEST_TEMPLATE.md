@@ -8,16 +8,17 @@
 
 ## Subsystem Affected
 
-- [ ] Native iOS App (`/ios/Auric` — `com.paidguy.auric`)
-- [ ] Interactive Web Audio Studio Companion (`/src` — `@paidguy/auric`)
-- [ ] Audio DSP / 6-Band Parametric EQ / Signal Path Inspector
-- [ ] Lyrics / Metadata Waterfall Engine
-- [ ] Build System / CI Workflows / Documentation
+- [ ] Now Playing, Synced Lyrics & Playing Next Queue (`ios/Auric/UI/NowPlaying`)
+- [ ] Library Organisation, Sorting & Playlists (`ios/Auric/UI/Library`, `ios/Auric/Library`)
+- [ ] Audio DSP, Bit-Perfect Routing & 6-Band Parametric EQ (`ios/Auric/Audio`)
+- [ ] FLAC / Tag Metadata, Artwork & GRDB SQLite Persistence (`ios/Auric/Metadata`, `ios/Auric/Persistence`)
+- [ ] App Interface & Settings (`ios/Auric/UI/Settings`, `ios/Auric/UI/Components`)
+- [ ] Build System, IPA Packaging & Documentation (`ios/project.yml`, `ios/scripts`, `.github/workflows`, `docs`)
 
 ## Pre-Merge Verification Checklist
 
-- [ ] `npm run verify` (`tsc --noEmit`, `vite build`, and `python3 ios/scripts/verify_ios_project.py`) passes with **0 errors**.
+- [ ] `python3 ios/scripts/verify_ios_project.py` passes with **0 errors**.
 - [ ] Bundle identifier (`com.paidguy.auric`) and zero paid Apple Developer entitlements are preserved in `ios/project.yml`.
-- [ ] UI changes strictly adhere to **Auric's Apple Music iOS HIG design system** (`.insetGrouped` rounded tables, `51×31px` iOS capsule switches, Apple Music Red `#FA2D48` accent, and clean typography).
+- [ ] UI changes adhere to **Auric's Apple Music iOS HIG & Liquid Glass design system** (`DesignSystem.swift`).
 - [ ] No external secrets, telemetry trackers, or incompatible copyleft dependencies have been added.
-- [ ] I agree that my contribution is licensed under the **[PolyForm Noncommercial License 1.0.0](./LICENSE)**.
+- [ ] I agree that my contribution is licensed under the **[PolyForm Noncommercial License 1.0.0](../LICENSE)**.

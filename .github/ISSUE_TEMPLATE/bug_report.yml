@@ -1,5 +1,5 @@
 name: Bug Report
-description: Report a bug in Auric (iOS native app or Web Audio Studio Companion)
+description: Report a bug in Auric (Native iOS App or Build Pipeline)
 title: "[Bug]: "
 labels: ["bug", "triage"]
 body:
@@ -11,22 +11,23 @@ body:
   - type: dropdown
     id: target
     attributes:
-      label: Target Environment
-      description: Which target of Auric is affected?
+      label: Subsystem Affected
+      description: Which area of Auric is affected?
       options:
-        - Native iOS App (com.paidguy.auric / Swift & SwiftUI)
-        - Interactive Web Audio Studio Companion (/src)
-        - Both Targets
-        - Build / XcodeGen / GitHub Actions Workflow
+        - Now Playing, Synced Lyrics & Playing Next Queue
+        - Audio Engine, Bit-Perfect DAC Routing & 6-Band EQ
+        - Library Scanning, Sorting, Playlists & Smart Playlists
+        - FLAC / Tag Metadata & Artwork Extraction
+        - Build / XcodeGen / GitHub Actions IPA Packaging
     validations:
       required: true
 
   - type: input
     id: device_info
     attributes:
-      label: Device, OS Version & DAC / Audio Route
-      description: Example - iPhone 16 Pro, iOS 18.2, Apple USB-C DAC or AirPods Pro 2
-      placeholder: "iPhone 16 Pro • iOS 18.2 • USB-C Lossless DAC"
+      label: Device, iOS Version & DAC / Audio Route
+      description: Example - iPhone 16 Pro, iOS 18.2 / iOS 26, Apple USB-C DAC or AirPods Pro 2
+      placeholder: "iPhone 16 Pro • iOS 26.0 • USB-C Lossless DAC"
     validations:
       required: true
 
@@ -51,10 +52,10 @@ body:
       label: Steps to Reproduce
       description: Exact steps to trigger the issue.
       placeholder: |
-        1. Open Settings -> Audio Output, 6-Band EQ & Playback
-        2. Enable Bit-Perfect Mode
+        1. Open Settings -> Audio & Playback
+        2. Enable Bit-Perfect DAC Mode
         3. Play a 24-bit/192kHz FLAC track
-        4. Observe Signal Path Inspector
+        4. Tap the quality badge on Now Playing to inspect Signal Path
     validations:
       required: true
 

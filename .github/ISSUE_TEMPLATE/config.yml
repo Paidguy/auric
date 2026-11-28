@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
   - name: Build, Sideloading & Troubleshooting Guide
-    url: https://github.com/paidguy/Auric/blob/main/docs/TROUBLESHOOTING.md
+    url: https://github.com/paidguy/auric/blob/main/docs/TROUBLESHOOTING.md
     about: Check solutions for XcodeGen builds, free Apple ID sideloading, and USB-C DAC routing before opening an issue.
   - name: Private Security Vulnerability Report
-    url: https://github.com/paidguy/Auric/security/advisories/new
+    url: https://github.com/paidguy/auric/security/advisories/new
     about: Report security vulnerabilities privately in accordance with SECURITY.md.

@@ -1,8 +1,6 @@
 # Auric — Project Structure & Architecture Reference
 
-> **THIS IS A NATIVE iOS APP REPOSITORY. THE NATIVE iOS APPLICATION IS THE PRIMARY PRODUCT. DO NOT MISTAKE IT FOR A WEB APPLICATION OR IMPLEMENT FEATURES EXCLUSIVELY IN A WEB PREVIEW.**
-
-Auric is a native **Swift / SwiftUI** lossless music player for iOS (`iOS 17.0+`, with adaptive Liquid Glass styling on `iOS 26+`). There is **no web application, no browser preview, and no standalone backend server** in this repository. All product features, UI screens, audio playback, library management, and persistence live under `ios/Auric/`.
+> **Native iOS Application Repository**: Auric is a native **Swift & SwiftUI** lossless music player for iPhone and iPad (`iOS 17.0+`, with adaptive Liquid Glass styling on `iOS 26+`). All product features, UI screens, audio playback, library management, and SQLite persistence live under `ios/Auric/`.
 
 ---
 
@@ -12,37 +10,45 @@ Auric is a native **Swift / SwiftUI** lossless music player for iOS (`iOS 17.0+`
 .
 ├── .github/
 │   ├── ISSUE_TEMPLATE/
-│   ├── PULL_REQUEST_TEMPLATE.md
+│   │   ├── bug_report.yml             # Structured bug report template
+│   │   ├── config.yml                 # Issue template links to troubleshooting & security
+│   │   └── feature_request.yml        # Structured feature request template
+│   ├── PULL_REQUEST_TEMPLATE.md       # Pre-merge verification checklist
 │   └── workflows/
-│       ├── build-ios.yml              # macOS-15 XcodeGen + xcodebuild IPA archive & release workflow
+│       ├── build-ios.yml              # macOS XcodeGen + xcodebuild IPA archive, verification & release workflow
 │       └── verify-ci.yml              # Fast static verification of Swift sources, AppIcon & bundle ID
 ├── docs/
-│   ├── ARCHITECTURE.md
-│   ├── BUILD_AND_INSTALLATION.md
-│   └── TROUBLESHOOTING.md
+│   ├── assets/
+│   │   ├── auric-banner.svg                   # Animated SVG project header banner
+│   │   ├── auric-library-sorting-preview.svg  # Vector preview of Library sorting, Playlists & App Interface
+│   │   └── auric-now-playing-preview.svg      # Vector preview of Now Playing, Word-Synced Lyrics & Queue
+│   ├── ARCHITECTURE.md                # Deep-dive into AVAudioEngine, FLACParser, GRDB SQLite & UI layer
+│   ├── BUILD_AND_INSTALLATION.md      # Sideloading (AltStore/SideStore/Sideloadly) & local Xcode build guide
+│   └── TROUBLESHOOTING.md             # Build, sideloading, USB-C DAC & library indexing diagnostics
 ├── ios/
 │   ├── project.yml                    # XcodeGen project specification (source of truth for Auric.xcodeproj)
-│   ├── README.md
+│   ├── README.md                      # Quick reference for the native iOS target
 │   ├── scripts/
 │   │   ├── build_clean_ipa.py         # Strict PKZIP 2.0 (minizip / Zip.swift safe) IPA builder & header auditor
-│   │   ├── generate_icon.py           # Generates 1024x1024 AppIcon.png
-│   │   ├── package_ipa.sh             # Clean unsigned IPA packager & strict archive verifier
-│   │   └── verify_ios_project.py      # Static Swift, Info.plist & IPA pipeline integrity verifier
-│   └── Auric/                         # === NATIVE iOS APPLICATION TARGET ("Auric") ===
+│   │   ├── generate_icon.py           # Zero-dependency 1024x1024 8-bit RGB AppIcon.png generator
+│   │   ├── package_ipa.sh             # Multi-strategy unsigned IPA packager & archive verifier
+│   │   ├── verify_ios_project.py      # Static Swift delimiter, symbol, Info.plist & IPA pipeline verifier
+│   │   └── verify_with_marmelroy_zip.sh # Live marmelroy/Zip v2.1.2 extraction harness
+│   └── Auric/                         # === NATIVE iOS APPLICATION TARGET ("Auric" — 36 Swift Files) ===
 │       ├── App/
-│       │   ├── AuricApp.swift         # @main SwiftUI app entry point, root TabView, Mini Player
-│       │   └── AppState.swift         # @Observable root state coordinator (library, playback, settings)
+│       │   ├── AuricApp.swift         # @main SwiftUI app entry point, root TabView, Mini Player accessory
+│       │   └── AppState.swift         # @Observable root state coordinator (library, playback, sorting, settings)
 │       ├── Artwork/
 │       │   ├── AnimatedArtworkView.swift  # MotionArtworkView (cover art + optional local .mp4/.mov/.gif loop)
-│       │   └── ArtworkCache.swift     # Disk + memory downsampled artwork cache & palette extraction
+│       │   └── ArtworkCache.swift     # Disk + memory downsampled artwork cache & K-Means palette extraction
 │       ├── Audio/
-│       │   ├── AudioDecoder.swift     # Native AVAudioFile / lossless decoder pipeline
+│       │   ├── AudioDecoder.swift     # Native AVAudioFile / lossless PCM decoder pipeline
 │       │   ├── AudioPlayerEngine.swift# AVAudioEngine playback, gapless, crossfade, 6-band EQ, ReplayGain, Now Playing
 │       │   └── SignalPath.swift       # Live audio format & bit-perfect signal path inspector model
 │       ├── Library/
-│       │   ├── FolderBookmarkManager.swift  # Security-scoped bookmarks for Files app / external drives
+│       │   ├── FolderBookmarkManager.swift  # Security-scoped bookmarks for Files app / external USB-C drives
 │       │   ├── LibraryScanner.swift   # Recursive audio folder scanner & incremental SQLite indexer
-│       │   ├── M3UPlaylistCodec.swift # .m3u / .m3u8 import & export
+│       │   ├── M3UPlaylistCodec.swift # .m3u / .m3u8 playlist import & export
 │       │   └── SmartPlaylistEvaluator.swift # Rule-based smart playlist filter engine
 │       ├── Lyrics/
 │       │   ├── LRCParser.swift        # Synced & enhanced word-level .lrc parser
@@ -54,7 +60,7 @@ Auric is a native **Swift / SwiftUI** lossless music player for iOS (`iOS 17.0+`
 │       │   ├── FLACParser.swift       # Native binary FLAC STREAMINFO / Vorbis Comment / PICTURE parser
 │       │   └── MusicBrainzService.swift   # Optional on-demand iTunes Search / MusicBrainz / Cover Art Archive lookup
 │       ├── Persistence/
-│       │   ├── AppDatabase.swift      # GRDB SQLite database, migrations, FTS5 full-text search
+│       │   ├── AppDatabase.swift      # GRDB SQLite database, v1/v2/v3 migrations, FTS5 full-text search
 │       │   └── Models.swift           # GRDB records (Track, Album, Artist, Playlist, Folder, Override)
 │       ├── Resources/
 │       │   ├── Info.plist             # Background audio mode, Files app sharing, FLAC UTType declarations
@@ -65,28 +71,28 @@ Auric is a native **Swift / SwiftUI** lossless music player for iOS (`iOS 17.0+`
 │       │   ├── Components/
 │       │   │   └── DesignSystem.swift # Apple Music Red theme, adaptive iOS 26 Liquid Glass modifiers, scrubber, volume, pickers
 │       │   ├── Home/
-│       │   │   └── HomeView.swift     # Music-first Home tab (Top Picks, Recently Played, Made for You, Favorites, Artists)
+│       │   │   └── HomeView.swift     # Customizable Home tab (Top Picks, Recently Played, Made for You, Favorites, Artists)
 │       │   ├── Library/
 │       │   │   ├── ArtistDetailView.swift   # Artist hero, Top Songs, Albums carousel
-│       │   │   ├── LibraryView.swift        # Category list, Recently Added grid, Songs, Albums, Genres, Folders, TrackRowView, AlbumDetailView
-│       │   │   ├── PlaylistsView.swift      # Standard & Smart Playlists list, creation, and detail screen
+│       │   │   ├── LibraryView.swift        # Category list, universal sorting menus, Recently Added grid, Songs, Albums, Genres, Folders
+│       │   │   ├── PlaylistsView.swift      # Standard & Smart Playlists list, sorting, non-destructive inside-playlist sort & drag reorder
 │       │   │   └── TrackInfoSheetView.swift # Song Info editor, audio specs, on-demand artwork/metadata lookup
 │       │   ├── NowPlaying/
 │       │   │   ├── LyricsView.swift         # Synced word-by-word & line-by-line Apple Music-style lyrics
 │       │   │   ├── MiniPlayerView.swift     # Floating Liquid Glass capsule mini player with swipe gestures
-│       │   │   ├── NowPlayingView.swift     # Full-screen Now Playing, artwork backdrop, transport, Playing Next queue, EQ sheet
-│       │   │   └── SignalPathSheetView.swift# Concise Audio Quality / Signal Path sheet
+│       │   │   ├── NowPlayingView.swift     # Full-screen Now Playing (3 cover styles), artwork backdrop, transport, Playing Next queue, EQ sheet
+│       │   │   └── SignalPathSheetView.swift# Live 3-stage Audio Quality / Signal Path sheet
 │       │   ├── Search/
 │       │   │   └── SearchView.swift         # Browse Categories cards, recent searches, scoped FTS5 search
 │       │   └── Settings/
-│       │       └── SettingsView.swift       # Essential settings only (Audio, Library, Appearance, About)
+│       │       └── SettingsView.swift       # App Interface customization, Audio & Playback, 6-Band EQ, Library & Folders, About
 │       └── Utilities/
 │           ├── AppLogger.swift        # OSLog categories
 │           ├── Formatters.swift       # Duration, sample rate, file size, canonical sorting
-│           ├── Haptics.swift          # UIKit tactile feedback wrappers
+│           ├── Haptics.swift          # UIKit tactile feedback wrappers with global user preference toggle
 │           └── SafeBinaryReader.swift # Bounds-checked binary reader for FLAC parsing
 ├── scripts/
-│   └── docs-server.mjs                # Zero-dependency Node server rendering PROJECT_STRUCTURE.md (NOT a web app)
+│   └── docs-server.mjs                # Zero-dependency Node server rendering PROJECT_STRUCTURE.md on port 3000
 ├── package.json                       # Zero-dependency workspace runner manifest (runs docs server & iOS verifier)
 ├── PROJECT_STRUCTURE.md               # This file
 ├── README.md
@@ -105,7 +111,7 @@ Auric is a native **Swift / SwiftUI** lossless music player for iOS (`iOS 17.0+`
 
 - **Native Application Entry Point**: `ios/Auric/App/AuricApp.swift` (`@main struct AuricApp: App`).
 - **Root State Container**: `ios/Auric/App/AppState.swift` (`@MainActor @Observable final class AppState`).
-- **Xcode Project Spec**: `ios/project.yml` (managed with **XcodeGen**; auto-includes all `.swift` files under `ios/Auric/`).
+- **Xcode Project Spec**: `ios/project.yml` (managed with **XcodeGen**; auto-includes all 36 `.swift` files under `ios/Auric/`).
 - **Target**: `Auric` (iOS Application)
   - **Bundle Identifier**: `com.paidguy.auric`
   - **Deployment Target**: `iOS 17.0` (iPhone & iPad, with `#if compiler(>=6.2)` / `if #available(iOS 26.0, *)` Liquid Glass `.glassEffect` & `.tabViewBottomAccessory` support)
@@ -121,18 +127,18 @@ Auric is a native **Swift / SwiftUI** lossless music player for iOS (`iOS 17.0+`
 ### UI Screens & Reusable Components (`ios/Auric/UI/`)
 - **Design System**: `UI/Components/DesignSystem.swift` — `AuricTheme`, `AppAppearanceMode`, `.auricGlassCard()` / `.auricGlassCapsule()`, `ArtworkImageView`, `PlaylistMosaicCoverView`, `QualityBadgeButton`, `CustomInteractiveScrubber`, `SystemVolumeSlider`, `AirPlayRoutePickerButton`, `DynamicArtworkBackdropView`, document pickers.
 - **Tab Structure** (`App/AuricApp.swift`):
-  1. **Home** — `UI/Home/HomeView.swift`
-  2. **Library** — `UI/Library/LibraryView.swift`, `ArtistDetailView.swift`, `PlaylistsView.swift`, `TrackInfoSheetView.swift`
+  1. **Home** — `UI/Home/HomeView.swift` (customizable sections: Top Picks, Recently Played, Made for You, Favorite Tracks, Artists)
+  2. **Library** — `UI/Library/LibraryView.swift`, `ArtistDetailView.swift`, `PlaylistsView.swift`, `TrackInfoSheetView.swift` (with persistent ascending/descending sorting across Songs, Albums, Artists, Playlists, Inside-Playlists, Favorites, Genres, and Watched Folders)
   3. **Search** — `UI/Search/SearchView.swift`
-  4. **Settings** — `UI/Settings/SettingsView.swift`
+  4. **Settings** — `UI/Settings/SettingsView.swift` (`App Interface` with Appearance, 3 Now Playing Cover Styles, Haptics, Motion Covers, Format Badges & Home Sections; `Audio & Playback`; `6-Band Parametric Equalizer`; `Library & Folders`; `About`)
 - **Now Playing Experience**: `UI/NowPlaying/MiniPlayerView.swift`, `NowPlayingView.swift`, `LyricsView.swift`, `SignalPathSheetView.swift`, plus `Artwork/AnimatedArtworkView.swift`.
 
 ### Playback, Library, Persistence & Services
-- **Audio Engine**: `Audio/AudioPlayerEngine.swift`, `Audio/AudioDecoder.swift`, `Audio/SignalPath.swift` (`AVAudioEngine`, gapless queue, crossfade, 6-band EQ, ReplayGain / Sound Check, Lock Screen / Control Center Now Playing).
-- **Local Persistence**: `Persistence/AppDatabase.swift`, `Persistence/Models.swift` (on-device SQLite via GRDB with FTS5 search).
+- **Audio Engine**: `Audio/AudioPlayerEngine.swift`, `Audio/AudioDecoder.swift`, `Audio/SignalPath.swift` (`AVAudioEngine`, gapless dual-player queue, crossfade, 6-band EQ, ReplayGain / Sound Check, Lock Screen / Control Center Now Playing).
+- **Local Persistence**: `Persistence/AppDatabase.swift`, `Persistence/Models.swift` (on-device SQLite via GRDB with v1/v2/v3 schema migrations and FTS5 search).
 - **Library & Indexing**: `Library/LibraryScanner.swift`, `Library/FolderBookmarkManager.swift`, `Library/SmartPlaylistEvaluator.swift`, `Library/M3UPlaylistCodec.swift`.
 - **Metadata & Artwork**: `Metadata/FLACParser.swift`, `Metadata/AVMetadataExtractor.swift`, `Metadata/AudioMetadataModels.swift`, `Artwork/ArtworkCache.swift`.
-- **Lyrics & Optional Network Lookups** *(client-side only, no custom backend server)*:
+- **Lyrics & Optional Network Lookups** *(client-side only, no backend server)*:
   - `Lyrics/LyricsProvider.swift`, `Lyrics/TTMLParser.swift`, `Lyrics/LRCParser.swift` (local sidecar/embedded first, automatic LRCLIB fallback).
   - `Metadata/MusicBrainzService.swift` (on-demand Apple iTunes Search, MusicBrainz, and Cover Art Archive lookup from Song Info).
 
@@ -179,7 +185,7 @@ xcodebuild archive \
 ```
 
 ### CI / Automated Releases
-- `.github/workflows/build-ios.yml` — Runs on `macos-15`, generates `Auric.xcodeproj`, resolves GRDB, archives an unsigned `Auric.ipa`, and publishes release artifacts.
+- `.github/workflows/build-ios.yml` — Runs on macOS, generates `Auric.xcodeproj`, resolves GRDB, archives an unsigned `Auric.ipa`, verifies extraction against live `marmelroy/Zip` v2.1.2, publishes the `latest` release, and prunes older releases.
 - `.github/workflows/verify-ci.yml` — Runs `ios/scripts/generate_icon.py` and `ios/scripts/verify_ios_project.py` on Ubuntu for fast PR checks.
 
 ---
@@ -188,9 +194,9 @@ xcodebuild archive \
 
 | Area | Path | Purpose |
 | :--- | :--- | :--- |
-| **Native iOS App** | `ios/Auric/**` | **Primary product** — all SwiftUI views, audio engine, SQLite persistence, artwork, lyrics, and resources. |
-| **iOS Project & Build Config** | `ios/project.yml`, `ios/scripts/**` | XcodeGen target spec, icon generator, and static verifier. |
-| **CI / Automation** | `.github/workflows/**` | Automated macOS IPA builds and static checks. |
+| **Native iOS App** | `ios/Auric/**` | **Primary product** — all 36 Swift source files, SwiftUI views, audio engine, SQLite persistence, artwork, lyrics, and resources. |
+| **iOS Project & Build Config** | `ios/project.yml`, `ios/scripts/**` | XcodeGen target spec, icon generator, IPA packager, and static verifier. |
+| **CI / Automation** | `.github/workflows/**` | Automated macOS IPA builds, live `marmelroy/Zip` verification, release pruning, and static checks. |
 | **Backend Server** | *(None)* | Auric is an offline-first native iOS app; optional metadata/lyrics lookups call public APIs directly from the iOS client. |
-| **Documentation** | `PROJECT_STRUCTURE.md`, `README.md`, `docs/**` | Architecture, build instructions, and project navigation. |
-| **Workspace Docs Host** | `package.json`, `scripts/docs-server.mjs` | Zero-dependency Node script serving `PROJECT_STRUCTURE.md` on port 3000 so workspace runners (`bun install` / `npm run dev`) succeed without any web preview UI. |
+| **Documentation** | `PROJECT_STRUCTURE.md`, `README.md`, `docs/**` | Architecture, build instructions, SVG visual previews, and project navigation. |
+| **Workspace Docs Host** | `package.json`, `scripts/docs-server.mjs` | Zero-dependency Node script serving `PROJECT_STRUCTURE.md` on port 3000 for container workspace preview environments. |

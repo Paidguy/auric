@@ -242,6 +242,24 @@ jobs:
           rm -f "$ROUNDTRIP_IPA" "$BUILD_IPA"
           echo "✓ Round-trip verified: live GitHub Release 'latest' Auric.ipa matches SHA-256 and extracts cleanly in marmelroy/Zip v2.1.2"
 
+          # Clean up older GitHub Releases & stale build-numbered IPA assets on 'latest'
+          # Keep ONLY the 'latest' release containing the current verified IPA.
+          CURRENT_BUILD_ASSET="Auric-b${GITHUB_RUN_NUMBER}.ipa"
+          for OLD_ASSET in $(gh release view latest --json assets --jq '.assets[].name' 2>/dev/null || true); do
+            if [[ "$OLD_ASSET" == Auric-b*.ipa && "$OLD_ASSET" != "$CURRENT_BUILD_ASSET" ]]; then
+              echo "Pruning stale build asset from 'latest' release: $OLD_ASSET"
+              gh release delete-asset latest "$OLD_ASSET" --yes || true
+            fi
+          done
+
+          for OLD_TAG in $(gh release list --limit 100 --json tagName --jq '.[].tagName' 2>/dev/null || true); do
+            if [ -n "$OLD_TAG" ] && [ "$OLD_TAG" != "latest" ]; then
+              echo "Deleting older GitHub Release: $OLD_TAG"
+              gh release delete "$OLD_TAG" --yes --cleanup-tag || true
+            fi
+          done
+          echo "✓ Release cleanup complete: kept only 'latest' release with current verified Auric.ipa"
+
       - name: Write Build Errors to Job Summary on Failure
         if: failure()
         run: |

@@ -6,19 +6,20 @@ body:
   - type: markdown
     attributes:
       value: |
-        Suggest an improvement for **Auric** (`com.paidguy.auric`). Please ensure the proposal aligns with Auric's **Apple Music iOS HIG design language** and **offline-first audiophile architecture**.
+        Suggest an improvement for **Auric** (`com.paidguy.auric`). Please ensure the proposal aligns with Auric's **Apple Music iOS HIG design language** and **offline-first native iOS architecture**.
 
   - type: dropdown
     id: subsystem
     attributes:
       label: Subsystem
       options:
-        - Audio Engine, Bit-Perfect Routing & Parametric EQ
-        - Apple Music Now Playing Sheet & Scrubber
-        - Library, Smart Playlists & Watched Folders
-        - Synced Lyrics (.ttml / .lrc) & Provider Waterfall
-        - Metadata & High-Res Artwork Waterfall
-        - Appearance, Themes & Section Customisation
+        - Audio Engine, Bit-Perfect Routing & 6-Band Parametric EQ
+        - Apple Music Now Playing Sheet, Cover Styles & Scrubber
+        - Library Organisation, Universal Sorting & Watched Folders
+        - Manual Playlists, Smart Playlists & M3U8 Import/Export
+        - Synced Lyrics (.ttml / .lrc / LRCLIB)
+        - Metadata Editor & Artwork Lookup
+        - App Interface & Home Screen Customisation
     validations:
       required: true
 

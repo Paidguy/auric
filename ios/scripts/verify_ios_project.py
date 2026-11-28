@@ -195,6 +195,30 @@ def verify_ipa_packaging(repo_root: Path) -> list[str]:
     return errors
 
 
+def verify_markdown_links(repo_root: Path) -> list[str]:
+    errors: list[str] = []
+    md_files = sorted(
+        p for p in repo_root.rglob("*.md")
+        if "node_modules" not in p.parts and ".git" not in p.parts
+    )
+    link_re = re.compile(r'(?:\[[^\]]*\]\(([^)]+)\)|src="([^"]+)")')
+    for md in md_files:
+        text = md.read_text(encoding="utf-8")
+        for m in link_re.finditer(text):
+            target = (m.group(1) or m.group(2) or "").strip()
+            if not target or target.startswith(("http://", "https://", "mailto:", "#")):
+                continue
+            target_path = target.split("#")[0]
+            if not target_path:
+                continue
+            resolved = (md.parent / target_path).resolve()
+            if not resolved.exists():
+                errors.append(
+                    f"{md.relative_to(repo_root)}: Broken local link or missing asset '{target}'"
+                )
+    return errors
+
+
 def main() -> int:
     repo_root = Path(__file__).resolve().parents[2]
     auric_dir = repo_root / "ios" / "Auric"
@@ -208,6 +232,7 @@ def main() -> int:
     errors.extend(verify_ipa_packaging(repo_root))
     errors.extend(verify_app_icon(icon_path))
     errors.extend(verify_swift_files(auric_dir))
+    errors.extend(verify_markdown_links(repo_root))
 
     if errors:
         print("❌ Verification failed with errors:", file=sys.stderr)
@@ -217,6 +242,7 @@ def main() -> int:
 
     print("✓ Verified bundle identifier: com.paidguy.auric")
     print("✓ Verified Info.plist, XcodeGen exclusions & clean IPA packaging pipeline")
+    print("✓ Verified all Markdown documentation links & visual assets")
     print("✓ All iOS project verification checks passed!")
     return 0
 
