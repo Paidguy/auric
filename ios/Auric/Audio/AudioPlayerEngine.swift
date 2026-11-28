@@ -210,6 +210,7 @@ final class AudioPlayerEngine {
     private var activeDecoder: AudioDecoder?
     private var nextGaplessDecoder: AudioDecoder?
     private var isNextTrackPreScheduled = false
+    private var unshuffledQueue: [EffectiveTrack] = []
 
     private var baseSeekFrame: AVAudioFramePosition = 0
     private var scheduledChunkCount: Int = 0
@@ -225,6 +226,7 @@ final class AudioPlayerEngine {
     var onResolveTrackURL: ((TrackRecord) -> URL?)?
     var onTrackFinishedListening: ((Int64, Double, Bool) -> Void)?
     var onTrackChanged: ((EffectiveTrack?) -> Void)?
+    var onQueueToast: ((String, String) -> Void)?
 
     init() {
         let defaults = UserDefaults.standard
@@ -330,18 +332,21 @@ final class AudioPlayerEngine {
 
     func play(track: EffectiveTrack, inQueue tracks: [EffectiveTrack]? = nil) {
         if let tracks, !tracks.isEmpty {
+            let supported = tracks.filter { $0.isSupported }
+            self.unshuffledQueue = supported
             if isShuffleEnabled {
-                var others = tracks.filter { $0.id != track.id && $0.isSupported }
+                var others = supported.filter { $0.id != track.id }
                 others.shuffle()
                 self.queue = [track] + others
                 self.currentIndex = 0
             } else {
-                self.queue = tracks.filter { $0.isSupported }
+                self.queue = supported
                 self.currentIndex = self.queue.firstIndex(where: { $0.id == track.id }) ?? 0
             }
         } else if let idx = queue.firstIndex(where: { $0.id == track.id }) {
             self.currentIndex = idx
         } else {
+            self.unshuffledQueue = [track]
             self.queue = [track]
             self.currentIndex = 0
         }
@@ -352,6 +357,7 @@ final class AudioPlayerEngine {
     func playShuffled(tracks: [EffectiveTrack]) {
         let supported = tracks.filter { $0.isSupported }
         guard !supported.isEmpty else { return }
+        self.unshuffledQueue = supported
         var shuffled = supported
         shuffled.shuffle()
         self.isShuffleEnabled = true
@@ -372,6 +378,7 @@ final class AudioPlayerEngine {
             queue.insert(track, at: insertIdx)
             isNextTrackPreScheduled = false
             saveQueueState()
+            onQueueToast?("Playing Next", "text.line.first.and.arrowtriangle.forward")
         }
     }
 
@@ -385,6 +392,7 @@ final class AudioPlayerEngine {
         } else {
             queue.append(track)
             saveQueueState()
+            onQueueToast?("Playing Later", "text.line.last.and.arrowtriangle.forward")
         }
     }
 
@@ -469,12 +477,23 @@ final class AudioPlayerEngine {
             return
         }
         do {
+            let session = AVAudioSession.sharedInstance()
             if !engine.isRunning {
-                try AVAudioSession.sharedInstance().setActive(true)
+                try session.setCategory(.playback, mode: .default, policy: .longFormAudio, options: [])
+                if let sampleRate = activeDecoder?.sampleRate {
+                    try session.setPreferredSampleRate(sampleRate)
+                }
+                try session.setPreferredIOBufferDuration(preferredBufferMilliseconds / 1000.0)
+                try session.setActive(true)
                 try engine.start()
+                if scheduledChunkCount == 0 {
+                    scheduleChunksIfNeeded(token: generationToken)
+                }
             }
             playerNode.play()
             isPlaying = true
+            playbackErrorBanner = nil
+            refreshSignalPath()
             updateNowPlayingInfo()
         } catch {
             AppLogger.audio.error("Failed to resume engine: \(error.localizedDescription, privacy: .public)")
@@ -526,7 +545,9 @@ final class AudioPlayerEngine {
             try decoder.seek(toFrame: targetFrame)
             baseSeekFrame = targetFrame
             currentTime = clampedSeconds
-            scheduleChunksIfNeeded(token: currentToken)
+            if wasPlaying || engine.isRunning {
+                scheduleChunksIfNeeded(token: currentToken)
+            }
             if wasPlaying {
                 if !engine.isRunning {
                     try engine.start()
@@ -544,17 +565,39 @@ final class AudioPlayerEngine {
     func toggleShuffle() {
         isShuffleEnabled.toggle()
         guard queue.count > 1, let current = currentTrack else { return }
-        var remaining = queue.enumerated().compactMap { idx, item -> EffectiveTrack? in
-            idx == currentIndex ? nil : item
-        }
         if isShuffleEnabled {
+            if unshuffledQueue.isEmpty {
+                unshuffledQueue = queue
+            }
+            var remaining = queue.enumerated().compactMap { idx, item -> EffectiveTrack? in
+                idx == currentIndex ? nil : item
+            }
             remaining.shuffle()
+            queue = [current] + remaining
+            currentIndex = 0
+        } else if !unshuffledQueue.isEmpty {
+            let currentIds = Set(queue.map { $0.id })
+            var restored = unshuffledQueue.filter { currentIds.contains($0.id) }
+            let restoredIds = Set(restored.map { $0.id })
+            let extras = queue.filter { !restoredIds.contains($0.id) }
+            restored.append(contentsOf: extras)
+            queue = restored
+            currentIndex = queue.firstIndex(where: { $0.id == current.id }) ?? 0
         } else {
-            remaining.sort { ($0.trackNumber ?? 0) < ($1.trackNumber ?? 0) }
+            var remaining = queue.enumerated().compactMap { idx, item -> EffectiveTrack? in
+                idx == currentIndex ? nil : item
+            }
+            remaining.sort { a, b in
+                let dA = a.discNumber ?? 1
+                let dB = b.discNumber ?? 1
+                if dA != dB { return dA < dB }
+                return (a.trackNumber ?? Int.max) < (b.trackNumber ?? Int.max)
+            }
+            queue = [current] + remaining
+            currentIndex = 0
         }
-        queue = [current] + remaining
-        currentIndex = 0
         isNextTrackPreScheduled = false
+        nextGaplessDecoder = nil
         saveQueueState()
     }
 
@@ -602,7 +645,9 @@ final class AudioPlayerEngine {
             try session.setCategory(.playback, mode: .default, policy: .longFormAudio, options: [])
             try session.setPreferredSampleRate(decoder.sampleRate)
             try session.setPreferredIOBufferDuration(preferredBufferMilliseconds / 1000.0)
-            try session.setActive(true)
+            if !startPaused {
+                try session.setActive(true)
+            }
 
             let format = decoder.processingFormat
             engine.disconnectNodeOutput(playerNode)
@@ -630,13 +675,14 @@ final class AudioPlayerEngine {
 
             onTrackChanged?(track)
 
-            try engine.start()
-            scheduleChunksIfNeeded(token: token)
-
             if !startPaused {
+                try engine.start()
+                scheduleChunksIfNeeded(token: token)
                 playerNode.play()
                 isPlaying = true
             } else {
+                // Keep AVAudioSession inactive on silent launch restoration so we never
+                // interrupt other audio apps until the user explicitly taps Play.
                 isPlaying = false
             }
 
@@ -671,7 +717,7 @@ final class AudioPlayerEngine {
                         }
                     }
                 } else {
-                    if gaplessEnabled && !isNextTrackPreScheduled && sleepTimerOption != .endOfTrack {
+                    if gaplessEnabled && !isNextTrackPreScheduled && repeatMode != .one && sleepTimerOption != .endOfTrack {
                         prepareGaplessNextIfPossible(token: token)
                     }
                     break
@@ -752,13 +798,16 @@ final class AudioPlayerEngine {
 
         if isNextTrackPreScheduled,
            let promotedDecoder = nextGaplessDecoder {
+            let previousTotalFrames = activeDecoder?.totalFrames ?? 0
             let nextTrack = queue[nextIdx]
             activeDecoder = promotedDecoder
             nextGaplessDecoder = nil
             isNextTrackPreScheduled = false
             currentTrack = nextTrack
             currentIndex = nextIdx
-            baseSeekFrame = -AVAudioFramePosition(promotedDecoder.currentFrame)
+            // playerNode.sampleTime continues monotonically across gapless buffers; subtracting the
+            // finished track's totalFrames aligns (baseSeekFrame + playerTime.sampleTime) == 0 at frame 0 of the next track.
+            baseSeekFrame -= previousTotalFrames
             currentTime = 0
             duration = promotedDecoder.durationSeconds
             applyDSPAndRefreshSignalPath()

@@ -31,17 +31,26 @@ struct AuricRootTabView: View {
     private let nowPlayingTransitionID = "auricNowPlayingDock"
 
     var body: some View {
-        Group {
-            #if compiler(>=6.2)
-            if #available(iOS 26.0, *) {
-                liquidGlassTabView
-            } else {
+        ZStack(alignment: .top) {
+            Group {
+                #if compiler(>=6.2)
+                if #available(iOS 26.0, *) {
+                    liquidGlassTabView
+                } else {
+                    legacyTabContainer
+                }
+                #else
                 legacyTabContainer
+                #endif
             }
-            #else
-            legacyTabContainer
-            #endif
+
+            topHUDToastOverlay
+                .padding(.top, 10)
+                .padding(.horizontal, 18)
+                .zIndex(50)
         }
+        .animation(.spring(response: 0.34, dampingFraction: 0.85), value: appState.activeToast)
+        .animation(.spring(response: 0.34, dampingFraction: 0.85), value: appState.audioEngine.playbackErrorBanner)
         .fullScreenCover(isPresented: $appState.isNowPlayingPresented) {
             if #available(iOS 18.0, *) {
                 NowPlayingView(appState: appState)
@@ -49,6 +58,58 @@ struct AuricRootTabView: View {
             } else {
                 NowPlayingView(appState: appState)
             }
+        }
+    }
+
+    @ViewBuilder
+    private var topHUDToastOverlay: some View {
+        if let errorText = appState.audioEngine.playbackErrorBanner, !errorText.isEmpty {
+            HStack(spacing: 10) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.orange)
+
+                Text(errorText)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+
+                Spacer(minLength: 4)
+
+                Button {
+                    appState.audioEngine.playbackErrorBanner = nil
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 26, height: 26)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Dismiss Error")
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 11)
+            .auricGlassCapsule()
+            .transition(.move(edge: .top).combined(with: .opacity))
+        } else if let toast = appState.activeToast {
+            HStack(spacing: 9) {
+                Image(systemName: toast.systemImage)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(toast.isError ? .orange : AuricTheme.appleMusicRed)
+
+                Text(toast.message)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 10)
+            .auricGlassCapsule()
+            .onTapGesture {
+                appState.dismissToast()
+            }
+            .transition(.move(edge: .top).combined(with: .opacity))
         }
     }
 

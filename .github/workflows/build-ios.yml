@@ -132,14 +132,14 @@ jobs:
             echo "- **Format**: Strict PKZIP 2.0 (minizip / \`Zip.swift\` safe: zero data descriptors, zero ZIP64, zero extra fields, zero \`__MACOSX\`)"
             echo "- **Size**: $(wc -c < Auric.ipa | tr -d ' ') bytes"
             echo "- **SHA-256**: \`$(awk '{print $1}' Auric.ipa.sha256)\`"
-            echo "- **Download Note**: Download \`Auric.ipa\` directly from the **Releases** page. If downloading the Actions Artifact (\`Auric-ipa\`), extract \`Auric-ipa.zip\` once first to obtain \`Auric.ipa\`."
+            echo "- **Download Note**: Download \`Auric.ipa\` directly from the **Releases** page. If downloading the Actions Artifact (\`Auric-ipa-UNZIP-FIRST\`), extract the downloaded \`.zip\` once first to obtain \`Auric.ipa\`."
           } >> "$GITHUB_STEP_SUMMARY"
           echo "✓ Successfully packaged and verified Auric.ipa and Auric.xcarchive.zip"
 
-      - name: Upload Auric.ipa Artifact
+      - name: Upload Auric.ipa Artifact (Wrapped in ZIP by GitHub Actions)
         uses: actions/upload-artifact@v4
         with:
-          name: Auric-ipa
+          name: Auric-ipa-UNZIP-FIRST
           path: |
             ios/Auric.ipa
             ios/Auric.ipa.sha256
@@ -162,21 +162,64 @@ jobs:
           path: ios/build.log
           if-no-files-found: warn
 
-      - name: Publish or Update 'latest' GitHub Release
-        uses: softprops/action-gh-release@v2
+      - name: Publish & Verify 'latest' GitHub Release
         if: success()
-        continue-on-error: true
-        with:
-          tag_name: latest
-          name: "Auric v1.0.0 (com.paidguy.auric) — Unsigned iOS Build"
-          body: "Automated unsigned iOS Release build of **Auric** (`com.paidguy.auric` by `paidguy`), packaged as strict PKZIP 2.0 (minizip / Feather / AltStore / SideStore / Sideloadly / TrollStore compatible). Download **`Auric.ipa`** directly below. Licensed under the PolyForm Noncommercial License 1.0.0."
-          prerelease: false
-          files: |
-            ios/Auric.ipa
-            ios/Auric.ipa.sha256
-            ios/Auric.xcarchive.zip
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          SHORT_SHA="${GITHUB_SHA::7}"
+          LOCAL_SIZE="$(wc -c < ios/Auric.ipa | tr -d ' ')"
+          IPA_SHA256="$(awk '{print $1}' ios/Auric.ipa.sha256)"
+          RELEASE_TITLE="Auric v1.0.0 (Build #${GITHUB_RUN_NUMBER} · ${SHORT_SHA}) — Unsigned iOS IPA"
+
+          cat > /tmp/release-notes.md <<EOF
+          Automated unsigned iOS Release build of **Auric** (\`com.paidguy.auric\` by \`paidguy\`).
+
+          - **Build**: #${GITHUB_RUN_NUMBER} (\`${SHORT_SHA}\`)
+          - **Format**: Strict PKZIP 2.0 (native Info-ZIP \`-X\`, zero data descriptors, zero extra fields, zero ZIP64, zero \`__MACOSX\`) — verified for **Feather, ESign, KSign, AltStore, SideStore, Sideloadly, and TrollStore**
+          - **Size**: ${LOCAL_SIZE} bytes
+          - **SHA-256**: \`${IPA_SHA256}\`
+
+          ### Install
+          Download **\`Auric.ipa\`** directly from the **Assets** list below and import it into your sideloader.
+
+          Licensed under the PolyForm Noncommercial License 1.0.0.
+          EOF
+
+          # Keep the 'latest' git tag pinned to this exact commit
+          git tag -f latest "$GITHUB_SHA"
+          git push -f origin refs/tags/latest
+
+          if gh release view latest >/dev/null 2>&1; then
+            gh release edit latest \
+              --title "$RELEASE_TITLE" \
+              --notes-file /tmp/release-notes.md \
+              --latest
+            gh release upload latest \
+              ios/Auric.ipa \
+              ios/Auric.ipa.sha256 \
+              ios/Auric.xcarchive.zip \
+              --clobber
+          else
+            gh release create latest \
+              ios/Auric.ipa \
+              ios/Auric.ipa.sha256 \
+              ios/Auric.xcarchive.zip \
+              --title "$RELEASE_TITLE" \
+              --notes-file /tmp/release-notes.md \
+              --latest
+          fi
+
+          # Hard verification: confirm the live GitHub Release asset byte size matches local ios/Auric.ipa
+          REMOTE_SIZE="$(gh release view latest --json assets --jq '.assets[] | select(.name == "Auric.ipa") | .size')"
+          echo "Local Auric.ipa size : ${LOCAL_SIZE} bytes"
+          echo "Remote Auric.ipa size: ${REMOTE_SIZE} bytes"
+          if [ -z "$REMOTE_SIZE" ] || [ "$REMOTE_SIZE" != "$LOCAL_SIZE" ]; then
+            echo "::error::GitHub Release Auric.ipa size mismatch (local=${LOCAL_SIZE}, remote=${REMOTE_SIZE:-missing})"
+            exit 1
+          fi
+          echo "✓ Verified live GitHub Release 'latest' serves the exact freshly built Auric.ipa (${REMOTE_SIZE} bytes)"
 
       - name: Write Build Errors to Job Summary on Failure
         if: failure()

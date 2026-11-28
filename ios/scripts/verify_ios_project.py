@@ -147,6 +147,10 @@ def verify_ipa_packaging(repo_root: Path) -> list[str]:
             errors.append("build-ios.yml must NOT use 'ditto --sequesterRsrc' (injects __MACOSX AppleDouble entries that corrupt IPAs)")
         if "codesign --force --deep" in wf_text:
             errors.append("build-ios.yml must NOT run deprecated 'codesign --force --deep' on unsigned IPAs")
+        if "continue-on-error: true" in wf_text:
+            errors.append("build-ios.yml must NOT set 'continue-on-error: true' (can silently serve stale/corrupted Auric.ipa releases)")
+        if "--clobber" not in wf_text:
+            errors.append("build-ios.yml must overwrite GitHub Release assets with 'gh release upload ... --clobber'")
     return errors
 
 

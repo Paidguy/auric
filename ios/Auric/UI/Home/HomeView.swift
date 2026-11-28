@@ -104,6 +104,9 @@ struct HomeView: View {
                 .padding(.top, 6)
                 .auricTabBottomClearance()
             }
+            .refreshable {
+                await appState.rescanAllFoldersAsync()
+            }
             .navigationTitle("Home")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {

@@ -2,6 +2,13 @@ import Foundation
 import Observation
 import SwiftUI
 
+struct AuricToast: Equatable, Identifiable {
+    let id = UUID()
+    let message: String
+    let systemImage: String
+    let isError: Bool
+}
+
 @Observable
 @MainActor
 final class AppState {
@@ -21,6 +28,8 @@ final class AppState {
     var scanProgress: ScanProgress = .idle
     var isNowPlayingPresented: Bool = false
     var recentSearches: [String] = []
+    var activeToast: AuricToast?
+    private var toastDismissTask: Task<Void, Never>?
 
     // MARK: - Essential User Preference
 
@@ -75,8 +84,32 @@ final class AppState {
                 await self?.loadLyricsForCurrentTrack()
             }
         }
+        self.audioEngine.onQueueToast = { [weak self] message, icon in
+            self?.showToast(message, systemImage: icon)
+        }
 
         bootstrap()
+    }
+
+    func showToast(_ message: String, systemImage: String, isError: Bool = false) {
+        toastDismissTask?.cancel()
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) {
+            activeToast = AuricToast(message: message, systemImage: systemImage, isError: isError)
+        }
+        toastDismissTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: isError ? 3_600_000_000 : 2_100_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.88)) {
+                self?.activeToast = nil
+            }
+        }
+    }
+
+    func dismissToast() {
+        toastDismissTask?.cancel()
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
+            activeToast = nil
+        }
     }
 
     private func bootstrap() {
@@ -111,11 +144,13 @@ final class AppState {
 
     func addExternalFolderAndScan(url: URL) {
         do {
-            _ = try bookmarkManager.addExternalFolder(url: url)
+            let folder = try bookmarkManager.addExternalFolder(url: url)
             reloadFromDatabase()
+            showToast("Added \"\(folder.displayName)\"", systemImage: "folder.badge.plus")
             rescanAllFolders()
         } catch {
             AppLogger.library.error("Failed to add external folder: \(error.localizedDescription, privacy: .public)")
+            showToast("Could not access folder", systemImage: "exclamationmark.triangle.fill", isError: true)
         }
     }
 
@@ -123,12 +158,20 @@ final class AppState {
         do {
             try bookmarkManager.removeFolder(id: id)
             reloadFromDatabase()
+            showToast("Folder Removed", systemImage: "folder.badge.minus")
         } catch {
             AppLogger.library.error("Failed to remove folder: \(error.localizedDescription, privacy: .public)")
+            showToast("Could not remove folder", systemImage: "exclamationmark.triangle.fill", isError: true)
         }
     }
 
     func rescanAllFolders() {
+        Task {
+            await rescanAllFoldersAsync()
+        }
+    }
+
+    func rescanAllFoldersAsync() async {
         let currentFolders = bookmarkManager.fetchFolders()
         var resolvedPairs: [(folder: LibraryFolderRecord, url: URL)] = []
         for folder in currentFolders {
@@ -138,15 +181,13 @@ final class AppState {
         }
         folders = bookmarkManager.fetchFolders()
 
-        Task {
-            await scanner.scanFolders(resolvedFolders: resolvedPairs) { [weak self] progress in
-                Task { @MainActor [weak self] in
-                    guard let self else { return }
-                    self.scanProgress = progress
-                    if !progress.isScanning {
-                        self.reloadFromDatabase()
-                        self.audioEngine.restorePersistedQueue(from: self.tracks)
-                    }
+        await scanner.scanFolders(resolvedFolders: resolvedPairs) { [weak self] progress in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.scanProgress = progress
+                if !progress.isScanning {
+                    self.reloadFromDatabase()
+                    self.audioEngine.restorePersistedQueue(from: self.tracks)
                 }
             }
         }
@@ -164,6 +205,7 @@ final class AppState {
                 audioEngine.currentTrack?.isFavorite = newFav
             }
             playlists = (try? database.fetchPlaylistsWithTracks()) ?? playlists
+            showToast(newFav ? "Favorited" : "Removed from Favorites", systemImage: newFav ? "star.fill" : "star.slash")
         }
     }
 
@@ -225,6 +267,7 @@ final class AppState {
     func addTrack(_ trackId: Int64, toPlaylist playlistId: Int64) {
         try? database.addTrack(trackId, toPlaylist: playlistId)
         playlists = (try? database.fetchPlaylistsWithTracks()) ?? []
+        showToast("Added to Playlist", systemImage: "text.badge.plus")
     }
 
     func replacePlaylistTracks(playlistId: Int64, orderedTrackIds: [Int64]) {
@@ -284,13 +327,30 @@ final class AppState {
             )
             let importedDir = docsURL.appendingPathComponent("Imported", isDirectory: true)
             try FileManager.default.createDirectory(at: importedDir, withIntermediateDirectories: true)
-            let destURL = importedDir.appendingPathComponent(url.lastPathComponent)
+
+            let baseName = url.deletingPathExtension().lastPathComponent
+            let ext = url.pathExtension
+            var destURL = importedDir.appendingPathComponent(url.lastPathComponent)
+            var collisionIndex = 2
+            while FileManager.default.fileExists(atPath: destURL.path) {
+                let existingSize = (try? FileManager.default.attributesOfItem(atPath: destURL.path)[.size] as? NSNumber)?.int64Value
+                let incomingSize = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value
+                if existingSize != nil && existingSize == incomingSize {
+                    break
+                }
+                let uniqueName = ext.isEmpty ? "\(baseName) \(collisionIndex)" : "\(baseName) \(collisionIndex).\(ext)"
+                destURL = importedDir.appendingPathComponent(uniqueName)
+                collisionIndex += 1
+            }
+
             if !FileManager.default.fileExists(atPath: destURL.path) {
                 try FileManager.default.copyItem(at: url, to: destURL)
             }
+            showToast("Imported \(destURL.lastPathComponent)", systemImage: "square.and.arrow.down")
             rescanAllFolders()
         } catch {
             AppLogger.app.error("Failed to import opened file \(url.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            showToast("Could not import audio file", systemImage: "exclamationmark.triangle.fill", isError: true)
         }
     }
 

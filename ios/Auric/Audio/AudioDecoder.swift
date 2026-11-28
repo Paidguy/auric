@@ -49,7 +49,7 @@ final class AVAudioFileDecoder: AudioDecoder {
     func readChunk(frameCount: AVAudioFrameCount) throws -> AVAudioPCMBuffer? {
         let remaining = totalFrames - audioFile.framePosition
         guard remaining > 0 else { return nil }
-        let framesToRead = min(frameCount, AVAudioFrameCount(remaining))
+        let framesToRead = AVAudioFrameCount(min(Int64(frameCount), remaining))
         guard let buffer = AVAudioPCMBuffer(pcmFormat: processingFormat, frameCapacity: framesToRead) else {
             return nil
         }

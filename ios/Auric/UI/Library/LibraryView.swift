@@ -88,6 +88,9 @@ struct LibraryView: View {
                 }
                 .auricTabBottomClearance()
             }
+            .refreshable {
+                await appState.rescanAllFoldersAsync()
+            }
             .navigationTitle("Library")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
