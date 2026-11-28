@@ -69,6 +69,6 @@ struct SignalPathSheetView: View {
             }
         }
         .presentationDetents([.medium])
-        .presentationDragIndicator(.visible)
+        .auricSheetPresentation()
     }
 }

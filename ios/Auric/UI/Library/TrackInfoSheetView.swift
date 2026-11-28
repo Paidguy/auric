@@ -188,6 +188,7 @@ struct TrackInfoSheetView: View {
                 }
             }
         }
+        .auricSheetPresentation()
     }
 
     private func lookupArtworkAndTags() {
@@ -356,5 +357,6 @@ struct AddToPlaylistSheetView: View {
             }
         }
         .presentationDetents([.medium, .large])
+        .auricSheetPresentation()
     }
 }

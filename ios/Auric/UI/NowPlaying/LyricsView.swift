@@ -99,7 +99,7 @@ struct AppleStyleLyricsView: View {
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 14)
                                 .padding(.vertical, 8)
-                                .background(Capsule().fill(.white.opacity(0.20)))
+                                .auricGlassCapsule(clear: true, interactive: true)
                         }
                         .buttonStyle(.plain)
                         .padding(.bottom, 12)

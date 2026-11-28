@@ -30,88 +30,64 @@ struct LibraryView: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                Section {
-                    NavigationLink {
-                        PlaylistsListView(appState: appState)
-                    } label: {
-                        categoryRow(title: "Playlists", icon: "music.note.list")
-                    }
-
-                    NavigationLink {
-                        ArtistsBrowserView(appState: appState)
-                    } label: {
-                        categoryRow(title: "Artists", icon: "music.mic")
-                    }
-
-                    NavigationLink {
-                        AlbumsBrowserView(appState: appState)
-                    } label: {
-                        categoryRow(title: "Albums", icon: "square.stack")
-                    }
-
-                    NavigationLink {
-                        SongsAZBrowserView(appState: appState)
-                    } label: {
-                        categoryRow(title: "Songs", icon: "music.note")
-                    }
-
-                    NavigationLink {
-                        FavoritesBrowserView(appState: appState)
-                    } label: {
-                        categoryRow(title: "Favorites", icon: "star")
-                    }
-
-                    NavigationLink {
-                        GenresBrowserView(appState: appState)
-                    } label: {
-                        categoryRow(title: "Genres", icon: "guitars")
-                    }
-
-                    NavigationLink {
-                        FoldersBrowserView(appState: appState)
-                    } label: {
-                        categoryRow(title: "Folders", icon: "folder")
-                    }
-                }
-
-                if !appState.recentlyAddedAlbums.isEmpty {
-                    Section {
-                        LazyVGrid(columns: recentColumns, spacing: 20) {
-                            ForEach(appState.recentlyAddedAlbums.prefix(12)) { album in
-                                NavigationLink {
-                                    AlbumDetailView(album: album, appState: appState)
-                                } label: {
-                                    VStack(alignment: .leading, spacing: 6) {
-                                        ArtworkImageView(artworkKey: album.artworkKey, cornerRadius: 10)
-                                            .aspectRatio(1, contentMode: .fit)
-
-                                        Text(album.title)
-                                            .font(.subheadline.weight(.medium))
-                                            .foregroundStyle(.primary)
-                                            .lineLimit(1)
-
-                                        Text(album.albumArtist)
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                            .lineLimit(1)
-                                    }
-                                }
-                                .buttonStyle(.plain)
-                            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 26) {
+                    // Apple Music Category Navigation List
+                    VStack(spacing: 0) {
+                        categoryLink(title: "Playlists", icon: "music.note.list") {
+                            PlaylistsListView(appState: appState)
                         }
-                        .padding(.top, 6)
-                        .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 96, trailing: 20))
-                        .listRowSeparator(.hidden)
-                    } header: {
-                        Text("Recently Added")
-                            .font(.title3.bold())
-                            .foregroundStyle(.primary)
-                            .textCase(nil)
+                        categoryDivider
+
+                        categoryLink(title: "Artists", icon: "music.mic") {
+                            ArtistsBrowserView(appState: appState)
+                        }
+                        categoryDivider
+
+                        categoryLink(title: "Albums", icon: "square.stack") {
+                            AlbumsBrowserView(appState: appState)
+                        }
+                        categoryDivider
+
+                        categoryLink(title: "Songs", icon: "music.note") {
+                            SongsAZBrowserView(appState: appState)
+                        }
+                        categoryDivider
+
+                        categoryLink(title: "Favorites", icon: "star") {
+                            FavoritesBrowserView(appState: appState)
+                        }
+                        categoryDivider
+
+                        categoryLink(title: "Genres", icon: "guitars") {
+                            GenresBrowserView(appState: appState)
+                        }
+                        categoryDivider
+
+                        categoryLink(title: "Folders", icon: "folder") {
+                            FoldersBrowserView(appState: appState)
+                        }
+                    }
+                    .padding(.top, 4)
+
+                    if !appState.recentlyAddedAlbums.isEmpty {
+                        VStack(alignment: .leading, spacing: 14) {
+                            AuricSectionHeader("Recently Added") {
+                                RecentlyAddedBrowserView(appState: appState)
+                            }
+                            .padding(.horizontal, 20)
+
+                            LazyVGrid(columns: recentColumns, spacing: 20) {
+                                ForEach(appState.recentlyAddedAlbums.prefix(16)) { album in
+                                    AlbumGridCardView(album: album, appState: appState)
+                                }
+                            }
+                            .padding(.horizontal, 20)
+                        }
                     }
                 }
+                .auricTabBottomClearance()
             }
-            .listStyle(.plain)
             .navigationTitle("Library")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -128,17 +104,92 @@ struct LibraryView: View {
         }
     }
 
-    private func categoryRow(title: String, icon: String) -> some View {
-        HStack(spacing: 14) {
-            Image(systemName: icon)
-                .font(.system(size: 19, weight: .regular))
-                .foregroundStyle(AuricTheme.appleMusicRed)
-                .frame(width: 26)
+    private var categoryDivider: some View {
+        Divider()
+            .padding(.leading, 58)
+    }
 
-            Text(title)
-                .font(.title3.weight(.regular))
+    private func categoryLink<Destination: View>(
+        title: String,
+        icon: String,
+        @ViewBuilder destination: @escaping () -> Destination
+    ) -> some View {
+        NavigationLink(destination: destination) {
+            HStack(spacing: 14) {
+                Image(systemName: icon)
+                    .font(.system(size: 20, weight: .regular))
+                    .foregroundStyle(AuricTheme.appleMusicRed)
+                    .frame(width: 26, alignment: .center)
+
+                Text(title)
+                    .font(.title3.weight(.regular))
+                    .foregroundStyle(.primary)
+
+                Spacer()
+
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+            .contentShape(Rectangle())
         }
-        .padding(.vertical, 4)
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - Reusable Apple Music Album Grid Tile
+
+struct AlbumGridCardView: View {
+    let album: AlbumRecord
+    @Bindable var appState: AppState
+
+    var body: some View {
+        NavigationLink {
+            AlbumDetailView(album: album, appState: appState)
+        } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                ArtworkImageView(artworkKey: album.artworkKey, cornerRadius: 11)
+                    .aspectRatio(1, contentMode: .fit)
+                    .shadow(color: Color.black.opacity(0.10), radius: 8, x: 0, y: 4)
+
+                Text(album.title)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+
+                Text(album.albumArtist)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.97))
+        .contextMenu {
+            Button {
+                playAlbum(shuffled: false)
+            } label: {
+                Label("Play", systemImage: "play.fill")
+            }
+
+            Button {
+                playAlbum(shuffled: true)
+            } label: {
+                Label("Shuffle", systemImage: "shuffle")
+            }
+        }
+    }
+
+    private func playAlbum(shuffled: Bool) {
+        guard let albumId = album.id,
+              let tracks = try? AppDatabase.shared.fetchTracks(forAlbumId: albumId) else { return }
+        Haptics.mediumImpact()
+        if shuffled {
+            appState.audioEngine.playShuffled(tracks: tracks)
+        } else if let first = tracks.first(where: { $0.isSupported }) {
+            appState.audioEngine.play(track: first, inQueue: tracks)
+        }
     }
 }
 
@@ -154,103 +205,78 @@ struct RecentlyAddedBrowserView: View {
     ]
 
     var body: some View {
-        List {
-            Section {
-                Picker("View", selection: $selectedSegment) {
-                    Text("Albums").tag(0)
-                    Text("Songs").tag(1)
-                }
-                .pickerStyle(.segmented)
-                .padding(.vertical, 4)
-                .listRowSeparator(.hidden)
-            }
-
+        Group {
             if selectedSegment == 0 {
-                if appState.recentlyAddedAlbums.isEmpty {
-                    ContentUnavailableView(
-                        "No Albums Yet",
-                        systemImage: "square.stack",
-                        description: Text("Add a music folder from Files to populate your library.")
-                    )
-                } else {
-                    LazyVGrid(columns: columns, spacing: 20) {
-                        ForEach(appState.recentlyAddedAlbums) { album in
-                            NavigationLink {
-                                AlbumDetailView(album: album, appState: appState)
-                            } label: {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    ArtworkImageView(artworkKey: album.artworkKey, cornerRadius: 10)
-                                        .aspectRatio(1, contentMode: .fit)
-                                    Text(album.title)
-                                        .font(.subheadline.weight(.medium))
-                                        .foregroundStyle(.primary)
-                                        .lineLimit(1)
-                                    Text(album.albumArtist)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
+                ScrollView {
+                    VStack(spacing: 16) {
+                        segmentPicker
+                            .padding(.horizontal, 20)
+                            .padding(.top, 8)
+
+                        if appState.recentlyAddedAlbums.isEmpty {
+                            ContentUnavailableView(
+                                "No Albums Yet",
+                                systemImage: "square.stack",
+                                description: Text("Add a music folder from Files to populate your library.")
+                            )
+                            .padding(.top, 48)
+                        } else {
+                            LazyVGrid(columns: columns, spacing: 20) {
+                                ForEach(appState.recentlyAddedAlbums) { album in
+                                    AlbumGridCardView(album: album, appState: appState)
                                 }
                             }
-                            .buttonStyle(.plain)
+                            .padding(.horizontal, 20)
                         }
                     }
-                    .padding(.vertical, 8)
-                    .listRowSeparator(.hidden)
+                    .auricTabBottomClearance()
                 }
             } else {
-                if appState.recentlyAddedTracks.isEmpty {
-                    ContentUnavailableView(
-                        "No Songs Yet",
-                        systemImage: "music.note",
-                        description: Text("Add audio files to On My iPhone › Auric or link a folder from Files.")
-                    )
-                } else {
+                List {
                     Section {
-                        playShuffleHeader(tracks: appState.recentlyAddedTracks)
+                        segmentPicker
                             .listRowSeparator(.hidden)
                     }
 
-                    ForEach(appState.recentlyAddedTracks) { track in
-                        TrackRowView(track: track, appState: appState, queueContext: appState.recentlyAddedTracks)
+                    if appState.recentlyAddedTracks.isEmpty {
+                        ContentUnavailableView(
+                            "No Songs Yet",
+                            systemImage: "music.note",
+                            description: Text("Add audio files to On My iPhone › Auric or link a folder from Files.")
+                        )
+                    } else {
+                        Section {
+                            AuricPlayShuffleBar(
+                                onPlay: {
+                                    if let first = appState.recentlyAddedTracks.first(where: { $0.isSupported }) {
+                                        appState.audioEngine.play(track: first, inQueue: appState.recentlyAddedTracks)
+                                    }
+                                },
+                                onShuffle: {
+                                    appState.audioEngine.playShuffled(tracks: appState.recentlyAddedTracks)
+                                }
+                            )
+                            .padding(.vertical, 4)
+                            .listRowSeparator(.hidden)
+                        }
+
+                        ForEach(appState.recentlyAddedTracks) { track in
+                            TrackRowView(track: track, appState: appState, queueContext: appState.recentlyAddedTracks)
+                        }
                     }
                 }
+                .listStyle(.plain)
             }
         }
-        .listStyle(.plain)
         .navigationTitle("Recently Added")
     }
 
-    private func playShuffleHeader(tracks: [EffectiveTrack]) -> some View {
-        HStack(spacing: 12) {
-            Button {
-                if let first = tracks.first(where: { $0.isSupported }) {
-                    Haptics.mediumImpact()
-                    appState.audioEngine.play(track: first, inQueue: tracks)
-                }
-            } label: {
-                Label("Play", systemImage: "play.fill")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 11)
-                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(AuricTheme.appleMusicRed))
-            }
-            .buttonStyle(ScaleTouchButtonStyle())
-
-            Button {
-                Haptics.mediumImpact()
-                appState.audioEngine.playShuffled(tracks: tracks)
-            } label: {
-                Label("Shuffle", systemImage: "shuffle")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(AuricTheme.appleMusicRed)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 11)
-                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(AuricTheme.appleMusicRed.opacity(0.14)))
-            }
-            .buttonStyle(ScaleTouchButtonStyle())
+    private var segmentPicker: some View {
+        Picker("View", selection: $selectedSegment) {
+            Text("Albums").tag(0)
+            Text("Songs").tag(1)
         }
-        .padding(.vertical, 4)
+        .pickerStyle(.segmented)
     }
 }
 
@@ -335,35 +361,16 @@ struct SongsAZBrowserView: View {
             ZStack(alignment: .trailing) {
                 List {
                     Section {
-                        HStack(spacing: 12) {
-                            Button {
+                        AuricPlayShuffleBar(
+                            onPlay: {
                                 if let first = filteredTracks.first(where: { $0.isSupported }) {
-                                    Haptics.mediumImpact()
                                     appState.audioEngine.play(track: first, inQueue: filteredTracks)
                                 }
-                            } label: {
-                                Label("Play", systemImage: "play.fill")
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(.white)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 11)
-                                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(AuricTheme.appleMusicRed))
-                            }
-                            .buttonStyle(ScaleTouchButtonStyle())
-
-                            Button {
-                                Haptics.mediumImpact()
+                            },
+                            onShuffle: {
                                 appState.audioEngine.playShuffled(tracks: filteredTracks)
-                            } label: {
-                                Label("Shuffle", systemImage: "shuffle")
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(AuricTheme.appleMusicRed)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 11)
-                                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(AuricTheme.appleMusicRed.opacity(0.14)))
                             }
-                            .buttonStyle(ScaleTouchButtonStyle())
-                        }
+                        )
                         .padding(.vertical, 4)
                         .listRowSeparator(.hidden)
                     }
@@ -460,29 +467,11 @@ struct AlbumsBrowserView: View {
         ScrollView {
             LazyVGrid(columns: columns, spacing: 22) {
                 ForEach(displayedAlbums) { album in
-                    NavigationLink {
-                        AlbumDetailView(album: album, appState: appState)
-                    } label: {
-                        VStack(alignment: .leading, spacing: 6) {
-                            ArtworkImageView(artworkKey: album.artworkKey, cornerRadius: 10)
-                                .aspectRatio(1, contentMode: .fit)
-
-                            Text(album.title)
-                                .font(.subheadline.weight(.medium))
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-
-                            Text(album.albumArtist)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                    }
-                    .buttonStyle(.plain)
+                    AlbumGridCardView(album: album, appState: appState)
                 }
             }
             .padding(20)
-            .padding(.bottom, 96)
+            .auricTabBottomClearance()
         }
         .navigationTitle("Albums")
         .searchable(text: $filterText, prompt: "Find in Albums")
@@ -665,35 +654,16 @@ struct FavoritesBrowserView: View {
                 )
             } else {
                 Section {
-                    HStack(spacing: 12) {
-                        Button {
+                    AuricPlayShuffleBar(
+                        onPlay: {
                             if let first = sortedFavorites.first(where: { $0.isSupported }) {
-                                Haptics.mediumImpact()
                                 appState.audioEngine.play(track: first, inQueue: sortedFavorites)
                             }
-                        } label: {
-                            Label("Play", systemImage: "play.fill")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.white)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 11)
-                                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(AuricTheme.appleMusicRed))
-                        }
-                        .buttonStyle(ScaleTouchButtonStyle())
-
-                        Button {
-                            Haptics.mediumImpact()
+                        },
+                        onShuffle: {
                             appState.audioEngine.playShuffled(tracks: sortedFavorites)
-                        } label: {
-                            Label("Shuffle", systemImage: "shuffle")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(AuricTheme.appleMusicRed)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 11)
-                                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(AuricTheme.appleMusicRed.opacity(0.14)))
                         }
-                        .buttonStyle(ScaleTouchButtonStyle())
-                    }
+                    )
                     .padding(.vertical, 4)
                     .listRowSeparator(.hidden)
                 }
@@ -721,7 +691,7 @@ struct FavoritesBrowserView: View {
     }
 }
 
-// MARK: - Album Detail View (Apple Music Editorial Layout)
+// MARK: - Album Detail View (Apple Music Editorial Layout + Full-Bleed Ambient Glow)
 
 struct AlbumDetailView: View {
     let album: AlbumRecord
@@ -731,88 +701,71 @@ struct AlbumDetailView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 20) {
-                MotionArtworkView(
-                    artworkKey: album.artworkKey,
-                    audioFileURL: albumTracks.first.flatMap { appState.bookmarkManager.resolveTrackURL(for: $0.raw) },
-                    albumTitle: album.title,
-                    albumFolderPath: album.folderPath,
-                    cornerRadius: 12,
-                    showShadow: true,
-                    isPlaying: true,
-                    scalesWhenPaused: false
-                )
-                .frame(width: 256, height: 256)
-                .padding(.top, 10)
+                VStack(spacing: 18) {
+                    MotionArtworkView(
+                        artworkKey: album.artworkKey,
+                        audioFileURL: albumTracks.first.flatMap { appState.bookmarkManager.resolveTrackURL(for: $0.raw) },
+                        albumTitle: album.title,
+                        albumFolderPath: album.folderPath,
+                        cornerRadius: 14,
+                        showShadow: true,
+                        isPlaying: true,
+                        scalesWhenPaused: false
+                    )
+                    .frame(width: 262, height: 262)
+                    .padding(.top, 12)
 
-                VStack(spacing: 4) {
-                    Text(album.title)
-                        .font(.title2.bold())
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 24)
+                    VStack(spacing: 4) {
+                        Text(album.title)
+                            .font(.title2.bold())
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 24)
 
-                    if let matchedArtist = appState.artists.first(where: { $0.name == album.albumArtist }) {
-                        NavigationLink {
-                            ArtistDetailView(artist: matchedArtist, appState: appState)
-                        } label: {
+                        if let matchedArtist = appState.artists.first(where: { $0.name == album.albumArtist }) {
+                            NavigationLink {
+                                ArtistDetailView(artist: matchedArtist, appState: appState)
+                            } label: {
+                                Text(album.albumArtist)
+                                    .font(.title3.weight(.regular))
+                                    .foregroundStyle(AuricTheme.appleMusicRed)
+                            }
+                            .buttonStyle(.plain)
+                        } else {
                             Text(album.albumArtist)
                                 .font(.title3.weight(.regular))
                                 .foregroundStyle(AuricTheme.appleMusicRed)
                         }
-                        .buttonStyle(.plain)
-                    } else {
-                        Text(album.albumArtist)
-                            .font(.title3.weight(.regular))
-                            .foregroundStyle(AuricTheme.appleMusicRed)
+
+                        HStack(spacing: 6) {
+                            if let genre = album.genre, !genre.isEmpty {
+                                Text(genre.uppercased())
+                            }
+                            if let year = album.year {
+                                Text("· \(String(year))")
+                            }
+                            if album.isHiRes {
+                                Text("· Hi-Res Lossless")
+                            } else if album.isLossless {
+                                Text("· Lossless")
+                            }
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 2)
                     }
 
-                    HStack(spacing: 6) {
-                        if let genre = album.genre, !genre.isEmpty {
-                            Text(genre.uppercased())
+                    AuricPlayShuffleBar(
+                        onPlay: {
+                            if let first = albumTracks.first(where: { $0.isSupported }) {
+                                appState.audioEngine.play(track: first, inQueue: albumTracks)
+                            }
+                        },
+                        onShuffle: {
+                            appState.audioEngine.playShuffled(tracks: albumTracks)
                         }
-                        if let year = album.year {
-                            Text("· \(String(year))")
-                        }
-                        if album.isHiRes {
-                            Text("· Hi-Res Lossless")
-                        } else if album.isLossless {
-                            Text("· Lossless")
-                        }
-                    }
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.top, 2)
+                    )
+                    .padding(.horizontal, 20)
                 }
-
-                HStack(spacing: 14) {
-                    Button {
-                        if let first = albumTracks.first(where: { $0.isSupported }) {
-                            Haptics.mediumImpact()
-                            appState.audioEngine.play(track: first, inQueue: albumTracks)
-                        }
-                    } label: {
-                        Label("Play", systemImage: "play.fill")
-                            .font(.headline)
-                            .foregroundStyle(.white)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 13)
-                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(AuricTheme.appleMusicRed))
-                    }
-                    .buttonStyle(ScaleTouchButtonStyle())
-
-                    Button {
-                        Haptics.mediumImpact()
-                        appState.audioEngine.playShuffled(tracks: albumTracks)
-                    } label: {
-                        Label("Shuffle", systemImage: "shuffle")
-                            .font(.headline)
-                            .foregroundStyle(AuricTheme.appleMusicRed)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 13)
-                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(AuricTheme.appleMusicRed.opacity(0.14)))
-                    }
-                    .buttonStyle(ScaleTouchButtonStyle())
-                }
-                .padding(.horizontal, 20)
 
                 Divider()
                     .padding(.horizontal, 20)
@@ -840,10 +793,60 @@ struct AlbumDetailView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 20)
                     .padding(.top, 4)
-                    .padding(.bottom, 110)
+                    .auricTabBottomClearance()
+            }
+        }
+        .background(alignment: .top) {
+            if let key = album.artworkKey, !key.isEmpty {
+                ArtworkImageView(artworkKey: key, cornerRadius: 0)
+                    .frame(height: 400)
+                    .blur(radius: 72)
+                    .opacity(0.26)
+                    .mask(
+                        LinearGradient(
+                            colors: [.black, .black.opacity(0.55), .clear],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .ignoresSafeArea(edges: .top)
+                    .allowsHitTesting(false)
             }
         }
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button {
+                        if let first = albumTracks.first(where: { $0.isSupported }) {
+                            appState.audioEngine.play(track: first, inQueue: albumTracks)
+                        }
+                    } label: {
+                        Label("Play Album", systemImage: "play.fill")
+                    }
+
+                    Button {
+                        appState.audioEngine.playShuffled(tracks: albumTracks)
+                    } label: {
+                        Label("Shuffle Album", systemImage: "shuffle")
+                    }
+
+                    if !albumTracks.isEmpty {
+                        Divider()
+                        Button {
+                            for track in albumTracks.reversed() where track.isSupported {
+                                appState.audioEngine.playNext(track)
+                            }
+                        } label: {
+                            Label("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward")
+                        }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .fontWeight(.semibold)
+                }
+            }
+        }
         .task {
             if let albumId = album.id {
                 albumTracks = (try? AppDatabase.shared.fetchTracks(forAlbumId: albumId)) ?? []

@@ -20,9 +20,12 @@ struct PlaylistsListView: View {
                         showCreateSheet = true
                     } label: {
                         Text("New Playlist")
-                            .fontWeight(.semibold)
+                            .font(.headline.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 20)
+                            .padding(.vertical, 6)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .auricPrimaryGlassButton()
                 }
             } else {
                 ForEach(appState.playlists) { pl in
@@ -32,10 +35,11 @@ struct PlaylistsListView: View {
                         HStack(spacing: 14) {
                             PlaylistMosaicCoverView(
                                 artworkKeys: pl.artworkKeys,
-                                cornerRadius: 8,
+                                cornerRadius: 9,
                                 isSmartPlaylist: pl.playlist.isSmart
                             )
-                            .frame(width: 56, height: 56)
+                            .frame(width: 58, height: 58)
+                            .shadow(color: Color.black.opacity(0.10), radius: 5, x: 0, y: 2)
 
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(pl.playlist.name)
@@ -85,6 +89,7 @@ struct PlaylistsListView: View {
                     }
                 } label: {
                     Image(systemName: "plus")
+                        .fontWeight(.semibold)
                 }
             }
         }
@@ -118,6 +123,7 @@ struct PlaylistsListView: View {
                 }
             }
             .presentationDetents([.medium])
+            .auricSheetPresentation()
         }
         .sheet(isPresented: $showCreateSmartSheet) {
             SmartPlaylistEditorSheet(appState: appState, existingPlaylist: nil)
@@ -209,6 +215,7 @@ struct SmartPlaylistEditorSheet: View {
                 }
             }
         }
+        .auricSheetPresentation()
     }
 }
 
@@ -233,11 +240,11 @@ struct PlaylistDetailView: View {
                     VStack(spacing: 16) {
                         PlaylistMosaicCoverView(
                             artworkKeys: pl.artworkKeys,
-                            cornerRadius: 12,
+                            cornerRadius: 14,
                             isSmartPlaylist: pl.playlist.isSmart
                         )
-                        .frame(width: 224, height: 224)
-                        .shadow(color: .black.opacity(0.28), radius: 18, x: 0, y: 10)
+                        .frame(width: 232, height: 232)
+                        .shadow(color: .black.opacity(0.28), radius: 20, x: 0, y: 12)
 
                         VStack(spacing: 4) {
                             Text(pl.playlist.name)
@@ -256,35 +263,16 @@ struct PlaylistDetailView: View {
                                 .foregroundStyle(.secondary)
                         }
 
-                        HStack(spacing: 14) {
-                            Button {
+                        AuricPlayShuffleBar(
+                            onPlay: {
                                 if let first = pl.tracks.first(where: { $0.isSupported }) {
-                                    Haptics.mediumImpact()
                                     appState.audioEngine.play(track: first, inQueue: pl.tracks)
                                 }
-                            } label: {
-                                Label("Play", systemImage: "play.fill")
-                                    .font(.headline)
-                                    .foregroundStyle(.white)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 12)
-                                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(AuricTheme.appleMusicRed))
-                            }
-                            .buttonStyle(ScaleTouchButtonStyle())
-
-                            Button {
-                                Haptics.mediumImpact()
+                            },
+                            onShuffle: {
                                 appState.audioEngine.playShuffled(tracks: pl.tracks)
-                            } label: {
-                                Label("Shuffle", systemImage: "shuffle")
-                                    .font(.headline)
-                                    .foregroundStyle(AuricTheme.appleMusicRed)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 12)
-                                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(AuricTheme.appleMusicRed.opacity(0.14)))
                             }
-                            .buttonStyle(ScaleTouchButtonStyle())
-                        }
+                        )
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 8)
@@ -323,6 +311,24 @@ struct PlaylistDetailView: View {
             }
         }
         .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(alignment: .top) {
+            if let key = currentPlaylist?.artworkKeys.first, !key.isEmpty {
+                ArtworkImageView(artworkKey: key, cornerRadius: 0)
+                    .frame(height: 360)
+                    .blur(radius: 72)
+                    .opacity(0.24)
+                    .mask(
+                        LinearGradient(
+                            colors: [.black, .black.opacity(0.5), .clear],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .ignoresSafeArea(edges: .top)
+                    .allowsHitTesting(false)
+            }
+        }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
@@ -334,6 +340,7 @@ struct PlaylistDetailView: View {
                             showAddTracksSheet = true
                         } label: {
                             Image(systemName: "plus")
+                                .fontWeight(.semibold)
                         }
                     }
 
@@ -361,7 +368,8 @@ struct PlaylistDetailView: View {
                             Label("Export Playlist", systemImage: "square.and.arrow.up")
                         }
                     } label: {
-                        Image(systemName: "ellipsis.circle")
+                        Image(systemName: "ellipsis")
+                            .fontWeight(.semibold)
                     }
                 }
             }
@@ -391,6 +399,7 @@ struct PlaylistDetailView: View {
                 }
             }
             .presentationDetents([.medium])
+            .auricSheetPresentation()
         }
         .sheet(isPresented: $showEditSmartSheet) {
             if let pl = currentPlaylist {
@@ -428,6 +437,7 @@ struct PlaylistDetailView: View {
                     }
                 }
             }
+            .auricSheetPresentation()
         }
     }
 }

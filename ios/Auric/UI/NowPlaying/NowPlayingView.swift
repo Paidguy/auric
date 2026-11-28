@@ -5,6 +5,7 @@ struct NowPlayingView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var dragOffset: CGFloat = 0
+    @State private var scrubPreviewTime: TimeInterval? = nil
     @State private var showAudioQualitySheet = false
     @State private var showEqualizerSheet = false
     @State private var showQueueSheet = false
@@ -18,6 +19,10 @@ struct NowPlayingView: View {
     private var currentTrackURL: URL? {
         guard let raw = track?.raw else { return nil }
         return appState.bookmarkManager.resolveTrackURL(for: raw)
+    }
+
+    private var activeDisplayTime: TimeInterval {
+        scrubPreviewTime ?? engine.currentTime
     }
 
     var body: some View {
@@ -52,7 +57,7 @@ struct NowPlayingView: View {
                     artworkSection
                         .padding(.horizontal, 28)
 
-                    Spacer(minLength: 16)
+                    Spacer(minLength: 18)
 
                     trackHeaderSection
                         .padding(.horizontal, 28)
@@ -78,6 +83,8 @@ struct NowPlayingView: View {
                     .padding(.bottom, 18)
             }
         }
+        .clipShape(RoundedRectangle(cornerRadius: dragOffset > 0 ? 40 : 0, style: .continuous))
+        .scaleEffect(dragOffset > 0 ? max(0.92, 1.0 - (dragOffset / 2800.0)) : 1.0)
         .offset(y: max(0, dragOffset))
         .simultaneousGesture(
             DragGesture(minimumDistance: 16)
@@ -132,9 +139,9 @@ struct NowPlayingView: View {
                 dismiss()
             } label: {
                 Capsule()
-                    .fill(Color.white.opacity(0.32))
-                    .frame(width: 38, height: 5)
-                    .frame(width: 68, height: 28)
+                    .fill(Color.white.opacity(0.34))
+                    .frame(width: 40, height: 5)
+                    .frame(width: 72, height: 28)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -154,10 +161,10 @@ struct NowPlayingView: View {
                                 .font(.caption2)
                         }
                     }
-                    .foregroundStyle(.white.opacity(0.82))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(Capsule().fill(.white.opacity(0.14)))
+                    .foregroundStyle(.white.opacity(0.92))
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 5)
+                    .auricGlassCapsule(clear: true)
                     .padding(.trailing, 24)
                 }
             }
@@ -176,7 +183,7 @@ struct NowPlayingView: View {
                     audioFileURL: currentTrackURL,
                     albumTitle: track?.album,
                     albumFolderPath: nil,
-                    cornerRadius: 12,
+                    cornerRadius: 14,
                     showShadow: true,
                     isPlaying: engine.isPlaying,
                     scalesWhenPaused: true
@@ -199,7 +206,7 @@ struct NowPlayingView: View {
                 Spacer(minLength: 0)
             }
         }
-        .frame(maxHeight: 344)
+        .frame(maxHeight: 348)
     }
 
     // MARK: - Lyrics Compact Header
@@ -214,6 +221,7 @@ struct NowPlayingView: View {
                 HStack(spacing: 12) {
                     ArtworkImageView(artworkKey: track?.artworkKey, cornerRadius: 8)
                         .frame(width: 48, height: 48)
+                        .shadow(color: .black.opacity(0.24), radius: 8, x: 0, y: 4)
 
                     VStack(alignment: .leading, spacing: 2) {
                         Text(track?.title ?? "Not Playing")
@@ -222,7 +230,7 @@ struct NowPlayingView: View {
                             .lineLimit(1)
                         Text(track?.artist ?? "")
                             .font(.subheadline)
-                            .foregroundStyle(.white.opacity(0.68))
+                            .foregroundStyle(.white.opacity(0.70))
                             .lineLimit(1)
                     }
                 }
@@ -235,7 +243,7 @@ struct NowPlayingView: View {
         }
     }
 
-    // MARK: - Track Header (Title, Artist, Favorite, More Menu)
+    // MARK: - Track Header (Title, Artist, Favorite & More Liquid Glass Orbs)
 
     private var trackHeaderSection: some View {
         HStack(alignment: .center, spacing: 12) {
@@ -247,28 +255,37 @@ struct NowPlayingView: View {
 
                 Text(track?.artist ?? "")
                     .font(.system(size: 18, weight: .regular))
-                    .foregroundStyle(.white.opacity(0.70))
+                    .foregroundStyle(.white.opacity(0.72))
                     .lineLimit(1)
             }
 
             Spacer(minLength: 8)
 
-            if let track {
-                Button {
-                    Haptics.lightImpact()
-                    appState.toggleFavorite(for: track)
-                } label: {
-                    Image(systemName: track.isFavorite ? "star.fill" : "star")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(track.isFavorite ? .white : .white.opacity(0.82))
-                        .frame(width: 34, height: 34)
-                        .background(Circle().fill(.white.opacity(0.14)))
-                }
-                .buttonStyle(ScaleTouchButtonStyle())
-                .accessibilityLabel(track.isFavorite ? "Undo Favorite" : "Favorite")
-            }
+            AuricGlassGroup(spacing: 10) {
+                HStack(spacing: 10) {
+                    if let track {
+                        Button {
+                            Haptics.lightImpact()
+                            appState.toggleFavorite(for: track)
+                        } label: {
+                            Image(systemName: track.isFavorite ? "star.fill" : "star")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(track.isFavorite ? .white : .white.opacity(0.88))
+                                .symbolEffect(.bounce, value: track.isFavorite)
+                                .frame(width: 36, height: 36)
+                                .auricGlassCircle(
+                                    clear: !track.isFavorite,
+                                    interactive: true,
+                                    tint: track.isFavorite ? AuricTheme.appleMusicRed.opacity(0.55) : nil
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(track.isFavorite ? "Undo Favorite" : "Favorite")
+                    }
 
-            trackActionsMenu
+                    trackActionsMenu
+                }
+            }
         }
     }
 
@@ -333,14 +350,14 @@ struct NowPlayingView: View {
         } label: {
             Image(systemName: "ellipsis")
                 .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.86))
-                .frame(width: 34, height: 34)
-                .background(Circle().fill(.white.opacity(0.14)))
+                .foregroundStyle(.white.opacity(0.92))
+                .frame(width: 36, height: 36)
+                .auricGlassCircle(clear: true, interactive: true)
         }
         .accessibilityLabel("More")
     }
 
-    // MARK: - Scrubber & Subtle Lossless Pill
+    // MARK: - Scrubber & Subtle Lossless Liquid Glass Pill
 
     private var scrubberSection: some View {
         VStack(spacing: 4) {
@@ -349,13 +366,16 @@ struct NowPlayingView: View {
                 duration: engine.duration,
                 onSeek: { targetTime in
                     engine.seek(to: targetTime)
+                },
+                onScrubbingChanged: { preview in
+                    scrubPreviewTime = preview
                 }
             )
 
             HStack {
-                Text(Formatters.formatDuration(engine.currentTime))
+                Text(Formatters.formatDuration(activeDisplayTime))
                     .font(.system(size: 11, weight: .medium).monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.58))
+                    .foregroundStyle(scrubPreviewTime != nil ? .white : .white.opacity(0.60))
 
                 Spacer()
 
@@ -371,9 +391,9 @@ struct NowPlayingView: View {
 
                 Spacer()
 
-                Text(Formatters.formatRemainingDuration(engine.currentTime, total: engine.duration))
+                Text(Formatters.formatRemainingDuration(activeDisplayTime, total: engine.duration))
                     .font(.system(size: 11, weight: .medium).monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.58))
+                    .foregroundStyle(scrubPreviewTime != nil ? .white : .white.opacity(0.60))
             }
         }
     }
@@ -389,10 +409,10 @@ struct NowPlayingView: View {
                 Image(systemName: "backward.fill")
                     .font(.system(size: 32, weight: .semibold))
                     .foregroundStyle(.white)
-                    .frame(width: 56, height: 56)
-                    .contentShape(Rectangle())
+                    .frame(width: 58, height: 58)
+                    .contentShape(Circle())
             }
-            .buttonStyle(ScaleTouchButtonStyle())
+            .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.88))
             .accessibilityLabel("Previous")
 
             Spacer()
@@ -404,10 +424,11 @@ struct NowPlayingView: View {
                 Image(systemName: engine.isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: 46, weight: .semibold))
                     .foregroundStyle(.white)
-                    .frame(width: 72, height: 72)
-                    .contentShape(Rectangle())
+                    .contentTransition(.symbolEffect(.replace))
+                    .frame(width: 74, height: 74)
+                    .contentShape(Circle())
             }
-            .buttonStyle(ScaleTouchButtonStyle())
+            .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.88))
             .accessibilityLabel(engine.isPlaying ? "Pause" : "Play")
 
             Spacer()
@@ -419,10 +440,10 @@ struct NowPlayingView: View {
                 Image(systemName: "forward.fill")
                     .font(.system(size: 32, weight: .semibold))
                     .foregroundStyle(.white)
-                    .frame(width: 56, height: 56)
-                    .contentShape(Rectangle())
+                    .frame(width: 58, height: 58)
+                    .contentShape(Circle())
             }
-            .buttonStyle(ScaleTouchButtonStyle())
+            .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.88))
             .accessibilityLabel("Next")
         }
     }
@@ -433,57 +454,62 @@ struct NowPlayingView: View {
         HStack(spacing: 12) {
             Image(systemName: "speaker.fill")
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.55))
+                .foregroundStyle(.white.opacity(0.56))
 
             SystemVolumeSlider()
                 .frame(height: 32)
 
             Image(systemName: "speaker.wave.3.fill")
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.55))
+                .foregroundStyle(.white.opacity(0.56))
         }
     }
 
-    // MARK: - Authentic 3-Icon Bottom Bar (Lyrics · AirPlay · Playing Next)
+    // MARK: - Authentic 3-Icon Liquid Glass Bottom Dock (Lyrics · AirPlay · Playing Next)
 
     private var bottomAccessoryBar: some View {
-        HStack {
-            Button {
-                Haptics.selection()
-                withAnimation(.spring(response: 0.42, dampingFraction: 0.84)) {
-                    isLyricsActive.toggle()
+        AuricGlassGroup(spacing: 18) {
+            HStack {
+                Button {
+                    Haptics.selection()
+                    withAnimation(.spring(response: 0.42, dampingFraction: 0.84)) {
+                        isLyricsActive.toggle()
+                    }
+                } label: {
+                    Image(systemName: isLyricsActive ? "quote.bubble.fill" : "quote.bubble")
+                        .font(.system(size: 19, weight: .medium))
+                        .foregroundStyle(isLyricsActive ? .white : .white.opacity(0.86))
+                        .frame(width: 46, height: 46)
+                        .auricGlassCircle(
+                            clear: !isLyricsActive,
+                            interactive: true,
+                            tint: isLyricsActive ? Color.white.opacity(0.28) : nil
+                        )
                 }
-            } label: {
-                Image(systemName: isLyricsActive ? "quote.bubble.fill" : "quote.bubble")
-                    .font(.system(size: 20, weight: .medium))
-                    .foregroundStyle(isLyricsActive ? .white : .white.opacity(0.72))
-                    .frame(width: 44, height: 44)
-                    .background(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(isLyricsActive ? Color.white.opacity(0.20) : Color.clear)
-                    )
+                .buttonStyle(.plain)
+                .accessibilityLabel("Lyrics")
+
+                Spacer()
+
+                AirPlayRoutePickerButton()
+                    .frame(width: 46, height: 46)
+                    .auricGlassCircle(clear: true, interactive: true)
+
+                Spacer()
+
+                Button {
+                    Haptics.lightImpact()
+                    showQueueSheet = true
+                } label: {
+                    Image(systemName: "list.bullet")
+                        .font(.system(size: 19, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.88))
+                        .frame(width: 46, height: 46)
+                        .auricGlassCircle(clear: true, interactive: true)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Playing Next")
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Lyrics")
-
-            Spacer()
-
-            AirPlayRoutePickerButton()
-                .frame(width: 44, height: 44)
-
-            Spacer()
-
-            Button {
-                Haptics.lightImpact()
-                showQueueSheet = true
-            } label: {
-                Image(systemName: "list.bullet")
-                    .font(.system(size: 20, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.78))
-                    .frame(width: 44, height: 44)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Playing Next")
         }
     }
 }
@@ -496,7 +522,7 @@ struct NoLyricsPlaceholderView: View {
             Spacer()
             Image(systemName: "quote.bubble")
                 .font(.system(size: 40, weight: .light))
-                .foregroundStyle(.white.opacity(0.5))
+                .foregroundStyle(.white.opacity(0.52))
 
             Text("No Lyrics Available")
                 .font(.title3.bold())
@@ -504,7 +530,7 @@ struct NoLyricsPlaceholderView: View {
 
             Text("Lyrics will appear automatically when available for this song.")
                 .font(.subheadline)
-                .foregroundStyle(.white.opacity(0.65))
+                .foregroundStyle(.white.opacity(0.68))
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 40)
             Spacer()
@@ -589,6 +615,7 @@ struct EqualizerSheetView: View {
             }
         }
         .presentationDetents([.large])
+        .auricSheetPresentation()
     }
 }
 
@@ -647,7 +674,7 @@ struct VerticalBandSlider: View {
     }
 }
 
-// MARK: - Playing Next Queue Sheet (with Apple Music Shuffle & Repeat Controls)
+// MARK: - Playing Next Queue Sheet (with Apple Music Liquid Glass Shuffle & Repeat Controls)
 
 struct NowPlayingQueueSheet: View {
     @Bindable var appState: AppState
@@ -674,37 +701,43 @@ struct NowPlayingQueueSheet: View {
                     }
                     .pickerStyle(.segmented)
 
-                    Button {
-                        Haptics.selection()
-                        engine.toggleShuffle()
-                    } label: {
-                        Image(systemName: "shuffle")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(engine.isShuffleEnabled ? .white : .primary)
-                            .frame(width: 34, height: 32)
-                            .background(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(engine.isShuffleEnabled ? AuricTheme.appleMusicRed : Color(uiColor: .tertiarySystemFill))
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Shuffle")
+                    AuricGlassGroup(spacing: 8) {
+                        HStack(spacing: 8) {
+                            Button {
+                                Haptics.selection()
+                                engine.toggleShuffle()
+                            } label: {
+                                Image(systemName: "shuffle")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(engine.isShuffleEnabled ? .white : .primary)
+                                    .frame(width: 34, height: 34)
+                                    .auricGlassCircle(
+                                        clear: false,
+                                        interactive: true,
+                                        tint: engine.isShuffleEnabled ? AuricTheme.appleMusicRed : nil
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Shuffle")
 
-                    Button {
-                        Haptics.selection()
-                        engine.cycleRepeatMode()
-                    } label: {
-                        Image(systemName: engine.repeatMode.systemImage)
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(engine.repeatMode != .off ? .white : .primary)
-                            .frame(width: 34, height: 32)
-                            .background(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(engine.repeatMode != .off ? AuricTheme.appleMusicRed : Color(uiColor: .tertiarySystemFill))
-                            )
+                            Button {
+                                Haptics.selection()
+                                engine.cycleRepeatMode()
+                            } label: {
+                                Image(systemName: engine.repeatMode.systemImage)
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(engine.repeatMode != .off ? .white : .primary)
+                                    .frame(width: 34, height: 34)
+                                    .auricGlassCircle(
+                                        clear: false,
+                                        interactive: true,
+                                        tint: engine.repeatMode != .off ? AuricTheme.appleMusicRed : nil
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Repeat")
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Repeat")
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
@@ -736,6 +769,8 @@ struct NowPlayingQueueSheet: View {
                 }
             }
         }
+        .presentationDetents([.large])
+        .auricSheetPresentation()
     }
 
     private var upNextList: some View {

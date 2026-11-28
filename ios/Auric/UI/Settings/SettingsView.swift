@@ -14,19 +14,46 @@ struct SettingsView: View {
                 // MARK: - Audio & Playback
 
                 Section {
-                    Toggle("Lossless Bit-Perfect Output", isOn: $audioEngine.bitPerfectMode)
+                    Toggle(isOn: $audioEngine.bitPerfectMode) {
+                        Label {
+                            Text("Lossless Bit-Perfect")
+                        } icon: {
+                            AuricSettingsIconBadge(systemName: "waveform", color: AuricTheme.appleMusicRed)
+                        }
+                    }
 
-                    Toggle("Sound Check", isOn: $audioEngine.replayGainEnabled)
-                        .disabled(audioEngine.bitPerfectMode)
+                    Toggle(isOn: $audioEngine.replayGainEnabled) {
+                        Label {
+                            Text("Sound Check")
+                        } icon: {
+                            AuricSettingsIconBadge(systemName: "speaker.wave.2.fill", color: .orange)
+                        }
+                    }
+                    .disabled(audioEngine.bitPerfectMode)
 
                     NavigationLink {
                         EqualizerSettingsView(appState: appState)
                     } label: {
-                        LabeledContent("Equalizer", value: (!audioEngine.bitPerfectMode && audioEngine.eqEnabled) ? audioEngine.eqPreset.rawValue : "Off")
+                        LabeledContent {
+                            Text((!audioEngine.bitPerfectMode && audioEngine.eqEnabled) ? audioEngine.eqPreset.rawValue : "Off")
+                                .foregroundStyle(.secondary)
+                        } label: {
+                            Label {
+                                Text("Equalizer")
+                            } icon: {
+                                AuricSettingsIconBadge(systemName: "slider.vertical.3", color: .blue)
+                            }
+                        }
                     }
 
-                    Toggle("Crossfade", isOn: $audioEngine.crossfadeEnabled)
-                        .disabled(audioEngine.bitPerfectMode)
+                    Toggle(isOn: $audioEngine.crossfadeEnabled) {
+                        Label {
+                            Text("Crossfade")
+                        } icon: {
+                            AuricSettingsIconBadge(systemName: "shuffle", color: .purple)
+                        }
+                    }
+                    .disabled(audioEngine.bitPerfectMode)
 
                     if !audioEngine.bitPerfectMode && audioEngine.crossfadeEnabled {
                         VStack(alignment: .leading, spacing: 6) {
@@ -35,12 +62,19 @@ struct SettingsView: View {
                                 Spacer()
                                 Text("\(Int(audioEngine.crossfadeSeconds)) s")
                                     .foregroundStyle(.secondary)
+                                    .monospacedDigit()
                             }
                             Slider(value: $audioEngine.crossfadeSeconds, in: 1 ... 12, step: 1)
                         }
                     }
 
-                    Toggle("Gapless Playback", isOn: $audioEngine.gaplessEnabled)
+                    Toggle(isOn: $audioEngine.gaplessEnabled) {
+                        Label {
+                            Text("Gapless Playback")
+                        } icon: {
+                            AuricSettingsIconBadge(systemName: "infinity", color: .teal)
+                        }
+                    }
                 } header: {
                     Text("Audio")
                 } footer: {
@@ -53,7 +87,16 @@ struct SettingsView: View {
                     NavigationLink {
                         MusicFoldersSettingsView(appState: appState, showFolderPicker: $showFolderPicker)
                     } label: {
-                        LabeledContent("Music Folders", value: "\(appState.folders.count)")
+                        LabeledContent {
+                            Text("\(appState.folders.count)")
+                                .foregroundStyle(.secondary)
+                        } label: {
+                            Label {
+                                Text("Music Folders")
+                            } icon: {
+                                AuricSettingsIconBadge(systemName: "folder.fill", color: .green)
+                            }
+                        }
                     }
 
                     Button {
@@ -61,7 +104,12 @@ struct SettingsView: View {
                         appState.rescanAllFolders()
                     } label: {
                         HStack {
-                            Text("Rescan Library")
+                            Label {
+                                Text("Rescan Library")
+                                    .foregroundStyle(.primary)
+                            } icon: {
+                                AuricSettingsIconBadge(systemName: "arrow.clockwise", color: .indigo)
+                            }
                             Spacer()
                             if appState.scanProgress.isScanning {
                                 ProgressView()
@@ -78,16 +126,32 @@ struct SettingsView: View {
                             Haptics.success()
                         }
                     } label: {
-                        LabeledContent("Clear Cache", value: Formatters.formatFileSize(cacheSizeBytes))
+                        LabeledContent {
+                            Text(Formatters.formatFileSize(cacheSizeBytes))
+                                .foregroundStyle(.secondary)
+                        } label: {
+                            Label {
+                                Text("Clear Cache")
+                                    .foregroundStyle(.primary)
+                            } icon: {
+                                AuricSettingsIconBadge(systemName: "internaldrive.fill", color: .gray)
+                            }
+                        }
                     }
                 }
 
                 // MARK: - Appearance
 
                 Section("Appearance") {
-                    Picker("Appearance", selection: $appState.appearanceMode) {
+                    Picker(selection: $appState.appearanceMode) {
                         ForEach(AppAppearanceMode.allCases) { mode in
                             Text(mode.displayName).tag(mode)
+                        }
+                    } label: {
+                        Label {
+                            Text("Appearance")
+                        } icon: {
+                            AuricSettingsIconBadge(systemName: "circle.lefthalf.filled", color: .pink)
                         }
                     }
                 }
@@ -95,7 +159,16 @@ struct SettingsView: View {
                 // MARK: - About
 
                 Section("About") {
-                    LabeledContent("Version", value: "1.0.0")
+                    LabeledContent {
+                        Text("1.0.0")
+                            .foregroundStyle(.secondary)
+                    } label: {
+                        Label {
+                            Text("Version")
+                        } icon: {
+                            AuricSettingsIconBadge(systemName: "music.note", color: AuricTheme.appleMusicRed)
+                        }
+                    }
 
                     Button("Reset Settings", role: .destructive) {
                         showResetConfirmation = true
@@ -134,7 +207,7 @@ struct EqualizerSettingsView: View {
         Form {
             if engine.bitPerfectMode {
                 Section {
-                    Text("Turn off Lossless Bit-Perfect Output to enable the Equalizer.")
+                    Text("Turn off Lossless Bit-Perfect to enable the Equalizer.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }

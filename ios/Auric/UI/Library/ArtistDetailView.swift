@@ -11,20 +11,20 @@ struct ArtistDetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
                 headerSection
-                    .padding(.horizontal, 20)
 
                 if !artistTracks.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Top Songs")
-                            .font(.title2.bold())
+                        AuricSectionHeader("Top Songs")
                             .padding(.horizontal, 20)
 
                         VStack(spacing: 0) {
-                            ForEach(artistTracks.prefix(6)) { track in
+                            ForEach(Array(artistTracks.prefix(6).enumerated()), id: \.element.id) { idx, track in
                                 TrackRowView(track: track, appState: appState, queueContext: artistTracks)
                                     .padding(.horizontal, 20)
-                                Divider()
-                                    .padding(.leading, 80)
+                                if idx + 1 < min(6, artistTracks.count) {
+                                    Divider()
+                                        .padding(.leading, 80)
+                                }
                             }
                         }
                     }
@@ -32,8 +32,7 @@ struct ArtistDetailView: View {
 
                 if !artistAlbums.isEmpty {
                     VStack(alignment: .leading, spacing: 14) {
-                        Text("Albums")
-                            .font(.title2.bold())
+                        AuricSectionHeader("Albums")
                             .padding(.horizontal, 20)
 
                         ScrollView(.horizontal, showsIndicators: false) {
@@ -43,8 +42,9 @@ struct ArtistDetailView: View {
                                         AlbumDetailView(album: album, appState: appState)
                                     } label: {
                                         VStack(alignment: .leading, spacing: 6) {
-                                            ArtworkImageView(artworkKey: album.artworkKey, cornerRadius: 10)
-                                                .frame(width: 156, height: 156)
+                                            ArtworkImageView(artworkKey: album.artworkKey, cornerRadius: 12)
+                                                .frame(width: 158, height: 158)
+                                                .shadow(color: Color.black.opacity(0.10), radius: 8, x: 0, y: 4)
                                             Text(album.title)
                                                 .font(.subheadline.weight(.medium))
                                                 .foregroundStyle(.primary)
@@ -55,18 +55,36 @@ struct ArtistDetailView: View {
                                                     .foregroundStyle(.secondary)
                                             }
                                         }
-                                        .frame(width: 156, alignment: .leading)
+                                        .frame(width: 158, alignment: .leading)
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.97))
                                 }
                             }
+                            .scrollTargetLayout()
                             .padding(.horizontal, 20)
                         }
+                        .scrollTargetBehavior(.viewAligned)
                     }
                 }
             }
-            .padding(.top, 12)
-            .padding(.bottom, 110)
+            .auricTabBottomClearance()
+        }
+        .background(alignment: .top) {
+            if let key = artist.representativeArtworkKey, !key.isEmpty {
+                ArtworkImageView(artworkKey: key, cornerRadius: 0)
+                    .frame(height: 360)
+                    .blur(radius: 70)
+                    .opacity(0.28)
+                    .mask(
+                        LinearGradient(
+                            colors: [.black, .black.opacity(0.55), .clear],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .ignoresSafeArea(edges: .top)
+                    .allowsHitTesting(false)
+            }
         }
         .navigationBarTitleDisplayMode(.inline)
         .task {
@@ -80,51 +98,35 @@ struct ArtistDetailView: View {
         VStack(spacing: 16) {
             ArtworkImageView(
                 artworkKey: artist.representativeArtworkKey,
-                cornerRadius: 68,
+                cornerRadius: 76,
                 fullResolution: true,
                 showShadow: true
             )
-            .frame(width: 136, height: 136)
+            .frame(width: 152, height: 152)
+            .padding(.top, 14)
 
             VStack(spacing: 4) {
                 Text(artist.name)
                     .font(.title.bold())
                     .multilineTextAlignment(.center)
+                    .padding(.horizontal, 24)
 
                 Text("\(artist.albumCount) albums · \(artist.trackCount) songs")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
 
-            HStack(spacing: 14) {
-                Button {
+            AuricPlayShuffleBar(
+                onPlay: {
                     if let first = artistTracks.first(where: { $0.isSupported }) {
-                        Haptics.mediumImpact()
                         appState.audioEngine.play(track: first, inQueue: artistTracks)
                     }
-                } label: {
-                    Label("Play", systemImage: "play.fill")
-                        .font(.headline)
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
-                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(AuricTheme.appleMusicRed))
-                }
-                .buttonStyle(ScaleTouchButtonStyle())
-
-                Button {
-                    Haptics.mediumImpact()
+                },
+                onShuffle: {
                     appState.audioEngine.playShuffled(tracks: artistTracks)
-                } label: {
-                    Label("Shuffle", systemImage: "shuffle")
-                        .font(.headline)
-                        .foregroundStyle(AuricTheme.appleMusicRed)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
-                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(AuricTheme.appleMusicRed.opacity(0.14)))
                 }
-                .buttonStyle(ScaleTouchButtonStyle())
-            }
+            )
+            .padding(.horizontal, 20)
         }
         .frame(maxWidth: .infinity)
     }

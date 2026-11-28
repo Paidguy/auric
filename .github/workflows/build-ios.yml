@@ -19,16 +19,30 @@ concurrency:
 jobs:
   build-ios:
     name: Build Unsigned iOS IPA
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Print Xcode version & SDKs
+      - name: Select Xcode 26/27 SDK (Enables Native iOS 26/27 Liquid Glass)
         run: |
+          LATEST_XCODE="$(ls -d /Applications/Xcode_27*.app /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -n "$LATEST_XCODE" ] && [ -d "$LATEST_XCODE" ]; then
+            echo "Selecting $LATEST_XCODE"
+            sudo xcode-select -s "$LATEST_XCODE/Contents/Developer"
+          else
+            echo "Using default Xcode: $(xcode-select -p)"
+          fi
           xcodebuild -version
           xcodebuild -showsdks
           swift --version
+          SDK_VER="$(xcrun --sdk iphoneos --show-sdk-version)"
+          echo "Active iphoneos SDK: $SDK_VER"
+          SDK_MAJOR="${SDK_VER%%.*}"
+          if [ "${SDK_MAJOR:-0}" -lt 26 ]; then
+            echo "::error::Expected iOS 26+ SDK for native Liquid Glass dock, got $SDK_VER"
+            exit 1
+          fi
 
       - name: Ensure AppIcon PNG & Run Pre-Build Verification
         run: |

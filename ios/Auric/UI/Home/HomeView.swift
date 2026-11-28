@@ -27,9 +27,9 @@ struct HomeView: View {
     private var recentlyPlayedItems: [EffectiveTrack] {
         let played = appState.recentlyPlayedTracks.filter { $0.isSupported }
         if !played.isEmpty {
-            return Array(played.prefix(10))
+            return Array(played.prefix(12))
         }
-        return Array(appState.recentlyAddedTracks.filter { $0.isSupported }.prefix(10))
+        return Array(appState.recentlyAddedTracks.filter { $0.isSupported }.prefix(12))
     }
 
     private var madeForYouMixes: [DailyMixModel] {
@@ -69,7 +69,7 @@ struct HomeView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 30) {
+                VStack(alignment: .leading, spacing: 32) {
                     if appState.scanProgress.isScanning {
                         scanBanner
                             .padding(.horizontal, 20)
@@ -101,13 +101,14 @@ struct HomeView: View {
                         }
                     }
                 }
-                .padding(.top, 8)
-                .padding(.bottom, 110)
+                .padding(.top, 6)
+                .auricTabBottomClearance()
             }
             .navigationTitle("Home")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
+                        Haptics.lightImpact()
                         showFolderPicker = true
                     } label: {
                         Image(systemName: "plus")
@@ -141,14 +142,22 @@ struct HomeView: View {
             Spacer()
         }
         .padding(14)
-        .auricGlassCard(cornerRadius: 14)
+        .auricGlassCard(cornerRadius: 18)
     }
 
     private var emptyLibraryCallout: some View {
         VStack(spacing: 18) {
-            Image(systemName: "music.note.house.fill")
-                .font(.system(size: 52, weight: .regular))
-                .foregroundStyle(AuricTheme.appleMusicRed)
+            ZStack {
+                Circle()
+                    .fill(AuricTheme.appleMusicRed.opacity(0.14))
+                    .frame(width: 96, height: 96)
+                    .auricGlassCircle(clear: false, interactive: false)
+
+                Image(systemName: "music.note.house.fill")
+                    .font(.system(size: 40, weight: .semibold))
+                    .foregroundStyle(AuricTheme.appleMusicRed)
+            }
+            .padding(.bottom, 4)
 
             Text("Your Music Library")
                 .font(.title2.bold())
@@ -163,99 +172,55 @@ struct HomeView: View {
                 Haptics.lightImpact()
                 showFolderPicker = true
             } label: {
-                Text("Add Music Folder")
-                    .font(.headline)
+                Label("Add Music Folder", systemImage: "folder.badge.plus")
+                    .font(.headline.weight(.semibold))
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 28)
-                    .padding(.vertical, 13)
-                    .background(Capsule().fill(AuricTheme.appleMusicRed))
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 6)
             }
-            .buttonStyle(ScaleTouchButtonStyle())
-            .padding(.top, 4)
+            .auricPrimaryGlassButton()
+            .padding(.top, 6)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 48)
+        .padding(.vertical, 56)
         .padding(.horizontal, 20)
     }
 
-    // MARK: - Top Picks (Large Editorial Artwork Showcase)
+    // MARK: - Top Picks for You (Apple Music Editorial Cards + Liquid Glass Play Orb)
 
     private var topPicksSection: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text("Top Picks for You")
-                    .font(.title2.bold())
-                Spacer()
-                NavigationLink {
-                    RecentlyAddedBrowserView(appState: appState)
-                } label: {
-                    Text("See All")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(AuricTheme.appleMusicRed)
-                }
+            AuricSectionHeader("Top Picks for You") {
+                RecentlyAddedBrowserView(appState: appState)
             }
             .padding(.horizontal, 20)
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 16) {
                     ForEach(appState.recentlyAddedAlbums.prefix(10)) { album in
-                        NavigationLink {
-                            AlbumDetailView(album: album, appState: appState)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text(album.genre?.uppercased() ?? "ALBUM")
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-
-                                ArtworkImageView(
-                                    artworkKey: album.artworkKey,
-                                    cornerRadius: 12,
-                                    fullResolution: false
-                                )
-                                .frame(width: 224, height: 224)
-
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(album.title)
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(.primary)
-                                        .lineLimit(1)
-
-                                    Text(album.albumArtist)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                }
-                            }
-                            .frame(width: 224, alignment: .leading)
-                        }
-                        .buttonStyle(.plain)
+                        HomeTopPickCard(album: album, appState: appState)
                     }
                 }
+                .scrollTargetLayout()
                 .padding(.horizontal, 20)
             }
+            .scrollTargetBehavior(.viewAligned)
         }
     }
 
-    // MARK: - Recently Played (Square Artwork Carousel)
+    // MARK: - Recently Played
 
     private var recentlyPlayedSection: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text(appState.recentlyPlayedTracks.isEmpty ? "Jump Back In" : "Recently Played")
-                    .font(.title2.bold())
-                Spacer()
-                if !appState.recentlyPlayedTracks.isEmpty {
-                    NavigationLink {
-                        RecentlyPlayedBrowserView(appState: appState)
-                    } label: {
-                        Text("See All")
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(AuricTheme.appleMusicRed)
-                    }
+            if !appState.recentlyPlayedTracks.isEmpty {
+                AuricSectionHeader("Recently Played") {
+                    RecentlyPlayedBrowserView(appState: appState)
                 }
+                .padding(.horizontal, 20)
+            } else {
+                AuricSectionHeader("Jump Back In")
+                    .padding(.horizontal, 20)
             }
-            .padding(.horizontal, 20)
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 14) {
@@ -265,8 +230,9 @@ struct HomeView: View {
                             appState.audioEngine.play(track: track, inQueue: recentlyPlayedItems)
                         } label: {
                             VStack(alignment: .leading, spacing: 6) {
-                                ArtworkImageView(artworkKey: track.artworkKey, cornerRadius: 10)
-                                    .frame(width: 152, height: 152)
+                                ArtworkImageView(artworkKey: track.artworkKey, cornerRadius: 12)
+                                    .frame(width: 156, height: 156)
+                                    .shadow(color: Color.black.opacity(0.10), radius: 8, x: 0, y: 4)
 
                                 Text(track.title)
                                     .font(.subheadline.weight(.medium))
@@ -278,13 +244,35 @@ struct HomeView: View {
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
                             }
-                            .frame(width: 152, alignment: .leading)
+                            .frame(width: 156, alignment: .leading)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.97))
+                        .contextMenu {
+                            Button {
+                                appState.audioEngine.playNext(track)
+                            } label: {
+                                Label("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward")
+                            }
+                            Button {
+                                appState.audioEngine.addToQueue(track)
+                            } label: {
+                                Label("Play Last", systemImage: "text.line.last.and.arrowtriangle.forward")
+                            }
+                            Button {
+                                appState.toggleFavorite(for: track)
+                            } label: {
+                                Label(
+                                    track.isFavorite ? "Undo Favorite" : "Favorite",
+                                    systemImage: track.isFavorite ? "star.slash" : "star"
+                                )
+                            }
+                        }
                     }
                 }
+                .scrollTargetLayout()
                 .padding(.horizontal, 20)
             }
+            .scrollTargetBehavior(.viewAligned)
         }
     }
 
@@ -292,8 +280,7 @@ struct HomeView: View {
 
     private var madeForYouSection: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Made for You")
-                .font(.title2.bold())
+            AuricSectionHeader("Made for You")
                 .padding(.horizontal, 20)
 
             ScrollView(.horizontal, showsIndicators: false) {
@@ -306,8 +293,18 @@ struct HomeView: View {
                             }
                         } label: {
                             VStack(alignment: .leading, spacing: 6) {
-                                PlaylistMosaicCoverView(artworkKeys: mix.artworkKeys, cornerRadius: 12)
-                                    .frame(width: 164, height: 164)
+                                ZStack(alignment: .bottomTrailing) {
+                                    PlaylistMosaicCoverView(artworkKeys: mix.artworkKeys, cornerRadius: 14)
+                                        .frame(width: 168, height: 168)
+                                        .shadow(color: Color.black.opacity(0.12), radius: 10, x: 0, y: 5)
+
+                                    Image(systemName: "play.fill")
+                                        .font(.system(size: 12, weight: .bold))
+                                        .foregroundStyle(.white)
+                                        .frame(width: 32, height: 32)
+                                        .auricGlassCircle(clear: true, interactive: false)
+                                        .padding(10)
+                                }
 
                                 Text(mix.title)
                                     .font(.subheadline.weight(.semibold))
@@ -319,40 +316,35 @@ struct HomeView: View {
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
                             }
-                            .frame(width: 164, alignment: .leading)
+                            .frame(width: 168, alignment: .leading)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.97))
                     }
                 }
+                .scrollTargetLayout()
                 .padding(.horizontal, 20)
             }
+            .scrollTargetBehavior(.viewAligned)
         }
     }
 
     // MARK: - Favorites
 
     private var favoritesSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("Favorites")
-                    .font(.title2.bold())
-                Spacer()
-                NavigationLink {
-                    FavoritesBrowserView(appState: appState)
-                } label: {
-                    Text("See All")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(AuricTheme.appleMusicRed)
-                }
+        VStack(alignment: .leading, spacing: 10) {
+            AuricSectionHeader("Favorites") {
+                FavoritesBrowserView(appState: appState)
             }
             .padding(.horizontal, 20)
 
             VStack(spacing: 0) {
-                ForEach(appState.favoriteTracks.prefix(5)) { track in
+                ForEach(Array(appState.favoriteTracks.prefix(5).enumerated()), id: \.element.id) { idx, track in
                     TrackRowView(track: track, appState: appState, queueContext: appState.favoriteTracks)
                         .padding(.horizontal, 20)
-                    Divider()
-                        .padding(.leading, 80)
+                    if idx + 1 < min(5, appState.favoriteTracks.count) {
+                        Divider()
+                            .padding(.leading, 80)
+                    }
                 }
             }
         }
@@ -362,17 +354,8 @@ struct HomeView: View {
 
     private var artistsSection: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text("Artists")
-                    .font(.title2.bold())
-                Spacer()
-                NavigationLink {
-                    ArtistsBrowserView(appState: appState)
-                } label: {
-                    Text("See All")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(AuricTheme.appleMusicRed)
-                }
+            AuricSectionHeader("Artists") {
+                ArtistsBrowserView(appState: appState)
             }
             .padding(.horizontal, 20)
 
@@ -383,21 +366,153 @@ struct HomeView: View {
                             ArtistDetailView(artist: artist, appState: appState)
                         } label: {
                             VStack(spacing: 8) {
-                                ArtworkImageView(artworkKey: artist.representativeArtworkKey, cornerRadius: 52)
-                                    .frame(width: 104, height: 104)
+                                ArtworkImageView(artworkKey: artist.representativeArtworkKey, cornerRadius: 53)
+                                    .frame(width: 106, height: 106)
+                                    .shadow(color: Color.black.opacity(0.12), radius: 8, x: 0, y: 4)
 
                                 Text(artist.name)
                                     .font(.caption.weight(.medium))
                                     .foregroundStyle(.primary)
                                     .lineLimit(1)
-                                    .frame(width: 104)
+                                    .frame(width: 106)
                             }
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.96))
                     }
                 }
+                .scrollTargetLayout()
                 .padding(.horizontal, 20)
             }
+            .scrollTargetBehavior(.viewAligned)
+        }
+    }
+}
+
+// MARK: - Editorial Apple Music Top Pick Card with Frosted Plate & Floating Liquid Glass Play Orb
+
+struct HomeTopPickCard: View {
+    let album: AlbumRecord
+    @Bindable var appState: AppState
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(eyebrowLabel)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+
+            ZStack(alignment: .bottomTrailing) {
+                NavigationLink {
+                    AlbumDetailView(album: album, appState: appState)
+                } label: {
+                    ZStack(alignment: .bottomLeading) {
+                        ArtworkImageView(
+                            artworkKey: album.artworkKey,
+                            cornerRadius: 18,
+                            fullResolution: false
+                        )
+                        .frame(width: 252, height: 318)
+
+                        // Soft bottom legibility plate (translucent frosted fade, Apple Music style)
+                        VStack(spacing: 0) {
+                            Spacer()
+                            LinearGradient(
+                                colors: [
+                                    Color.black.opacity(0.0),
+                                    Color.black.opacity(0.32),
+                                    Color.black.opacity(0.72)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                            .frame(height: 136)
+                        }
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(album.title)
+                                .font(.headline.bold())
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+
+                            Text(album.albumArtist)
+                                .font(.subheadline)
+                                .foregroundStyle(.white.opacity(0.84))
+                                .lineLimit(1)
+
+                            if let year = album.year {
+                                Text(String(year))
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundStyle(.white.opacity(0.68))
+                                    .padding(.top, 1)
+                            }
+                        }
+                        .padding(.leading, 16)
+                        .padding(.trailing, 62)
+                        .padding(.bottom, 16)
+                    }
+                    .frame(width: 252, height: 318)
+                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .strokeBorder(
+                                LinearGradient(
+                                    colors: [Color.white.opacity(0.24), Color.white.opacity(0.04)],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                ),
+                                lineWidth: 0.6
+                            )
+                    )
+                    .shadow(color: Color.black.opacity(0.18), radius: 14, x: 0, y: 8)
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    playAlbum(shuffled: false)
+                } label: {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 40, height: 40)
+                        .auricGlassCircle(clear: true, interactive: true)
+                }
+                .buttonStyle(.plain)
+                .padding(14)
+                .accessibilityLabel("Play \(album.title)")
+            }
+            .contextMenu {
+                Button {
+                    playAlbum(shuffled: false)
+                } label: {
+                    Label("Play", systemImage: "play.fill")
+                }
+                Button {
+                    playAlbum(shuffled: true)
+                } label: {
+                    Label("Shuffle", systemImage: "shuffle")
+                }
+            }
+        }
+        .frame(width: 252, alignment: .leading)
+    }
+
+    private var eyebrowLabel: String {
+        if let genre = album.genre?.trimmingCharacters(in: .whitespacesAndNewlines), !genre.isEmpty {
+            return genre.uppercased()
+        }
+        if album.isHiRes { return "HI-RES LOSSLESS" }
+        if album.isLossless { return "LOSSLESS" }
+        return "RECENTLY ADDED"
+    }
+
+    private func playAlbum(shuffled: Bool) {
+        guard let albumId = album.id,
+              let tracks = try? AppDatabase.shared.fetchTracks(forAlbumId: albumId) else { return }
+        Haptics.mediumImpact()
+        if shuffled {
+            appState.audioEngine.playShuffled(tracks: tracks)
+        } else if let first = tracks.first(where: { $0.isSupported }) {
+            appState.audioEngine.play(track: first, inQueue: tracks)
         }
     }
 }
