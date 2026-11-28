@@ -320,7 +320,7 @@ struct NowPlayingView: View {
             }
     }
 
-    // MARK: - Mode 1: Immersive Full-Bleed Apple Music Artwork Layout
+    // MARK: - Mode 1: Primary Artwork Layout (Supports Immersive Full-Bleed, Floating Studio Card & Minimal Framed Styles)
 
     private func immersiveArtworkPrimaryLayout(
         track: EffectiveTrack,
@@ -330,25 +330,89 @@ struct NowPlayingView: View {
         safeBottom: CGFloat,
         heroHeight: CGFloat
     ) -> some View {
-        ZStack(alignment: .top) {
-            // 1. Expansive Edge-to-Edge Hero Artwork with Optical Bottom Depth-of-Field Blur Dissolve
-            AppleMusicImmersiveHeroArtworkView(
-                artworkKey: track.artworkKey,
-                audioFileURL: appState.bookmarkManager.resolveTrackURL(for: track.raw),
-                albumTitle: track.album,
-                albumFolderPath: appState.albums.first(where: { $0.id == track.raw.albumId })?.folderPath,
-                palette: palette,
-                isPlaying: engine.isPlaying,
-                containerWidth: screenWidth,
-                heroHeight: heroHeight
-            )
-            .matchedGeometryEffect(id: heroArtworkID, in: artworkMorphNamespace)
-            .frame(width: screenWidth, height: heroHeight)
-            .offset(x: artworkSwipeOffset)
-            .contentShape(Rectangle())
-            .gesture(axisLockedArtworkCanvasGesture)
+        let resolvedURL = appState.bookmarkManager.resolveTrackURL(for: track.raw)
+        let folderPath = appState.albums.first(where: { $0.id == track.raw.albumId })?.folderPath
 
-            // 2. Floating Top Grabber Pill over the Full-Bleed Artwork
+        return ZStack(alignment: .top) {
+            // 1. Selected Cover Style Presentation
+            switch appState.nowPlayingCoverStyle {
+            case .immersiveHero:
+                AppleMusicImmersiveHeroArtworkView(
+                    artworkKey: track.artworkKey,
+                    audioFileURL: resolvedURL,
+                    albumTitle: track.album,
+                    albumFolderPath: folderPath,
+                    palette: palette,
+                    isPlaying: engine.isPlaying,
+                    containerWidth: screenWidth,
+                    heroHeight: heroHeight
+                )
+                .matchedGeometryEffect(id: heroArtworkID, in: artworkMorphNamespace)
+                .frame(width: screenWidth, height: heroHeight)
+                .offset(x: artworkSwipeOffset)
+                .contentShape(Rectangle())
+                .gesture(axisLockedArtworkCanvasGesture)
+
+            case .floatingCard:
+                let floatingSize = max(210, min(screenWidth - 56, heroHeight - safeTop - 30))
+                VStack(spacing: 0) {
+                    Spacer(minLength: safeTop + 26)
+                    MotionArtworkView(
+                        artworkKey: track.artworkKey,
+                        audioFileURL: resolvedURL,
+                        albumTitle: track.album,
+                        albumFolderPath: folderPath,
+                        cornerRadius: 16,
+                        showShadow: true,
+                        ambientShadowColor: palette.primary,
+                        isPlaying: engine.isPlaying,
+                        scalesWhenPaused: true
+                    )
+                    .matchedGeometryEffect(id: heroArtworkID, in: artworkMorphNamespace)
+                    .frame(width: floatingSize, height: floatingSize)
+                    Spacer(minLength: 12)
+                }
+                .frame(width: screenWidth, height: heroHeight)
+                .offset(x: artworkSwipeOffset)
+                .contentShape(Rectangle())
+                .gesture(axisLockedArtworkCanvasGesture)
+
+            case .compactFramed:
+                let framedSize = max(188, min(screenWidth - 92, heroHeight - safeTop - 52))
+                VStack(spacing: 0) {
+                    Spacer(minLength: safeTop + 32)
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 24, style: .continuous)
+                            .fill(Color.white.opacity(0.09))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                                    .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.8)
+                            )
+                            .frame(width: framedSize + 20, height: framedSize + 20)
+                            .shadow(color: Color.black.opacity(0.32), radius: 22, x: 0, y: 12)
+
+                        MotionArtworkView(
+                            artworkKey: track.artworkKey,
+                            audioFileURL: resolvedURL,
+                            albumTitle: track.album,
+                            albumFolderPath: folderPath,
+                            cornerRadius: 16,
+                            showShadow: false,
+                            isPlaying: engine.isPlaying,
+                            scalesWhenPaused: false
+                        )
+                        .matchedGeometryEffect(id: heroArtworkID, in: artworkMorphNamespace)
+                        .frame(width: framedSize, height: framedSize)
+                    }
+                    Spacer(minLength: 16)
+                }
+                .frame(width: screenWidth, height: heroHeight)
+                .offset(x: artworkSwipeOffset)
+                .contentShape(Rectangle())
+                .gesture(axisLockedArtworkCanvasGesture)
+            }
+
+            // 2. Floating Top Grabber Pill
             grabberBar
                 .padding(.top, safeTop + 2)
 
@@ -848,6 +912,26 @@ struct NowPlayingView: View {
                             systemImage: "moon.zzz"
                         )
                     }
+
+                    Menu {
+                        ForEach(NowPlayingCoverStyle.allCases) { style in
+                            Button {
+                                Haptics.selection()
+                                withAnimation(.spring(response: 0.38, dampingFraction: 0.84)) {
+                                    appState.nowPlayingCoverStyle = style
+                                }
+                            } label: {
+                                HStack {
+                                    Label(style.displayName, systemImage: style.systemImage)
+                                    if appState.nowPlayingCoverStyle == style {
+                                        Image(systemName: "checkmark")
+                                    }
+                                }
+                            }
+                        }
+                    } label: {
+                        Label("Cover Style", systemImage: appState.nowPlayingCoverStyle.systemImage)
+                    }
                 }
 
                 Section {
@@ -938,7 +1022,7 @@ struct NowPlayingView: View {
                             .background(Color.white.opacity(0.14), in: Capsule())
                         }
                         .buttonStyle(.plain)
-                    } else if track.isLossless || track.isHiRes {
+                    } else if appState.showQualityBadgeInNowPlaying && (track.isLossless || track.isHiRes) {
                         Button {
                             Haptics.lightImpact()
                             showQualitySheet = true

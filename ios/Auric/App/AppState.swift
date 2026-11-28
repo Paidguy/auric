@@ -138,6 +138,139 @@ enum LibrarySection: String, CaseIterable, Identifiable, Codable, Sendable {
     ]
 }
 
+// MARK: - Now Playing Cover Style
+
+enum NowPlayingCoverStyle: String, CaseIterable, Identifiable, Codable, Sendable {
+    case immersiveHero = "immersiveHero"
+    case floatingCard = "floatingCard"
+    case compactFramed = "compactFramed"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .immersiveHero: return "Immersive Full-Bleed"
+        case .floatingCard: return "Floating Studio Card"
+        case .compactFramed: return "Minimal Framed"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .immersiveHero:
+            return "Apple Music edge-to-edge hero artwork with progressive optical blur"
+        case .floatingCard:
+            return "Classic floating square album cover with dynamic playback shadow"
+        case .compactFramed:
+            return "Centered glass-framed cover with extra breathing room for controls"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .immersiveHero: return "rectangle.portrait.topthird.inset.filled"
+        case .floatingCard: return "square.fill"
+        case .compactFramed: return "square.inset.filled"
+        }
+    }
+}
+
+// MARK: - Sorting Models Across Songs, Albums, Artists & Playlists
+
+enum ArtistSortOrder: String, CaseIterable, Identifiable, Codable, Sendable {
+    case name = "Artist Name"
+    case trackCount = "Number of Songs"
+    case dateAdded = "Recently Added"
+
+    var id: String { rawValue }
+
+    var defaultAscending: Bool {
+        switch self {
+        case .name: return true
+        case .trackCount, .dateAdded: return false
+        }
+    }
+
+    func directionLabel(ascending: Bool) -> String {
+        switch self {
+        case .name:
+            return ascending ? "A–Z" : "Z–A"
+        case .trackCount:
+            return ascending ? "Fewest Songs" : "Most Songs"
+        case .dateAdded:
+            return ascending ? "Oldest First" : "Newest First"
+        }
+    }
+}
+
+enum PlaylistListSortOrder: String, CaseIterable, Identifiable, Codable, Sendable {
+    case customOrder = "Custom Order"
+    case name = "Playlist Name"
+    case dateCreated = "Date Created"
+    case recentlyUpdated = "Recently Updated"
+
+    var id: String { rawValue }
+
+    var defaultAscending: Bool {
+        switch self {
+        case .customOrder, .name: return true
+        case .dateCreated, .recentlyUpdated: return false
+        }
+    }
+
+    func directionLabel(ascending: Bool) -> String {
+        switch self {
+        case .customOrder:
+            return ascending ? "Manual Order" : "Reverse Manual"
+        case .name:
+            return ascending ? "A–Z" : "Z–A"
+        case .dateCreated, .recentlyUpdated:
+            return ascending ? "Oldest First" : "Newest First"
+        }
+    }
+}
+
+enum PlaylistTrackSortOrder: String, CaseIterable, Identifiable, Codable, Sendable {
+    case customOrder = "Custom Order"
+    case title = "Title"
+    case artist = "Artist"
+    case album = "Album"
+    case duration = "Duration"
+    case dateAdded = "Date Added"
+    case trackNumber = "Track Number"
+
+    var id: String { rawValue }
+
+    var defaultAscending: Bool {
+        switch self {
+        case .customOrder, .title, .artist, .album, .trackNumber:
+            return true
+        case .duration, .dateAdded:
+            return false
+        }
+    }
+
+    func directionLabel(ascending: Bool) -> String {
+        switch self {
+        case .customOrder:
+            return ascending ? "Manual Order" : "Reverse Manual"
+        case .title, .artist, .album:
+            return ascending ? "A–Z" : "Z–A"
+        case .duration:
+            return ascending ? "Shortest First" : "Longest First"
+        case .dateAdded:
+            return ascending ? "Oldest First" : "Newest First"
+        case .trackNumber:
+            return ascending ? "1 → 99" : "99 → 1"
+        }
+    }
+}
+
+struct PlaylistSortPreference: Codable, Equatable, Sendable {
+    var order: PlaylistTrackSortOrder = .customOrder
+    var ascending: Bool = true
+}
+
 @Observable
 @MainActor
 final class AppState {
@@ -166,8 +299,24 @@ final class AppState {
         didSet { UserDefaults.standard.set(appearanceMode.rawValue, forKey: "auric.appearanceMode") }
     }
 
+    var hapticsEnabled: Bool = true {
+        didSet { Haptics.isEnabled = hapticsEnabled }
+    }
+
+    var nowPlayingCoverStyle: NowPlayingCoverStyle = .immersiveHero {
+        didSet { UserDefaults.standard.set(nowPlayingCoverStyle.rawValue, forKey: "auric.nowPlayingCoverStyle") }
+    }
+
     var animatedArtworkEnabled: Bool = true {
         didSet { UserDefaults.standard.set(animatedArtworkEnabled, forKey: "auric.animatedArtworkEnabled") }
+    }
+
+    var showQualityBadgeInNowPlaying: Bool = true {
+        didSet { UserDefaults.standard.set(showQualityBadgeInNowPlaying, forKey: "auric.showQualityBadgeInNowPlaying") }
+    }
+
+    var showTrackQualityInLists: Bool = false {
+        didSet { UserDefaults.standard.set(showTrackQualityInLists, forKey: "auric.showTrackQualityInLists") }
     }
 
     var showRecentlyAddedInLibrary: Bool = true {
@@ -178,8 +327,56 @@ final class AppState {
         didSet { UserDefaults.standard.set(defaultTrackSortOrder.rawValue, forKey: "auric.defaultTrackSortOrder") }
     }
 
+    var defaultTrackSortAscending: Bool = true {
+        didSet { UserDefaults.standard.set(defaultTrackSortAscending, forKey: "auric.defaultTrackSortAscending") }
+    }
+
     var defaultAlbumSortOrder: AlbumSortOrder = .dateAdded {
         didSet { UserDefaults.standard.set(defaultAlbumSortOrder.rawValue, forKey: "auric.defaultAlbumSortOrder") }
+    }
+
+    var defaultAlbumSortAscending: Bool = false {
+        didSet { UserDefaults.standard.set(defaultAlbumSortAscending, forKey: "auric.defaultAlbumSortAscending") }
+    }
+
+    var defaultArtistSortOrder: ArtistSortOrder = .name {
+        didSet { UserDefaults.standard.set(defaultArtistSortOrder.rawValue, forKey: "auric.defaultArtistSortOrder") }
+    }
+
+    var defaultArtistSortAscending: Bool = true {
+        didSet { UserDefaults.standard.set(defaultArtistSortAscending, forKey: "auric.defaultArtistSortAscending") }
+    }
+
+    var defaultPlaylistListSortOrder: PlaylistListSortOrder = .customOrder {
+        didSet { UserDefaults.standard.set(defaultPlaylistListSortOrder.rawValue, forKey: "auric.defaultPlaylistListSortOrder") }
+    }
+
+    var defaultPlaylistListSortAscending: Bool = true {
+        didSet { UserDefaults.standard.set(defaultPlaylistListSortAscending, forKey: "auric.defaultPlaylistListSortAscending") }
+    }
+
+    var favoriteTrackSortOrder: TrackSortOrder = .dateAdded {
+        didSet { UserDefaults.standard.set(favoriteTrackSortOrder.rawValue, forKey: "auric.favoriteTrackSortOrder") }
+    }
+
+    var favoriteTrackSortAscending: Bool = false {
+        didSet { UserDefaults.standard.set(favoriteTrackSortAscending, forKey: "auric.favoriteTrackSortAscending") }
+    }
+
+    var playlistSortPreferences: [String: PlaylistSortPreference] = [:] {
+        didSet {
+            if let data = try? JSONEncoder().encode(playlistSortPreferences) {
+                UserDefaults.standard.set(data, forKey: "auric.playlistSortPreferences")
+            }
+        }
+    }
+
+    func sortPreference(forPlaylistId playlistId: Int64) -> PlaylistSortPreference {
+        playlistSortPreferences[String(playlistId)] ?? PlaylistSortPreference()
+    }
+
+    func setSortPreference(_ pref: PlaylistSortPreference, forPlaylistId playlistId: Int64) {
+        playlistSortPreferences[String(playlistId)] = pref
     }
 
     var orderedHomeSections: [HomeScreenSection] = HomeScreenSection.defaultOrder {
@@ -301,8 +498,21 @@ final class AppState {
            let mode = AppAppearanceMode(rawValue: rawTheme) {
             self.appearanceMode = mode
         }
+        if defaults.object(forKey: Haptics.userDefaultsKey) != nil {
+            self.hapticsEnabled = defaults.bool(forKey: Haptics.userDefaultsKey)
+        }
+        if let rawCoverStyle = defaults.string(forKey: "auric.nowPlayingCoverStyle"),
+           let coverStyle = NowPlayingCoverStyle(rawValue: rawCoverStyle) {
+            self.nowPlayingCoverStyle = coverStyle
+        }
         if defaults.object(forKey: "auric.animatedArtworkEnabled") != nil {
             self.animatedArtworkEnabled = defaults.bool(forKey: "auric.animatedArtworkEnabled")
+        }
+        if defaults.object(forKey: "auric.showQualityBadgeInNowPlaying") != nil {
+            self.showQualityBadgeInNowPlaying = defaults.bool(forKey: "auric.showQualityBadgeInNowPlaying")
+        }
+        if defaults.object(forKey: "auric.showTrackQualityInLists") != nil {
+            self.showTrackQualityInLists = defaults.bool(forKey: "auric.showTrackQualityInLists")
         }
         if defaults.object(forKey: "auric.showRecentlyAddedInLibrary") != nil {
             self.showRecentlyAddedInLibrary = defaults.bool(forKey: "auric.showRecentlyAddedInLibrary")
@@ -311,9 +521,40 @@ final class AppState {
            let trackSort = TrackSortOrder(rawValue: rawTrackSort) {
             self.defaultTrackSortOrder = trackSort
         }
+        if defaults.object(forKey: "auric.defaultTrackSortAscending") != nil {
+            self.defaultTrackSortAscending = defaults.bool(forKey: "auric.defaultTrackSortAscending")
+        }
         if let rawAlbumSort = defaults.string(forKey: "auric.defaultAlbumSortOrder"),
            let albumSort = AlbumSortOrder(rawValue: rawAlbumSort) {
             self.defaultAlbumSortOrder = albumSort
+        }
+        if defaults.object(forKey: "auric.defaultAlbumSortAscending") != nil {
+            self.defaultAlbumSortAscending = defaults.bool(forKey: "auric.defaultAlbumSortAscending")
+        }
+        if let rawArtistSort = defaults.string(forKey: "auric.defaultArtistSortOrder"),
+           let artistSort = ArtistSortOrder(rawValue: rawArtistSort) {
+            self.defaultArtistSortOrder = artistSort
+        }
+        if defaults.object(forKey: "auric.defaultArtistSortAscending") != nil {
+            self.defaultArtistSortAscending = defaults.bool(forKey: "auric.defaultArtistSortAscending")
+        }
+        if let rawPlSort = defaults.string(forKey: "auric.defaultPlaylistListSortOrder"),
+           let plSort = PlaylistListSortOrder(rawValue: rawPlSort) {
+            self.defaultPlaylistListSortOrder = plSort
+        }
+        if defaults.object(forKey: "auric.defaultPlaylistListSortAscending") != nil {
+            self.defaultPlaylistListSortAscending = defaults.bool(forKey: "auric.defaultPlaylistListSortAscending")
+        }
+        if let rawFavSort = defaults.string(forKey: "auric.favoriteTrackSortOrder"),
+           let favSort = TrackSortOrder(rawValue: rawFavSort) {
+            self.favoriteTrackSortOrder = favSort
+        }
+        if defaults.object(forKey: "auric.favoriteTrackSortAscending") != nil {
+            self.favoriteTrackSortAscending = defaults.bool(forKey: "auric.favoriteTrackSortAscending")
+        }
+        if let data = defaults.data(forKey: "auric.playlistSortPreferences"),
+           let decoded = try? JSONDecoder().decode([String: PlaylistSortPreference].self, from: data) {
+            self.playlistSortPreferences = decoded
         }
         if let rawHomeOrder = defaults.stringArray(forKey: "auric.orderedHomeSections") {
             var decoded = rawHomeOrder.compactMap(HomeScreenSection.init(rawValue:))
@@ -787,12 +1028,62 @@ final class AppState {
         }
     }
 
+    func addTracks(_ trackIds: [Int64], toPlaylist playlistId: Int64) {
+        guard !trackIds.isEmpty else { return }
+        if trackIds.count == 1, let single = trackIds.first {
+            _ = addTrack(single, toPlaylist: playlistId, silentToast: false)
+            return
+        }
+        var addedTrackIds: [Int64] = []
+        for tid in trackIds {
+            if (try? database.addTrack(tid, toPlaylist: playlistId)) == true {
+                addedTrackIds.append(tid)
+            }
+        }
+        playlists = (try? database.fetchPlaylistsWithTracks()) ?? []
+        let plName = playlists.first(where: { $0.id == playlistId })?.playlist.name ?? "Playlist"
+        if addedTrackIds.isEmpty {
+            Haptics.selection()
+            showToast("Already in \"\(plName)\"", systemImage: "checkmark.circle")
+        } else {
+            Haptics.success()
+            let count = addedTrackIds.count
+            showToast(
+                "Added \(count) \(count == 1 ? "Song" : "Songs") to \"\(plName)\"",
+                systemImage: "text.badge.plus",
+                undoTitle: "Undo"
+            ) { [weak self] in
+                guard let self else { return }
+                for tid in addedTrackIds {
+                    try? self.database.removeTrack(tid, fromPlaylist: playlistId)
+                }
+                self.playlists = (try? self.database.fetchPlaylistsWithTracks()) ?? []
+                self.showToast("Removed from \"\(plName)\"", systemImage: "arrow.uturn.backward")
+            }
+        }
+    }
+
+    func reorderPlaylists(orderedPlaylistIds: [Int64]) {
+        do {
+            try database.updatePlaylistsOrder(orderedPlaylistIds: orderedPlaylistIds)
+            playlists = (try? database.fetchPlaylistsWithTracks()) ?? []
+            Haptics.selection()
+            showToast("Playlist Order Updated", systemImage: "arrow.up.arrow.down")
+        } catch {
+            Haptics.error()
+            showToast("Could not reorder playlists", systemImage: "exclamationmark.triangle.fill", isError: true)
+        }
+    }
+
     func removeTrack(_ trackId: Int64, fromPlaylist playlistId: Int64) {
         do {
             try database.removeTrack(trackId, fromPlaylist: playlistId)
             playlists = (try? database.fetchPlaylistsWithTracks()) ?? []
             Haptics.selection()
-            showToast("Removed from Playlist", systemImage: "minus.circle")
+            showToast("Removed from Playlist", systemImage: "minus.circle", undoTitle: "Undo") { [weak self] in
+                _ = self?.addTrack(trackId, toPlaylist: playlistId, silentToast: true)
+                self?.showToast("Restored to Playlist", systemImage: "arrow.uturn.backward")
+            }
         } catch {
             Haptics.error()
             showToast("Could not remove from playlist", systemImage: "exclamationmark.triangle.fill", isError: true)
@@ -950,10 +1241,23 @@ final class AppState {
 
     func resetSettingsToDefault() {
         appearanceMode = .system
+        hapticsEnabled = true
+        nowPlayingCoverStyle = .immersiveHero
         animatedArtworkEnabled = true
+        showQualityBadgeInNowPlaying = true
+        showTrackQualityInLists = false
         showRecentlyAddedInLibrary = true
         defaultTrackSortOrder = .title
+        defaultTrackSortAscending = true
         defaultAlbumSortOrder = .dateAdded
+        defaultAlbumSortAscending = false
+        defaultArtistSortOrder = .name
+        defaultArtistSortAscending = true
+        defaultPlaylistListSortOrder = .customOrder
+        defaultPlaylistListSortAscending = true
+        favoriteTrackSortOrder = .dateAdded
+        favoriteTrackSortAscending = false
+        playlistSortPreferences = [:]
         resetHomeSectionsToDefault()
         resetLibrarySectionsToDefault()
         audioEngine.bitPerfectMode = true

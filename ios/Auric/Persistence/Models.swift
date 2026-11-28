@@ -184,6 +184,7 @@ struct PlaylistRecord: Codable, FetchableRecord, MutablePersistableRecord, Ident
     var isSmart: Bool
     var smartRulesJSON: String?
     var customArtworkKey: String?
+    var sortOrder: Int = 0
     var createdAt: Date
     var updatedAt: Date
 

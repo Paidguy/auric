@@ -1,23 +1,242 @@
 import SwiftUI
 
-enum TrackSortOrder: String, CaseIterable, Identifiable {
+enum TrackSortOrder: String, CaseIterable, Identifiable, Codable, Sendable {
     case title = "Title"
     case artist = "Artist"
+    case album = "Album"
     case dateAdded = "Recently Added"
     case recentlyPlayed = "Recently Played"
+    case duration = "Duration"
     case playCount = "Most Played"
     case year = "Year"
 
     var id: String { rawValue }
+
+    var defaultAscending: Bool {
+        switch self {
+        case .title, .artist, .album:
+            return true
+        case .dateAdded, .recentlyPlayed, .duration, .playCount, .year:
+            return false
+        }
+    }
+
+    func directionLabel(ascending: Bool) -> String {
+        switch self {
+        case .title, .artist, .album:
+            return ascending ? "A–Z" : "Z–A"
+        case .dateAdded:
+            return ascending ? "Oldest First" : "Newest First"
+        case .recentlyPlayed:
+            return ascending ? "Oldest First" : "Most Recent"
+        case .duration:
+            return ascending ? "Shortest First" : "Longest First"
+        case .playCount:
+            return ascending ? "Least Played" : "Most Played"
+        case .year:
+            return ascending ? "Oldest First" : "Newest First"
+        }
+    }
+
+    func sort(_ tracks: [EffectiveTrack], ascending: Bool) -> [EffectiveTrack] {
+        tracks.sorted { a, b in
+            switch self {
+            case .title:
+                let cmp = Formatters.canonicalSortName(a.title)
+                    .localizedCaseInsensitiveCompare(Formatters.canonicalSortName(b.title))
+                if cmp != .orderedSame {
+                    return ascending ? (cmp == .orderedAscending) : (cmp == .orderedDescending)
+                }
+            case .artist:
+                let cmp = Formatters.canonicalSortName(a.artist)
+                    .localizedCaseInsensitiveCompare(Formatters.canonicalSortName(b.artist))
+                if cmp != .orderedSame {
+                    return ascending ? (cmp == .orderedAscending) : (cmp == .orderedDescending)
+                }
+            case .album:
+                let cmp = Formatters.canonicalSortName(a.album)
+                    .localizedCaseInsensitiveCompare(Formatters.canonicalSortName(b.album))
+                if cmp != .orderedSame {
+                    return ascending ? (cmp == .orderedAscending) : (cmp == .orderedDescending)
+                }
+                let discA = a.discNumber ?? 1
+                let discB = b.discNumber ?? 1
+                if discA != discB {
+                    return ascending ? (discA < discB) : (discA > discB)
+                }
+                let trkA = a.trackNumber ?? Int.max
+                let trkB = b.trackNumber ?? Int.max
+                if trkA != trkB {
+                    return ascending ? (trkA < trkB) : (trkA > trkB)
+                }
+            case .dateAdded:
+                if a.raw.dateAdded != b.raw.dateAdded {
+                    return ascending ? (a.raw.dateAdded < b.raw.dateAdded) : (a.raw.dateAdded > b.raw.dateAdded)
+                }
+            case .recentlyPlayed:
+                switch (a.raw.lastPlayedAt, b.raw.lastPlayedAt) {
+                case let (dA?, dB?):
+                    if dA != dB {
+                        return ascending ? (dA < dB) : (dA > dB)
+                    }
+                case (_?, nil):
+                    return true
+                case (nil, _?):
+                    return false
+                case (nil, nil):
+                    break
+                }
+            case .duration:
+                if a.duration != b.duration {
+                    return ascending ? (a.duration < b.duration) : (a.duration > b.duration)
+                }
+            case .playCount:
+                if a.raw.playCount != b.raw.playCount {
+                    return ascending ? (a.raw.playCount < b.raw.playCount) : (a.raw.playCount > b.raw.playCount)
+                }
+            case .year:
+                switch (a.year, b.year) {
+                case let (yA?, yB?):
+                    if yA != yB {
+                        return ascending ? (yA < yB) : (yA > yB)
+                    }
+                case (_?, nil):
+                    return true
+                case (nil, _?):
+                    return false
+                case (nil, nil):
+                    break
+                }
+            }
+            return Formatters.canonicalSortName(a.title)
+                .localizedCaseInsensitiveCompare(Formatters.canonicalSortName(b.title)) == .orderedAscending
+        }
+    }
 }
 
-enum AlbumSortOrder: String, CaseIterable, Identifiable {
-    case title = "Title"
+enum AlbumSortOrder: String, CaseIterable, Identifiable, Codable, Sendable {
+    case title = "Album Name"
     case artist = "Artist"
+    case year = "Year"
     case dateAdded = "Recently Added"
-    case year = "Release Year"
 
     var id: String { rawValue }
+
+    var defaultAscending: Bool {
+        switch self {
+        case .title, .artist: return true
+        case .year, .dateAdded: return false
+        }
+    }
+
+    func directionLabel(ascending: Bool) -> String {
+        switch self {
+        case .title, .artist:
+            return ascending ? "A–Z" : "Z–A"
+        case .year, .dateAdded:
+            return ascending ? "Oldest First" : "Newest First"
+        }
+    }
+
+    func sort(_ albums: [AlbumRecord], ascending: Bool) -> [AlbumRecord] {
+        albums.sorted { a, b in
+            switch self {
+            case .title:
+                let cmp = a.sortTitle.localizedCaseInsensitiveCompare(b.sortTitle)
+                if cmp != .orderedSame {
+                    return ascending ? (cmp == .orderedAscending) : (cmp == .orderedDescending)
+                }
+            case .artist:
+                let cmp = a.sortAlbumArtist.localizedCaseInsensitiveCompare(b.sortAlbumArtist)
+                if cmp != .orderedSame {
+                    return ascending ? (cmp == .orderedAscending) : (cmp == .orderedDescending)
+                }
+            case .year:
+                switch (a.year, b.year) {
+                case let (yA?, yB?):
+                    if yA != yB {
+                        return ascending ? (yA < yB) : (yA > yB)
+                    }
+                case (_?, nil):
+                    return true
+                case (nil, _?):
+                    return false
+                case (nil, nil):
+                    break
+                }
+            case .dateAdded:
+                if a.dateAdded != b.dateAdded {
+                    return ascending ? (a.dateAdded < b.dateAdded) : (a.dateAdded > b.dateAdded)
+                }
+            }
+            return a.sortTitle.localizedCaseInsensitiveCompare(b.sortTitle) == .orderedAscending
+        }
+    }
+}
+
+struct AuricTrackSortMenuButton: View {
+    @Binding var sortOrder: TrackSortOrder
+    @Binding var ascending: Bool
+
+    var body: some View {
+        Menu {
+            Section("Sort By") {
+                ForEach(TrackSortOrder.allCases) { order in
+                    Button {
+                        Haptics.selection()
+                        if sortOrder == order {
+                            ascending.toggle()
+                        } else {
+                            sortOrder = order
+                            ascending = order.defaultAscending
+                        }
+                    } label: {
+                        HStack {
+                            Text(order.rawValue)
+                            if sortOrder == order {
+                                Image(systemName: ascending ? "chevron.up" : "chevron.down")
+                            }
+                        }
+                    }
+                }
+            }
+
+            Section("Order") {
+                Button {
+                    Haptics.selection()
+                    ascending = true
+                } label: {
+                    HStack {
+                        Text(sortOrder.directionLabel(ascending: true))
+                        if ascending {
+                            Image(systemName: "checkmark")
+                        }
+                    }
+                }
+
+                Button {
+                    Haptics.selection()
+                    ascending = false
+                } label: {
+                    HStack {
+                        Text(sortOrder.directionLabel(ascending: false))
+                        if !ascending {
+                            Image(systemName: "checkmark")
+                        }
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "arrow.up.arrow.down")
+                    .font(.system(size: 13, weight: .semibold))
+                Text(sortOrder.rawValue)
+                    .font(.subheadline.weight(.medium))
+            }
+            .foregroundStyle(AuricTheme.appleMusicRed)
+        }
+        .accessibilityLabel("Sort by \(sortOrder.rawValue), \(sortOrder.directionLabel(ascending: ascending))")
+    }
 }
 
 struct LibraryView: View {
@@ -377,10 +596,25 @@ struct RecentlyPlayedBrowserView: View {
 
 struct SongsAZBrowserView: View {
     @Bindable var appState: AppState
-    @State private var sortOrder: TrackSortOrder = .title
     @State private var filterText: String = ""
 
     private let alphabet = ["A","B","C","D","E","F","G","H","I","J","K","L","M","N","O","P","Q","R","S","T","U","V","W","X","Y","Z","#"]
+
+    private var sortOrder: TrackSortOrder {
+        appState.defaultTrackSortOrder
+    }
+
+    private var sortAscending: Bool {
+        appState.defaultTrackSortAscending
+    }
+
+    private var usesAlphabeticalSections: Bool {
+        sortOrder == .title || sortOrder == .artist || sortOrder == .album
+    }
+
+    private var orderedAlphabet: [String] {
+        sortAscending ? alphabet : alphabet.reversed()
+    }
 
     private var filteredTracks: [EffectiveTrack] {
         let trimmed = filterText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -390,36 +624,25 @@ struct SongsAZBrowserView: View {
                 track.artist.localizedCaseInsensitiveContains(trimmed) ||
                 track.album.localizedCaseInsensitiveContains(trimmed)
         }
-        switch sortOrder {
-        case .title:
-            return base.sorted {
-                Formatters.canonicalSortName($0.title).localizedCaseInsensitiveCompare(Formatters.canonicalSortName($1.title)) == .orderedAscending
-            }
-        case .artist:
-            return base.sorted {
-                Formatters.canonicalSortName($0.artist).localizedCaseInsensitiveCompare(Formatters.canonicalSortName($1.artist)) == .orderedAscending
-            }
-        case .dateAdded:
-            return base.sorted { $0.raw.dateAdded > $1.raw.dateAdded }
-        case .recentlyPlayed:
-            return base.sorted { ($0.raw.lastPlayedAt ?? .distantPast) > ($1.raw.lastPlayedAt ?? .distantPast) }
-        case .playCount:
-            return base.sorted { $0.raw.playCount > $1.raw.playCount }
-        case .year:
-            return base.sorted { ($0.year ?? 0) > ($1.year ?? 0) }
-        }
+        return sortOrder.sort(base, ascending: sortAscending)
     }
 
     private var groupedByLetter: [(letter: String, tracks: [EffectiveTrack])] {
         var map: [String: [EffectiveTrack]] = [:]
         for track in filteredTracks {
-            let keySource = sortOrder == .artist
-                ? Formatters.canonicalSortName(track.artist)
-                : Formatters.canonicalSortName(track.title)
+            let keySource: String
+            switch sortOrder {
+            case .artist:
+                keySource = Formatters.canonicalSortName(track.artist)
+            case .album:
+                keySource = Formatters.canonicalSortName(track.album)
+            default:
+                keySource = Formatters.canonicalSortName(track.title)
+            }
             let letter = Formatters.indexLetter(for: keySource)
             map[letter, default: []].append(track)
         }
-        return alphabet.compactMap { letter in
+        return orderedAlphabet.compactMap { letter in
             guard let items = map[letter], !items.isEmpty else { return nil }
             return (letter: letter, tracks: items)
         }
@@ -429,43 +652,64 @@ struct SongsAZBrowserView: View {
         ScrollViewReader { proxy in
             ZStack(alignment: .trailing) {
                 List {
-                    Section {
-                        AuricPlayShuffleBar(
-                            onPlay: {
-                                if let first = filteredTracks.first(where: { $0.isSupported }) {
-                                    appState.audioEngine.play(track: first, inQueue: filteredTracks)
-                                }
-                            },
-                            onShuffle: {
-                                appState.audioEngine.playShuffled(tracks: filteredTracks)
-                            }
+                    if filteredTracks.isEmpty {
+                        ContentUnavailableView(
+                            filterText.isEmpty ? "No Songs in Library" : "No Matching Songs",
+                            systemImage: "music.note",
+                            description: Text(filterText.isEmpty ? "Add a music folder or import audio files to get started." : "Try a different search term.")
                         )
-                        .padding(.vertical, 4)
-                        .listRowSeparator(.hidden)
-                    }
+                    } else {
+                        Section {
+                            VStack(spacing: 10) {
+                                AuricPlayShuffleBar(
+                                    onPlay: {
+                                        if let first = filteredTracks.first(where: { $0.isSupported }) {
+                                            appState.audioEngine.play(track: first, inQueue: filteredTracks)
+                                        }
+                                    },
+                                    onShuffle: {
+                                        appState.audioEngine.playShuffled(tracks: filteredTracks)
+                                    }
+                                )
 
-                    if sortOrder == .title || sortOrder == .artist {
-                        ForEach(groupedByLetter, id: \.letter) { group in
-                            Section(group.letter) {
-                                ForEach(group.tracks) { track in
-                                    TrackRowView(track: track, appState: appState, queueContext: filteredTracks)
-                                        .padding(.trailing, 14)
+                                HStack {
+                                    Text("\(filteredTracks.count) \(filteredTracks.count == 1 ? "Song" : "Songs")")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(.secondary)
+                                    Spacer()
+                                    Text("\(sortOrder.rawValue) · \(sortOrder.directionLabel(ascending: sortAscending))")
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(.secondary)
                                 }
                             }
-                            .id(group.letter)
+                            .padding(.vertical, 4)
+                            .listRowSeparator(.hidden)
                         }
-                    } else {
-                        ForEach(filteredTracks) { track in
-                            TrackRowView(track: track, appState: appState, queueContext: filteredTracks)
+
+                        if usesAlphabeticalSections {
+                            ForEach(groupedByLetter, id: \.letter) { group in
+                                Section(group.letter) {
+                                    ForEach(group.tracks) { track in
+                                        TrackRowView(track: track, appState: appState, queueContext: filteredTracks)
+                                            .padding(.trailing, 14)
+                                    }
+                                }
+                                .id(group.letter)
+                            }
+                        } else {
+                            ForEach(filteredTracks) { track in
+                                TrackRowView(track: track, appState: appState, queueContext: filteredTracks)
+                            }
                         }
                     }
                 }
                 .listStyle(.plain)
 
-                if (sortOrder == .title || sortOrder == .artist) && groupedByLetter.count > 2 {
+                if usesAlphabeticalSections && groupedByLetter.count > 2 {
                     VStack(spacing: 2) {
-                        ForEach(alphabet, id: \.self) { letter in
+                        ForEach(orderedAlphabet, id: \.self) { letter in
                             Button {
+                                Haptics.selection()
                                 withAnimation(.snappy(duration: 0.2)) {
                                     proxy.scrollTo(letter, anchor: .top)
                                 }
@@ -485,20 +729,12 @@ struct SongsAZBrowserView: View {
         }
         .navigationTitle("Songs")
         .searchable(text: $filterText, prompt: "Find in Songs")
-        .onAppear {
-            sortOrder = appState.defaultTrackSortOrder
-        }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Picker("Sort By", selection: $sortOrder) {
-                        ForEach(TrackSortOrder.allCases) { order in
-                            Text(order.rawValue).tag(order)
-                        }
-                    }
-                } label: {
-                    Image(systemName: "arrow.up.arrow.down")
-                }
+                AuricTrackSortMenuButton(
+                    sortOrder: $appState.defaultTrackSortOrder,
+                    ascending: $appState.defaultTrackSortAscending
+                )
             }
         }
     }
@@ -508,13 +744,20 @@ struct SongsAZBrowserView: View {
 
 struct AlbumsBrowserView: View {
     @Bindable var appState: AppState
-    @State private var sortOrder: AlbumSortOrder = .title
     @State private var filterText: String = ""
 
     private let columns = [
         GridItem(.flexible(), spacing: 16),
         GridItem(.flexible(), spacing: 16)
     ]
+
+    private var sortOrder: AlbumSortOrder {
+        appState.defaultAlbumSortOrder
+    }
+
+    private var sortAscending: Bool {
+        appState.defaultAlbumSortAscending
+    }
 
     private var displayedAlbums: [AlbumRecord] {
         let trimmed = filterText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -523,44 +766,104 @@ struct AlbumsBrowserView: View {
             return album.title.localizedCaseInsensitiveContains(trimmed) ||
                 album.albumArtist.localizedCaseInsensitiveContains(trimmed)
         }
-        switch sortOrder {
-        case .title:
-            return base.sorted { $0.sortTitle.localizedCaseInsensitiveCompare($1.sortTitle) == .orderedAscending }
-        case .artist:
-            return base.sorted { $0.sortAlbumArtist.localizedCaseInsensitiveCompare($1.sortAlbumArtist) == .orderedAscending }
-        case .dateAdded:
-            return base.sorted { $0.dateAdded > $1.dateAdded }
-        case .year:
-            return base.sorted { ($0.year ?? 0) > ($1.year ?? 0) }
-        }
+        return sortOrder.sort(base, ascending: sortAscending)
     }
 
     var body: some View {
         ScrollView {
-            LazyVGrid(columns: columns, spacing: 22) {
-                ForEach(displayedAlbums) { album in
-                    AlbumGridCardView(album: album, appState: appState)
+            if displayedAlbums.isEmpty {
+                ContentUnavailableView(
+                    filterText.isEmpty ? "No Albums in Library" : "No Matching Albums",
+                    systemImage: "square.stack",
+                    description: Text(filterText.isEmpty ? "Add a music folder or import audio files to populate your albums." : "Try a different search term.")
+                )
+                .padding(.top, 56)
+            } else {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack {
+                        Text("\(displayedAlbums.count) \(displayedAlbums.count == 1 ? "Album" : "Albums")")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text("\(sortOrder.rawValue) · \(sortOrder.directionLabel(ascending: sortAscending))")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.top, 6)
+
+                    LazyVGrid(columns: columns, spacing: 22) {
+                        ForEach(displayedAlbums) { album in
+                            AlbumGridCardView(album: album, appState: appState)
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 20)
                 }
+                .auricTabBottomClearance()
             }
-            .padding(20)
-            .auricTabBottomClearance()
         }
         .navigationTitle("Albums")
         .searchable(text: $filterText, prompt: "Find in Albums")
-        .onAppear {
-            sortOrder = appState.defaultAlbumSortOrder
-        }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    Picker("Sort By", selection: $sortOrder) {
+                    Section("Sort By") {
                         ForEach(AlbumSortOrder.allCases) { order in
-                            Text(order.rawValue).tag(order)
+                            Button {
+                                Haptics.selection()
+                                if appState.defaultAlbumSortOrder == order {
+                                    appState.defaultAlbumSortAscending.toggle()
+                                } else {
+                                    appState.defaultAlbumSortOrder = order
+                                    appState.defaultAlbumSortAscending = order.defaultAscending
+                                }
+                            } label: {
+                                HStack {
+                                    Text(order.rawValue)
+                                    if appState.defaultAlbumSortOrder == order {
+                                        Image(systemName: appState.defaultAlbumSortAscending ? "chevron.up" : "chevron.down")
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Section("Order") {
+                        Button {
+                            Haptics.selection()
+                            appState.defaultAlbumSortAscending = true
+                        } label: {
+                            HStack {
+                                Text(sortOrder.directionLabel(ascending: true))
+                                if sortAscending {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+
+                        Button {
+                            Haptics.selection()
+                            appState.defaultAlbumSortAscending = false
+                        } label: {
+                            HStack {
+                                Text(sortOrder.directionLabel(ascending: false))
+                                if !sortAscending {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
                         }
                     }
                 } label: {
-                    Image(systemName: "arrow.up.arrow.down")
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.up.arrow.down")
+                            .font(.system(size: 13, weight: .semibold))
+                        Text(sortOrder.rawValue)
+                            .font(.subheadline.weight(.medium))
+                    }
+                    .foregroundStyle(AuricTheme.appleMusicRed)
                 }
+                .accessibilityLabel("Sort albums by \(sortOrder.rawValue)")
             }
         }
     }
@@ -570,34 +873,240 @@ struct ArtistsBrowserView: View {
     @Bindable var appState: AppState
     @State private var filterText: String = ""
 
+    private let alphabet = ["A","B","C","D","E","F","G","H","I","J","K","L","M","N","O","P","Q","R","S","T","U","V","W","X","Y","Z","#"]
+
+    private var sortOrder: ArtistSortOrder {
+        appState.defaultArtistSortOrder
+    }
+
+    private var sortAscending: Bool {
+        appState.defaultArtistSortAscending
+    }
+
+    private var latestDateAddedByArtist: [String: Date] {
+        var result: [String: Date] = [:]
+        for album in appState.albums {
+            if let existing = result[album.albumArtist] {
+                if album.dateAdded > existing {
+                    result[album.albumArtist] = album.dateAdded
+                }
+            } else {
+                result[album.albumArtist] = album.dateAdded
+            }
+        }
+        return result
+    }
+
     private var displayedArtists: [ArtistRecord] {
         let trimmed = filterText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return appState.artists }
-        return appState.artists.filter { $0.name.localizedCaseInsensitiveContains(trimmed) }
+        let base = appState.artists.filter { artist in
+            guard !trimmed.isEmpty else { return true }
+            return artist.name.localizedCaseInsensitiveContains(trimmed)
+        }
+        let dateMap = latestDateAddedByArtist
+        return base.sorted { a, b in
+            switch sortOrder {
+            case .name:
+                let cmp = a.sortName.localizedCaseInsensitiveCompare(b.sortName)
+                if cmp != .orderedSame {
+                    return sortAscending ? (cmp == .orderedAscending) : (cmp == .orderedDescending)
+                }
+            case .trackCount:
+                if a.trackCount != b.trackCount {
+                    return sortAscending ? (a.trackCount < b.trackCount) : (a.trackCount > b.trackCount)
+                }
+            case .dateAdded:
+                let dA = dateMap[a.name] ?? .distantPast
+                let dB = dateMap[b.name] ?? .distantPast
+                if dA != dB {
+                    return sortAscending ? (dA < dB) : (dA > dB)
+                }
+            }
+            return a.sortName.localizedCaseInsensitiveCompare(b.sortName) == .orderedAscending
+        }
+    }
+
+    private var orderedAlphabet: [String] {
+        sortAscending ? alphabet : alphabet.reversed()
+    }
+
+    private var groupedByLetter: [(letter: String, artists: [ArtistRecord])] {
+        var map: [String: [ArtistRecord]] = [:]
+        for artist in displayedArtists {
+            let letter = Formatters.indexLetter(for: artist.sortName)
+            map[letter, default: []].append(artist)
+        }
+        return orderedAlphabet.compactMap { letter in
+            guard let items = map[letter], !items.isEmpty else { return nil }
+            return (letter: letter, artists: items)
+        }
     }
 
     var body: some View {
-        List(displayedArtists) { artist in
-            NavigationLink {
-                ArtistDetailView(artist: artist, appState: appState)
-            } label: {
-                HStack(spacing: 14) {
-                    ArtworkImageView(artworkKey: artist.representativeArtworkKey, cornerRadius: 24)
-                        .frame(width: 48, height: 48)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(artist.name)
-                            .font(.body.weight(.medium))
-                        Text("\(artist.albumCount) albums · \(artist.trackCount) songs")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+        ScrollViewReader { proxy in
+            ZStack(alignment: .trailing) {
+                List {
+                    if displayedArtists.isEmpty {
+                        ContentUnavailableView(
+                            filterText.isEmpty ? "No Artists in Library" : "No Matching Artists",
+                            systemImage: "music.mic",
+                            description: Text(filterText.isEmpty ? "Add a music folder or import audio files to browse artists." : "Try a different search term.")
+                        )
+                    } else {
+                        Section {
+                            HStack {
+                                Text("\(displayedArtists.count) \(displayedArtists.count == 1 ? "Artist" : "Artists")")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                Text("\(sortOrder.rawValue) · \(sortOrder.directionLabel(ascending: sortAscending))")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .listRowSeparator(.hidden)
+                        }
+
+                        if sortOrder == .name {
+                            ForEach(groupedByLetter, id: \.letter) { group in
+                                Section(group.letter) {
+                                    ForEach(group.artists) { artist in
+                                        artistRow(artist)
+                                            .padding(.trailing, 14)
+                                    }
+                                }
+                                .id(group.letter)
+                            }
+                        } else {
+                            ForEach(displayedArtists) { artist in
+                                artistRow(artist)
+                            }
+                        }
                     }
                 }
-                .padding(.vertical, 2)
+                .listStyle(.plain)
+
+                if sortOrder == .name && groupedByLetter.count > 2 {
+                    VStack(spacing: 2) {
+                        ForEach(orderedAlphabet, id: \.self) { letter in
+                            Button {
+                                Haptics.selection()
+                                withAnimation(.snappy(duration: 0.2)) {
+                                    proxy.scrollTo(letter, anchor: .top)
+                                }
+                            } label: {
+                                Text(letter)
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundStyle(AuricTheme.appleMusicRed)
+                                    .frame(width: 18, height: 13)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.vertical, 6)
+                    .padding(.trailing, 3)
+                }
             }
         }
-        .listStyle(.plain)
         .navigationTitle("Artists")
         .searchable(text: $filterText, prompt: "Find in Artists")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Section("Sort By") {
+                        ForEach(ArtistSortOrder.allCases) { order in
+                            Button {
+                                Haptics.selection()
+                                if appState.defaultArtistSortOrder == order {
+                                    appState.defaultArtistSortAscending.toggle()
+                                } else {
+                                    appState.defaultArtistSortOrder = order
+                                    appState.defaultArtistSortAscending = order.defaultAscending
+                                }
+                            } label: {
+                                HStack {
+                                    Text(order.rawValue)
+                                    if appState.defaultArtistSortOrder == order {
+                                        Image(systemName: appState.defaultArtistSortAscending ? "chevron.up" : "chevron.down")
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Section("Order") {
+                        Button {
+                            Haptics.selection()
+                            appState.defaultArtistSortAscending = true
+                        } label: {
+                            HStack {
+                                Text(sortOrder.directionLabel(ascending: true))
+                                if sortAscending {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+
+                        Button {
+                            Haptics.selection()
+                            appState.defaultArtistSortAscending = false
+                        } label: {
+                            HStack {
+                                Text(sortOrder.directionLabel(ascending: false))
+                                if !sortAscending {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.up.arrow.down")
+                            .font(.system(size: 13, weight: .semibold))
+                        Text(sortOrder.rawValue)
+                            .font(.subheadline.weight(.medium))
+                    }
+                    .foregroundStyle(AuricTheme.appleMusicRed)
+                }
+                .accessibilityLabel("Sort artists by \(sortOrder.rawValue)")
+            }
+        }
+    }
+
+    private func artistRow(_ artist: ArtistRecord) -> some View {
+        NavigationLink {
+            ArtistDetailView(artist: artist, appState: appState)
+        } label: {
+            HStack(spacing: 14) {
+                ArtworkImageView(artworkKey: artist.representativeArtworkKey, cornerRadius: 24)
+                    .frame(width: 48, height: 48)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(artist.name)
+                        .font(.body.weight(.medium))
+                    Text("\(artist.albumCount) \(artist.albumCount == 1 ? "album" : "albums") · \(artist.trackCount) \(artist.trackCount == 1 ? "song" : "songs")")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.vertical, 2)
+        }
+        .contextMenu {
+            let artistTracks = appState.tracks.filter { $0.artist == artist.name || $0.albumArtist == artist.name }
+            if let first = artistTracks.first(where: { $0.isSupported }) {
+                Button {
+                    Haptics.mediumImpact()
+                    appState.audioEngine.play(track: first, inQueue: artistTracks)
+                } label: {
+                    Label("Play", systemImage: "play.fill")
+                }
+
+                Button {
+                    Haptics.mediumImpact()
+                    appState.audioEngine.playShuffled(tracks: artistTracks)
+                } label: {
+                    Label("Shuffle", systemImage: "shuffle")
+                }
+            }
+        }
     }
 }
 
@@ -605,33 +1114,91 @@ struct GenresBrowserView: View {
     @Bindable var appState: AppState
 
     var body: some View {
-        List(appState.genres) { genre in
-            NavigationLink {
-                let genreTracks = appState.tracks.filter {
-                    let g = ($0.genre ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                    return (g.isEmpty ? "Other" : g) == genre.name
-                }
-                List(genreTracks) { track in
-                    TrackRowView(track: track, appState: appState, queueContext: genreTracks)
-                }
-                .listStyle(.plain)
-                .navigationTitle(genre.name)
-            } label: {
-                HStack(spacing: 14) {
-                    ArtworkImageView(artworkKey: genre.representativeArtworkKey, cornerRadius: 8)
-                        .frame(width: 46, height: 46)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(genre.name)
-                            .font(.body.weight(.medium))
-                        Text("\(genre.trackCount) songs")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+        List {
+            if appState.genres.isEmpty {
+                ContentUnavailableView(
+                    "No Genres Found",
+                    systemImage: "guitars",
+                    description: Text("Genres extracted from your local audio tags will appear here.")
+                )
+            } else {
+                ForEach(appState.genres) { genre in
+                    NavigationLink {
+                        GenreDetailView(genre: genre, appState: appState)
+                    } label: {
+                        HStack(spacing: 14) {
+                            ArtworkImageView(artworkKey: genre.representativeArtworkKey, cornerRadius: 8)
+                                .frame(width: 46, height: 46)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(genre.name)
+                                    .font(.body.weight(.medium))
+                                Text("\(genre.albumCount) \(genre.albumCount == 1 ? "album" : "albums") · \(genre.trackCount) \(genre.trackCount == 1 ? "song" : "songs")")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
                     }
                 }
             }
         }
         .listStyle(.plain)
         .navigationTitle("Genres")
+    }
+}
+
+struct GenreDetailView: View {
+    let genre: GenreSummary
+    @Bindable var appState: AppState
+    @State private var sortOrder: TrackSortOrder = .title
+    @State private var sortAscending: Bool = true
+    @State private var filterText: String = ""
+
+    private var genreTracks: [EffectiveTrack] {
+        let base = appState.tracks.filter {
+            let g = ($0.genre ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let label = g.isEmpty ? "Unspecified Genre" : g
+            return label == genre.name
+        }
+        let trimmed = filterText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let searched = trimmed.isEmpty ? base : base.filter {
+            $0.title.localizedCaseInsensitiveContains(trimmed) ||
+            $0.artist.localizedCaseInsensitiveContains(trimmed) ||
+            $0.album.localizedCaseInsensitiveContains(trimmed)
+        }
+        return sortOrder.sort(searched, ascending: sortAscending)
+    }
+
+    var body: some View {
+        List {
+            if !genreTracks.isEmpty {
+                Section {
+                    AuricPlayShuffleBar(
+                        onPlay: {
+                            if let first = genreTracks.first(where: { $0.isSupported }) {
+                                appState.audioEngine.play(track: first, inQueue: genreTracks)
+                            }
+                        },
+                        onShuffle: {
+                            appState.audioEngine.playShuffled(tracks: genreTracks)
+                        }
+                    )
+                    .padding(.vertical, 4)
+                    .listRowSeparator(.hidden)
+                }
+            }
+
+            ForEach(genreTracks) { track in
+                TrackRowView(track: track, appState: appState, queueContext: genreTracks)
+            }
+        }
+        .listStyle(.plain)
+        .navigationTitle(genre.name)
+        .searchable(text: $filterText, prompt: "Find in \(genre.name)")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                AuricTrackSortMenuButton(sortOrder: $sortOrder, ascending: $sortAscending)
+            }
+        }
     }
 }
 
@@ -646,36 +1213,7 @@ struct FoldersBrowserView: View {
                 ForEach(appState.folders) { folder in
                     let folderTracks = appState.tracks.filter { $0.raw.folderId == folder.id }
                     NavigationLink {
-                        List {
-                            if folderTracks.isEmpty {
-                                ContentUnavailableView(
-                                    "No Songs in Folder",
-                                    systemImage: "folder",
-                                    description: Text("Add audio files to this folder and rescan your library.")
-                                )
-                            } else {
-                                Section {
-                                    AuricPlayShuffleBar(
-                                        onPlay: {
-                                            if let first = folderTracks.first(where: { $0.isSupported }) {
-                                                appState.audioEngine.play(track: first, inQueue: folderTracks)
-                                            }
-                                        },
-                                        onShuffle: {
-                                            appState.audioEngine.playShuffled(tracks: folderTracks)
-                                        }
-                                    )
-                                    .padding(.vertical, 4)
-                                    .listRowSeparator(.hidden)
-                                }
-
-                                ForEach(folderTracks) { track in
-                                    TrackRowView(track: track, appState: appState, queueContext: folderTracks)
-                                }
-                            }
-                        }
-                        .listStyle(.plain)
-                        .navigationTitle(folder.displayName)
+                        FolderDetailView(folder: folder, appState: appState)
                     } label: {
                         HStack(spacing: 12) {
                             Image(systemName: folder.isBuiltInDocuments ? "iphone" : (folder.isAvailable ? "folder.fill" : "externaldrive.badge.exclamationmark"))
@@ -770,52 +1308,111 @@ struct FoldersBrowserView: View {
     }
 }
 
-struct FavoritesBrowserView: View {
+struct FolderDetailView: View {
+    let folder: LibraryFolderRecord
     @Bindable var appState: AppState
     @State private var sortOrder: TrackSortOrder = .title
+    @State private var sortAscending: Bool = true
+    @State private var filterText: String = ""
+
+    private var folderTracks: [EffectiveTrack] {
+        let base = appState.tracks.filter { $0.raw.folderId == folder.id }
+        let trimmed = filterText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let searched = trimmed.isEmpty ? base : base.filter {
+            $0.title.localizedCaseInsensitiveContains(trimmed) ||
+            $0.artist.localizedCaseInsensitiveContains(trimmed) ||
+            $0.album.localizedCaseInsensitiveContains(trimmed)
+        }
+        return sortOrder.sort(searched, ascending: sortAscending)
+    }
+
+    var body: some View {
+        List {
+            if folderTracks.isEmpty {
+                ContentUnavailableView(
+                    filterText.isEmpty ? "No Songs in Folder" : "No Matching Songs",
+                    systemImage: "folder",
+                    description: Text(filterText.isEmpty ? "Add audio files to this folder and rescan your library." : "Try a different search term.")
+                )
+            } else {
+                Section {
+                    AuricPlayShuffleBar(
+                        onPlay: {
+                            if let first = folderTracks.first(where: { $0.isSupported }) {
+                                appState.audioEngine.play(track: first, inQueue: folderTracks)
+                            }
+                        },
+                        onShuffle: {
+                            appState.audioEngine.playShuffled(tracks: folderTracks)
+                        }
+                    )
+                    .padding(.vertical, 4)
+                    .listRowSeparator(.hidden)
+                }
+
+                ForEach(folderTracks) { track in
+                    TrackRowView(track: track, appState: appState, queueContext: folderTracks)
+                }
+            }
+        }
+        .listStyle(.plain)
+        .navigationTitle(folder.displayName)
+        .searchable(text: $filterText, prompt: "Find in \(folder.displayName)")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                AuricTrackSortMenuButton(sortOrder: $sortOrder, ascending: $sortAscending)
+            }
+        }
+    }
+}
+
+struct FavoritesBrowserView: View {
+    @Bindable var appState: AppState
+    @State private var filterText: String = ""
 
     private var sortedFavorites: [EffectiveTrack] {
-        let base = appState.favoriteTracks
-        switch sortOrder {
-        case .title:
-            return base.sorted {
-                Formatters.canonicalSortName($0.title).localizedCaseInsensitiveCompare(Formatters.canonicalSortName($1.title)) == .orderedAscending
-            }
-        case .artist:
-            return base.sorted {
-                Formatters.canonicalSortName($0.artist).localizedCaseInsensitiveCompare(Formatters.canonicalSortName($1.artist)) == .orderedAscending
-            }
-        case .dateAdded:
-            return base.sorted { $0.raw.dateAdded > $1.raw.dateAdded }
-        case .recentlyPlayed:
-            return base.sorted { ($0.raw.lastPlayedAt ?? .distantPast) > ($1.raw.lastPlayedAt ?? .distantPast) }
-        case .playCount:
-            return base.sorted { $0.raw.playCount > $1.raw.playCount }
-        case .year:
-            return base.sorted { ($0.year ?? 0) > ($1.year ?? 0) }
+        let trimmed = filterText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let base = appState.favoriteTracks.filter { track in
+            guard !trimmed.isEmpty else { return true }
+            return track.title.localizedCaseInsensitiveContains(trimmed) ||
+                track.artist.localizedCaseInsensitiveContains(trimmed) ||
+                track.album.localizedCaseInsensitiveContains(trimmed)
         }
+        return appState.favoriteTrackSortOrder.sort(base, ascending: appState.favoriteTrackSortAscending)
     }
 
     var body: some View {
         List {
             if sortedFavorites.isEmpty {
                 ContentUnavailableView(
-                    "No Favorites Yet",
+                    filterText.isEmpty ? "No Favorites Yet" : "No Matching Favorites",
                     systemImage: "star",
-                    description: Text("Favorite a song in Now Playing or from any song's menu.")
+                    description: Text(filterText.isEmpty ? "Favorite a song in Now Playing or from any song's menu." : "Try a different search term.")
                 )
             } else {
                 Section {
-                    AuricPlayShuffleBar(
-                        onPlay: {
-                            if let first = sortedFavorites.first(where: { $0.isSupported }) {
-                                appState.audioEngine.play(track: first, inQueue: sortedFavorites)
+                    VStack(spacing: 10) {
+                        AuricPlayShuffleBar(
+                            onPlay: {
+                                if let first = sortedFavorites.first(where: { $0.isSupported }) {
+                                    appState.audioEngine.play(track: first, inQueue: sortedFavorites)
+                                }
+                            },
+                            onShuffle: {
+                                appState.audioEngine.playShuffled(tracks: sortedFavorites)
                             }
-                        },
-                        onShuffle: {
-                            appState.audioEngine.playShuffled(tracks: sortedFavorites)
+                        )
+
+                        HStack {
+                            Text("\(sortedFavorites.count) \(sortedFavorites.count == 1 ? "Song" : "Songs")")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Text("\(appState.favoriteTrackSortOrder.rawValue) · \(appState.favoriteTrackSortOrder.directionLabel(ascending: appState.favoriteTrackSortAscending))")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.secondary)
                         }
-                    )
+                    }
                     .padding(.vertical, 4)
                     .listRowSeparator(.hidden)
                 }
@@ -827,17 +1424,13 @@ struct FavoritesBrowserView: View {
         }
         .listStyle(.plain)
         .navigationTitle("Favorites")
+        .searchable(text: $filterText, prompt: "Find in Favorites")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Picker("Sort By", selection: $sortOrder) {
-                        ForEach(TrackSortOrder.allCases) { order in
-                            Text(order.rawValue).tag(order)
-                        }
-                    }
-                } label: {
-                    Image(systemName: "arrow.up.arrow.down")
-                }
+                AuricTrackSortMenuButton(
+                    sortOrder: $appState.favoriteTrackSortOrder,
+                    ascending: $appState.favoriteTrackSortAscending
+                )
             }
         }
     }
@@ -1113,10 +1706,21 @@ struct TrackRowView: View {
                         }
 
                         if albumTrackNumber == nil {
-                            Text(track.artist)
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
+                            HStack(spacing: 5) {
+                                Text(track.artist)
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+
+                                if appState.showTrackQualityInLists && (track.isHiRes || track.isLossless) {
+                                    Text(track.isHiRes ? "Hi-Res" : "Lossless")
+                                        .font(.system(size: 9, weight: .semibold))
+                                        .foregroundStyle(track.isHiRes ? AuricTheme.hiResGold : .secondary)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1.5)
+                                        .background(Color.secondary.opacity(0.14), in: Capsule())
+                                }
+                            }
                         }
                     }
 

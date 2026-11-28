@@ -243,21 +243,198 @@ struct AppInterfaceSettingsView: View {
             }
 
             Section {
+                HStack(spacing: 12) {
+                    ForEach(NowPlayingCoverStyle.allCases) { style in
+                        NowPlayingCoverStylePreviewCard(
+                            style: style,
+                            isSelected: appState.nowPlayingCoverStyle == style
+                        ) {
+                            Haptics.selection()
+                            withAnimation(.snappy(duration: 0.25)) {
+                                appState.nowPlayingCoverStyle = style
+                            }
+                        }
+                    }
+                }
+                .padding(.vertical, 6)
+
+                Text(appState.nowPlayingCoverStyle.subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                Toggle("Animated Motion Artwork", isOn: $appState.animatedArtworkEnabled)
+                Toggle("Show Audio Quality Badge in Player", isOn: $appState.showQualityBadgeInNowPlaying)
+            } header: {
+                Text("Now Playing Cover Style")
+            } footer: {
+                Text("Immersive Full-Bleed is the default Apple Music layout. Animated Motion Artwork plays local motion cover videos when available in your album folders.")
+            }
+
+            Section {
+                Toggle("Haptic Feedback", isOn: $appState.hapticsEnabled)
+            } header: {
+                Text("Haptics")
+            } footer: {
+                Text("Provides subtle tactile feedback for playback controls, scrubbing, favorites, and queue actions.")
+            }
+
+            Section {
                 NavigationLink {
                     HomeCustomizationSettingsView(appState: appState)
                 } label: {
-                    LabeledContent("Visible Sections", value: "\(appState.visibleHomeSections.count)")
+                    LabeledContent("Home Screen Sections", value: "\(appState.visibleHomeSections.count) of \(HomeScreenSection.allCases.count)")
                 }
 
-                Toggle("Animated Motion Artwork", isOn: $appState.animatedArtworkEnabled)
+                NavigationLink {
+                    LibraryCategoriesCustomizationView(appState: appState)
+                } label: {
+                    LabeledContent("Library Categories", value: "\(appState.visibleLibrarySections.count) of \(LibrarySection.allCases.count)")
+                }
+
+                Toggle("Show Format Badges in Song Lists", isOn: $appState.showTrackQualityInLists)
             } header: {
-                Text("Display")
+                Text("Home & Lists")
             } footer: {
-                Text("Animated Motion Artwork plays local motion cover videos when available in your album folders.")
+                Text("Enable or reorder Home screen sections and optionally display Lossless / Hi-Res badges on song rows.")
             }
         }
         .navigationTitle("App Interface")
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+struct NowPlayingCoverStylePreviewCard: View {
+    let style: NowPlayingCoverStyle
+    let isSelected: Bool
+    let onSelect: () -> Void
+
+    var body: some View {
+        Button(action: onSelect) {
+            VStack(spacing: 8) {
+                // Miniature Phone Schematic Preview
+                ZStack(alignment: .top) {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    Color(red: 0.34, green: 0.14, blue: 0.22),
+                                    Color(red: 0.12, green: 0.08, blue: 0.14)
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+
+                    switch style {
+                    case .immersiveHero:
+                        VStack(spacing: 0) {
+                            LinearGradient(
+                                colors: [
+                                    AuricTheme.appleMusicRed.opacity(0.85),
+                                    Color(red: 0.48, green: 0.18, blue: 0.42).opacity(0.75),
+                                    .clear
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                            .frame(height: 66)
+                            Spacer(minLength: 0)
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+                    case .floatingCard:
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(
+                                LinearGradient(
+                                    colors: [AuricTheme.appleMusicRed, Color.purple],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            )
+                            .frame(width: 44, height: 44)
+                            .shadow(color: .black.opacity(0.42), radius: 5, x: 0, y: 3)
+                            .padding(.top, 12)
+
+                    case .compactFramed:
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .fill(Color.white.opacity(0.14))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                        .strokeBorder(Color.white.opacity(0.28), lineWidth: 0.7)
+                                )
+                                .frame(width: 44, height: 44)
+
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(
+                                    LinearGradient(
+                                        colors: [AuricTheme.appleMusicRed, Color.indigo],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    )
+                                )
+                                .frame(width: 36, height: 36)
+                        }
+                        .padding(.top, 12)
+                    }
+
+                    // Mini Grabber + Lower Scrubber/Controls Schematic
+                    VStack(spacing: 5) {
+                        Capsule()
+                            .fill(Color.white.opacity(0.45))
+                            .frame(width: 14, height: 2)
+                            .padding(.top, 5)
+
+                        Spacer()
+
+                        VStack(alignment: .leading, spacing: 2.5) {
+                            Capsule()
+                                .fill(Color.white.opacity(0.88))
+                                .frame(width: 34, height: 3)
+                            Capsule()
+                                .fill(Color.white.opacity(0.48))
+                                .frame(width: 22, height: 2.5)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 9)
+
+                        Capsule()
+                            .fill(Color.white.opacity(0.35))
+                            .frame(height: 2)
+                            .padding(.horizontal, 9)
+
+                        HStack(spacing: 8) {
+                            Circle().fill(Color.white.opacity(0.75)).frame(width: 4, height: 4)
+                            Circle().fill(Color.white).frame(width: 6, height: 6)
+                            Circle().fill(Color.white.opacity(0.75)).frame(width: 4, height: 4)
+                        }
+                        .padding(.bottom, 7)
+                    }
+                }
+                .frame(height: 108)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(
+                            isSelected ? AuricTheme.appleMusicRed : Color.secondary.opacity(0.24),
+                            lineWidth: isSelected ? 2.2 : 0.8
+                        )
+                )
+
+                Text(style.displayName)
+                    .font(.caption2.weight(isSelected ? .bold : .medium))
+                    .foregroundStyle(isSelected ? AuricTheme.appleMusicRed : .primary)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .frame(height: 28, alignment: .top)
+
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(isSelected ? AuricTheme.appleMusicRed : .secondary.opacity(0.45))
+            }
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -544,6 +721,18 @@ struct LibraryOrganizationSettingsView: View {
 
                 Picker("Default Album Sort", selection: $appState.defaultAlbumSortOrder) {
                     ForEach(AlbumSortOrder.allCases) { order in
+                        Text(order.rawValue).tag(order)
+                    }
+                }
+
+                Picker("Default Artist Sort", selection: $appState.defaultArtistSortOrder) {
+                    ForEach(ArtistSortOrder.allCases) { order in
+                        Text(order.rawValue).tag(order)
+                    }
+                }
+
+                Picker("Default Playlist Sort", selection: $appState.defaultPlaylistListSortOrder) {
+                    ForEach(PlaylistListSortOrder.allCases) { order in
                         Text(order.rawValue).tag(order)
                     }
                 }

@@ -14,6 +14,7 @@ struct ListeningStatsSummary: Sendable, Equatable {
 struct PlaylistWithTracks: Identifiable, Hashable, Sendable {
     var playlist: PlaylistRecord
     var tracks: [EffectiveTrack]
+    var addedAtByTrackId: [Int64: Date] = [:]
 
     var id: Int64 { playlist.id ?? 0 }
 
@@ -41,6 +42,14 @@ struct PlaylistWithTracks: Identifiable, Hashable, Sendable {
 
     var totalDuration: Double {
         tracks.reduce(0.0) { $0 + $1.duration }
+    }
+
+    var losslessCount: Int {
+        tracks.filter(\.isLossless).count
+    }
+
+    func addedDate(for track: EffectiveTrack) -> Date {
+        addedAtByTrackId[track.id] ?? track.raw.dateAdded
     }
 }
 
@@ -276,6 +285,19 @@ final class AppDatabase: Sendable {
             }
         }
 
+        migrator.registerMigration("v3_playlist_sort_order") { db in
+            let columns = try db.columns(in: "playlists").map(\.name)
+            if !columns.contains("sortOrder") {
+                try db.alter(table: "playlists") { t in
+                    t.add(column: "sortOrder", .integer).notNull().defaults(to: 0)
+                }
+                let ids = try Int64.fetchAll(db, sql: "SELECT id FROM playlists ORDER BY updatedAt DESC")
+                for (index, pid) in ids.enumerated() {
+                    try db.execute(sql: "UPDATE playlists SET sortOrder = ? WHERE id = ?", arguments: [index, pid])
+                }
+            }
+        }
+
         return migrator
     }
 
@@ -470,7 +492,7 @@ final class AppDatabase: Sendable {
 
     func fetchPlaylistsWithTracks() throws -> [PlaylistWithTracks] {
         try dbWriter.read { db in
-            let playlists = try PlaylistRecord.order(Column("updatedAt").desc).fetchAll(db)
+            let playlists = try PlaylistRecord.order(Column("sortOrder").asc, Column("updatedAt").desc).fetchAll(db)
             let allItems = try PlaylistItemRecord.order(Column("position").asc).fetchAll(db)
             let allTracks = try TrackRecord.fetchAll(db)
             let hydrated = try hydrateEffectiveTracks(allTracks, in: db)
@@ -481,11 +503,16 @@ final class AppDatabase: Sendable {
                 guard let pid = pl.id else { return nil }
                 if pl.isSmart, let rules = SmartPlaylistRules.decode(from: pl.smartRulesJSON) {
                     let smartMatched = SmartPlaylistEvaluator.evaluate(rules: rules, against: hydrated)
-                    return PlaylistWithTracks(playlist: pl, tracks: smartMatched)
+                    let addedMap = Dictionary(uniqueKeysWithValues: smartMatched.map { ($0.id, $0.raw.dateAdded) })
+                    return PlaylistWithTracks(playlist: pl, tracks: smartMatched, addedAtByTrackId: addedMap)
                 } else {
                     let items = itemsByPlaylist[pid] ?? []
                     let tracks = items.compactMap { trackById[$0.trackId] }
-                    return PlaylistWithTracks(playlist: pl, tracks: tracks)
+                    var addedMap: [Int64: Date] = [:]
+                    for item in items {
+                        addedMap[item.trackId] = item.addedAt
+                    }
+                    return PlaylistWithTracks(playlist: pl, tracks: tracks, addedAtByTrackId: addedMap)
                 }
             }
         }
@@ -500,6 +527,7 @@ final class AppDatabase: Sendable {
     ) throws -> PlaylistRecord {
         try dbWriter.write { db in
             let now = Date()
+            let nextSortOrder = (try Int.fetchOne(db, sql: "SELECT COALESCE(MAX(sortOrder), -1) + 1 FROM playlists")) ?? 0
             var pl = PlaylistRecord(
                 id: nil,
                 name: name.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -507,6 +535,7 @@ final class AppDatabase: Sendable {
                 isSmart: false,
                 smartRulesJSON: nil,
                 customArtworkKey: customArtworkKey,
+                sortOrder: nextSortOrder,
                 createdAt: now,
                 updatedAt: now
             )
@@ -534,6 +563,7 @@ final class AppDatabase: Sendable {
     func createSmartPlaylist(name: String, details: String?, rules: SmartPlaylistRules) throws -> PlaylistRecord {
         try dbWriter.write { db in
             let now = Date()
+            let nextSortOrder = (try Int.fetchOne(db, sql: "SELECT COALESCE(MAX(sortOrder), -1) + 1 FROM playlists")) ?? 0
             var pl = PlaylistRecord(
                 id: nil,
                 name: name.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -541,11 +571,23 @@ final class AppDatabase: Sendable {
                 isSmart: true,
                 smartRulesJSON: rules.encodeToJSON(),
                 customArtworkKey: nil,
+                sortOrder: nextSortOrder,
                 createdAt: now,
                 updatedAt: now
             )
             try pl.insert(db)
             return pl
+        }
+    }
+
+    func updatePlaylistsOrder(orderedPlaylistIds: [Int64]) throws {
+        try dbWriter.write { db in
+            for (idx, pid) in orderedPlaylistIds.enumerated() {
+                try db.execute(
+                    sql: "UPDATE playlists SET sortOrder = ? WHERE id = ?",
+                    arguments: [idx, pid]
+                )
+            }
         }
     }
 
