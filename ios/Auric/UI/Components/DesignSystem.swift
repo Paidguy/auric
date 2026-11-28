@@ -951,16 +951,16 @@ struct InteractiveVolumeBar: View {
     }
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 13) {
             Button {
                 let next = max(0, observer.volume - 0.08)
                 pendingHardwareVolume = next
                 Haptics.selection()
             } label: {
                 Image(systemName: "speaker.fill")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(isDragging ? 0.96 : 0.54))
-                    .scaleEffect(isDragging && displayedVolume <= 0.02 ? 1.15 : 1.0)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(isDragging ? 0.94 : 0.56))
+                    .scaleEffect(isDragging && displayedVolume <= 0.02 ? 1.14 : 1.0)
                     .frame(width: 20, height: 26)
             }
             .buttonStyle(.plain)
@@ -969,19 +969,20 @@ struct InteractiveVolumeBar: View {
             GeometryReader { geo in
                 let totalWidth = max(10, geo.size.width)
                 let fillWidth = totalWidth * min(1.0, max(0.0, displayedVolume))
-                let barHeight: CGFloat = isDragging ? 12 : 5.5
+                let barHeight: CGFloat = isDragging ? 12 : 6.5
 
                 ZStack(alignment: .leading) {
-                    Capsule()
-                        .fill(Color.white.opacity(isDragging ? 0.28 : 0.20))
+                    Rectangle()
+                        .fill(Color.white.opacity(isDragging ? 0.30 : 0.24))
                         .frame(width: totalWidth, height: barHeight)
 
-                    Capsule()
-                        .fill(Color.white.opacity(isDragging ? 1.0 : 0.86))
+                    Rectangle()
+                        .fill(Color.white.opacity(isDragging ? 1.0 : 0.88))
                         .frame(width: max(0, fillWidth), height: barHeight)
                 }
                 .clipShape(Capsule())
-                .frame(height: 30)
+                .frame(width: totalWidth, height: barHeight)
+                .frame(height: 28)
                 .contentShape(Rectangle())
                 .highPriorityGesture(
                     DragGesture(minimumDistance: 0)
@@ -989,7 +990,6 @@ struct InteractiveVolumeBar: View {
                             if !isDragging {
                                 isDragging = true
                                 let touchRatio = Float(max(0, min(totalWidth, gesture.startLocation.x)) / totalWidth)
-                                // If finger starts close to current level, pan relatively; otherwise snap smoothly toward touch
                                 if abs(touchRatio - observer.volume) < 0.22 {
                                     dragStartVolume = observer.volume
                                 } else {
@@ -1011,7 +1011,7 @@ struct InteractiveVolumeBar: View {
                 )
                 .animation(.spring(response: 0.22, dampingFraction: 0.78), value: isDragging)
             }
-            .frame(height: 30)
+            .frame(height: 28)
 
             Button {
                 let next = min(1, observer.volume + 0.08)
@@ -1019,15 +1019,15 @@ struct InteractiveVolumeBar: View {
                 Haptics.selection()
             } label: {
                 Image(systemName: "speaker.wave.3.fill")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(isDragging ? 0.96 : 0.54))
-                    .scaleEffect(isDragging && displayedVolume >= 0.98 ? 1.15 : 1.0)
-                    .frame(width: 22, height: 26)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(isDragging ? 0.94 : 0.56))
+                    .scaleEffect(isDragging && displayedVolume >= 0.98 ? 1.14 : 1.0)
+                    .frame(width: 24, height: 26)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Increase Volume")
         }
-        .scaleEffect(isDragging ? 1.02 : 1.0)
+        .scaleEffect(isDragging ? 1.018 : 1.0)
         .animation(.spring(response: 0.24, dampingFraction: 0.80), value: isDragging)
         .background(
             HiddenHardwareVolumeBridge(targetVolume: $pendingHardwareVolume)
@@ -1097,19 +1097,20 @@ struct CustomInteractiveScrubber: View {
         GeometryReader { geo in
             let totalWidth = max(10, geo.size.width)
             let currentWidth = totalWidth * progress
-            let barHeight: CGFloat = isDragging ? 12 : 5.5
+            let barHeight: CGFloat = isDragging ? 12 : 6.5
 
             ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(Color.white.opacity(isDragging ? 0.28 : 0.20))
+                Rectangle()
+                    .fill(Color.white.opacity(isDragging ? 0.30 : 0.25))
                     .frame(width: totalWidth, height: barHeight)
 
-                Capsule()
-                    .fill(Color.white.opacity(isDragging ? 1.0 : 0.88))
+                Rectangle()
+                    .fill(Color.white.opacity(isDragging ? 1.0 : 0.90))
                     .frame(width: max(0, currentWidth), height: barHeight)
             }
             .clipShape(Capsule())
-            .frame(height: 30)
+            .frame(width: totalWidth, height: barHeight)
+            .frame(height: 24)
             .contentShape(Rectangle())
             .highPriorityGesture(
                 DragGesture(minimumDistance: 0)
@@ -1119,7 +1120,6 @@ struct CustomInteractiveScrubber: View {
                             isDragging = true
                             let touchRatio = Double(max(0, min(totalWidth, gesture.startLocation.x)) / totalWidth)
                             let currentRatio = min(1.0, max(0.0, currentTime / safeDuration))
-                            // Authentic Apple Music scrubbing: pan relatively when grabbing near playhead, or jump when tapping far away
                             if abs(touchRatio - currentRatio) < 0.18 {
                                 dragStartTime = currentTime
                             } else {
@@ -1146,7 +1146,7 @@ struct CustomInteractiveScrubber: View {
             .scaleEffect(x: isDragging ? 1.012 : 1.0, y: 1.0)
             .animation(.spring(response: 0.22, dampingFraction: 0.78), value: isDragging)
         }
-        .frame(height: 30)
+        .frame(height: 24)
     }
 }
 
@@ -1155,7 +1155,7 @@ struct CustomInteractiveScrubber: View {
 struct AirPlayRoutePickerButton: UIViewRepresentable {
     func makeUIView(context: Context) -> AVRoutePickerView {
         let picker = AVRoutePickerView(frame: .zero)
-        picker.tintColor = UIColor.white.withAlphaComponent(0.78)
+        picker.tintColor = UIColor.white.withAlphaComponent(0.68)
         picker.activeTintColor = UIColor(red: 0.980, green: 0.141, blue: 0.235, alpha: 1.0)
         picker.prioritizesVideoDevices = false
         return picker
@@ -1184,52 +1184,54 @@ struct DynamicArtworkBackdropView: View {
         TimelineView(.animation(minimumInterval: 1.0 / 20.0, paused: !shouldAnimate)) { timeline in
             let t = shouldAnimate ? timeline.date.timeIntervalSinceReferenceDate : 0
             let energy = Double(min(0.35, max(0, audioLevel)))
-            let dx = Float(sin(t * 0.26) * (0.12 + energy * 0.18))
-            let dy = Float(cos(t * 0.21) * (0.12 + energy * 0.18))
+            let dx = Float(sin(t * 0.24) * (0.10 + energy * 0.14))
+            let dy = Float(cos(t * 0.19) * (0.10 + energy * 0.14))
 
             ZStack {
+                palette.backgroundBottom
+
                 if #available(iOS 18.0, *) {
                     MeshGradient(
                         width: 3,
                         height: 3,
                         points: [
-                            .init(0.0, 0.0), .init(0.5 + dx * 0.42, 0.0), .init(1.0, 0.0),
-                            .init(0.0, 0.5 + dy * 0.42), .init(0.5 + dx, 0.5 + dy), .init(1.0, 0.5 - dy * 0.42),
-                            .init(0.0, 1.0), .init(0.5 - dx * 0.42, 1.0), .init(1.0, 1.0)
+                            .init(0.0, 0.0), .init(0.5 + dx * 0.35, 0.0), .init(1.0, 0.0),
+                            .init(0.0, 0.5 + dy * 0.35), .init(0.5 + dx, 0.5 + dy), .init(1.0, 0.5 - dy * 0.35),
+                            .init(0.0, 1.0), .init(0.5 - dx * 0.35, 1.0), .init(1.0, 1.0)
                         ],
                         colors: [
-                            palette.primary.opacity(0.76), palette.backgroundTop.opacity(0.95), palette.primary.opacity(0.62),
-                            palette.secondary.opacity(0.66), palette.primary.opacity(0.54 + energy * 0.22), palette.backgroundBottom,
-                            palette.backgroundBottom, palette.secondary.opacity(0.46), Color(red: 0.06, green: 0.06, blue: 0.08)
+                            palette.backgroundTop, palette.primary.opacity(0.72), palette.backgroundTop,
+                            palette.secondary.opacity(0.84), palette.backgroundTop.opacity(0.92), palette.secondary.opacity(0.76),
+                            palette.backgroundBottom, palette.backgroundBottom.opacity(0.96), palette.backgroundBottom
                         ]
                     )
                 } else {
                     LinearGradient(
                         colors: [
-                            palette.primary.opacity(0.72),
                             palette.backgroundTop,
-                            palette.backgroundBottom,
-                            Color(red: 0.06, green: 0.06, blue: 0.08)
+                            palette.secondary.opacity(0.85),
+                            palette.backgroundBottom
                         ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
+                        startPoint: .top,
+                        endPoint: .bottom
                     )
                 }
 
                 if let artworkKey {
                     ArtworkImageView(artworkKey: artworkKey, cornerRadius: 0)
-                        .blur(radius: 88)
-                        .scaleEffect(1.45 + CGFloat(energy * 0.08))
-                        .opacity(0.48)
-                        .saturation(1.24)
+                        .blur(radius: 72)
+                        .scaleEffect(1.38 + CGFloat(energy * 0.05))
+                        .opacity(0.54)
+                        .saturation(1.22)
                 }
 
-                // Balanced editorial scrim so crisp white typography & controls pop effortlessly
+                // Subtle deep atmospheric gradient in the lower control deck for crisp white contrast without grey muddiness
                 LinearGradient(
-                    colors: [
-                        Color.black.opacity(0.10),
-                        Color.black.opacity(0.22),
-                        Color.black.opacity(0.46)
+                    stops: [
+                        .init(color: Color.black.opacity(0.06), location: 0.0),
+                        .init(color: Color.black.opacity(0.14), location: 0.48),
+                        .init(color: palette.backgroundBottom.opacity(0.78), location: 0.72),
+                        .init(color: Color.black.opacity(0.32), location: 1.0)
                     ],
                     startPoint: .top,
                     endPoint: .bottom
