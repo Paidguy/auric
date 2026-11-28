@@ -700,6 +700,7 @@ struct AlbumDetailView: View {
     let album: AlbumRecord
     @Bindable var appState: AppState
     @State private var albumTracks: [EffectiveTrack] = []
+    @State private var palette: ArtworkPalette = .defaultAuric
 
     var body: some View {
         ScrollView {
@@ -715,10 +716,10 @@ struct AlbumDetailView: View {
                         isPlaying: true,
                         scalesWhenPaused: false
                     )
-                    .frame(width: 262, height: 262)
-                    .padding(.top, 12)
+                    .frame(width: 268, height: 268)
+                    .padding(.top, 10)
 
-                    VStack(spacing: 4) {
+                    VStack(spacing: 5) {
                         Text(album.title)
                             .font(.title2.bold())
                             .multilineTextAlignment(.center)
@@ -746,10 +747,15 @@ struct AlbumDetailView: View {
                             if let year = album.year {
                                 Text("· \(String(year))")
                             }
-                            if album.isHiRes {
-                                Text("· Hi-Res Lossless")
-                            } else if album.isLossless {
-                                Text("· Lossless")
+                            if album.isHiRes || album.isLossless {
+                                HStack(spacing: 3) {
+                                    Image(systemName: "waveform")
+                                        .font(.system(size: 9, weight: .bold))
+                                    Text(album.isHiRes ? "Hi-Res Lossless" : "Lossless")
+                                }
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2.5)
+                                .background(Color.primary.opacity(0.08), in: Capsule())
                             }
                         }
                         .font(.caption.weight(.semibold))
@@ -786,35 +792,50 @@ struct AlbumDetailView: View {
                         if idx + 1 < albumTracks.count {
                             Divider()
                                 .padding(.leading, 52)
+                                .padding(.trailing, 20)
                         }
                     }
                 }
 
-                Text("\(albumTracks.count) songs, \(Formatters.formatDuration(album.totalDuration))")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 20)
-                    .padding(.top, 4)
-                    .auricTabBottomClearance()
+                VStack(alignment: .leading, spacing: 3) {
+                    if let year = album.year {
+                        Text(String(year))
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(.secondary)
+                    }
+                    Text("\(albumTracks.count) \(albumTracks.count == 1 ? "song" : "songs"), \(Formatters.formatDuration(album.totalDuration))")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 20)
+                .padding(.top, 4)
+                .auricTabBottomClearance()
             }
         }
         .background(alignment: .top) {
-            if let key = album.artworkKey, !key.isEmpty {
-                ArtworkImageView(artworkKey: key, cornerRadius: 0)
-                    .frame(height: 400)
-                    .blur(radius: 72)
-                    .opacity(0.26)
-                    .mask(
-                        LinearGradient(
-                            colors: [.black, .black.opacity(0.55), .clear],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
-                    .ignoresSafeArea(edges: .top)
-                    .allowsHitTesting(false)
+            ZStack {
+                LinearGradient(
+                    colors: [palette.primary.opacity(0.24), palette.secondary.opacity(0.10), .clear],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                if let key = album.artworkKey, !key.isEmpty {
+                    ArtworkImageView(artworkKey: key, cornerRadius: 0)
+                        .blur(radius: 78)
+                        .opacity(0.28)
+                }
             }
+            .frame(height: 440)
+            .mask(
+                LinearGradient(
+                    colors: [.black, .black.opacity(0.55), .clear],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
+            .ignoresSafeArea(edges: .top)
+            .allowsHitTesting(false)
         }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -854,6 +875,7 @@ struct AlbumDetailView: View {
             if let albumId = album.id {
                 albumTracks = (try? AppDatabase.shared.fetchTracks(forAlbumId: albumId)) ?? []
             }
+            palette = await ArtworkCache.shared.palette(forKey: album.artworkKey)
         }
     }
 }
@@ -876,124 +898,94 @@ struct TrackRowView: View {
     }
 
     var body: some View {
-        Button {
-            Haptics.lightImpact()
-            appState.audioEngine.play(track: track, inQueue: queueContext)
-        } label: {
-            HStack(spacing: 12) {
-                if let trackNum = albumTrackNumber {
-                    Text("\(trackNum)")
-                        .font(.subheadline.monospacedDigit())
-                        .foregroundStyle(isCurrentTrack ? AuricTheme.appleMusicRed : .secondary)
-                        .frame(width: 24, alignment: .center)
-                } else {
-                    ArtworkImageView(artworkKey: track.artworkKey, cornerRadius: 7)
-                        .frame(width: 48, height: 48)
-                        .opacity(track.isSupported ? 1.0 : 0.45)
-                }
-
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text(track.title)
-                            .font(.body)
-                            .foregroundStyle(
-                                isCurrentTrack
-                                    ? AuricTheme.appleMusicRed
-                                    : (track.isSupported ? .primary : .secondary)
+        HStack(spacing: 10) {
+            Button {
+                Haptics.lightImpact()
+                appState.audioEngine.play(track: track, inQueue: queueContext)
+            } label: {
+                HStack(spacing: 12) {
+                    if let trackNum = albumTrackNumber {
+                        if isCurrentTrack {
+                            AnimatedEqualizerBars(
+                                isPlaying: appState.audioEngine.isPlaying,
+                                color: AuricTheme.appleMusicRed,
+                                barWidth: 2.5,
+                                maxHeight: 13
                             )
-                            .lineLimit(1)
+                            .frame(width: 24, alignment: .center)
+                        } else {
+                            Text("\(trackNum)")
+                                .font(.subheadline.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .frame(width: 24, alignment: .center)
+                        }
+                    } else {
+                        ZStack {
+                            ArtworkImageView(artworkKey: track.artworkKey, cornerRadius: 7)
+                                .frame(width: 48, height: 48)
+                                .opacity(track.isSupported ? 1.0 : 0.45)
 
-                        if track.isFavorite {
-                            Image(systemName: "star.fill")
-                                .font(.system(size: 10))
-                                .foregroundStyle(AuricTheme.appleMusicRed)
+                            if isCurrentTrack {
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(Color.black.opacity(0.45))
+                                    .frame(width: 48, height: 48)
+                                AnimatedEqualizerBars(
+                                    isPlaying: appState.audioEngine.isPlaying,
+                                    color: .white,
+                                    barWidth: 2.6,
+                                    maxHeight: 15
+                                )
+                            }
                         }
                     }
 
-                    if albumTrackNumber == nil {
-                        Text(track.artist)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 5) {
+                            Text(track.title)
+                                .font(.body.weight(isCurrentTrack ? .semibold : .regular))
+                                .foregroundStyle(
+                                    isCurrentTrack
+                                        ? AuricTheme.appleMusicRed
+                                        : (track.isSupported ? .primary : .secondary)
+                                )
+                                .lineLimit(1)
+
+                            if track.isFavorite {
+                                Image(systemName: "star.fill")
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(AuricTheme.appleMusicRed)
+                            }
+                        }
+
+                        if albumTrackNumber == nil {
+                            Text(track.artist)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
                     }
-                }
 
-                Spacer()
-
-                if isCurrentTrack && appState.audioEngine.isPlaying {
-                    Image(systemName: "waveform")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(AuricTheme.appleMusicRed)
-                } else if track.isSupported {
-                    Text(Formatters.formatDuration(track.duration))
-                        .font(.subheadline.monospacedDigit())
-                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
                 }
+                .padding(.vertical, albumTrackNumber != nil ? 11 : 6)
+                .contentShape(Rectangle())
             }
-            .padding(.vertical, albumTrackNumber != nil ? 11 : 6)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(!track.isSupported)
-        .contextMenu {
-            if track.isSupported {
-                Button {
-                    appState.audioEngine.playNext(track)
-                } label: {
-                    Label("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward")
-                }
+            .buttonStyle(.plain)
+            .disabled(!track.isSupported)
 
-                Button {
-                    appState.audioEngine.addToQueue(track)
-                } label: {
-                    Label("Play Last", systemImage: "text.line.last.and.arrowtriangle.forward")
-                }
-
-                Button {
-                    showAddToPlaylistSheet = true
-                } label: {
-                    Label("Add to a Playlist...", systemImage: "text.badge.plus")
-                }
-
-                Button {
-                    appState.toggleFavorite(for: track)
-                } label: {
-                    Label(
-                        track.isFavorite ? "Undo Favorite" : "Favorite",
-                        systemImage: track.isFavorite ? "star.slash" : "star"
-                    )
-                }
-
-                Divider()
-            }
-
-            if let matchedAlbum = appState.albums.first(where: { $0.id == track.raw.albumId || $0.title == track.album }) {
-                Button {
-                    navigateToAlbum = matchedAlbum
-                } label: {
-                    Label("Go to Album", systemImage: "square.stack")
-                }
-            }
-
-            if let matchedArtist = appState.artists.first(where: { $0.name == track.artist || $0.id == track.raw.artistId }) {
-                Button {
-                    navigateToArtist = matchedArtist
-                } label: {
-                    Label("Go to Artist", systemImage: "music.mic")
-                }
-            }
-
-            Button {
-                showInfoSheet = true
+            Menu {
+                trackMenuActions
             } label: {
-                Label("Song Info", systemImage: "info.circle")
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 30, height: 36)
+                    .contentShape(Rectangle())
             }
-
-            if let fileURL = appState.bookmarkManager.resolveTrackURL(for: track.raw) {
-                ShareLink(item: fileURL) {
-                    Label("Share Song", systemImage: "square.and.arrow.up")
-                }
-            }
+            .accessibilityLabel("More options for \(track.title)")
+        }
+        .contextMenu {
+            trackMenuActions
         }
         .sheet(isPresented: $showInfoSheet) {
             TrackInfoSheetView(track: track, appState: appState)
@@ -1006,6 +998,68 @@ struct TrackRowView: View {
         }
         .navigationDestination(item: $navigateToArtist) { artist in
             ArtistDetailView(artist: artist, appState: appState)
+        }
+    }
+
+    @ViewBuilder
+    private var trackMenuActions: some View {
+        if track.isSupported {
+            Button {
+                appState.audioEngine.playNext(track)
+            } label: {
+                Label("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward")
+            }
+
+            Button {
+                appState.audioEngine.addToQueue(track)
+            } label: {
+                Label("Play Last", systemImage: "text.line.last.and.arrowtriangle.forward")
+            }
+
+            Button {
+                showAddToPlaylistSheet = true
+            } label: {
+                Label("Add to a Playlist...", systemImage: "text.badge.plus")
+            }
+
+            Button {
+                appState.toggleFavorite(for: track)
+            } label: {
+                Label(
+                    track.isFavorite ? "Undo Favorite" : "Favorite",
+                    systemImage: track.isFavorite ? "star.slash" : "star"
+                )
+            }
+
+            Divider()
+        }
+
+        if let matchedAlbum = appState.albums.first(where: { $0.id == track.raw.albumId || $0.title == track.album }) {
+            Button {
+                navigateToAlbum = matchedAlbum
+            } label: {
+                Label("Go to Album", systemImage: "square.stack")
+            }
+        }
+
+        if let matchedArtist = appState.artists.first(where: { $0.name == track.artist || $0.id == track.raw.artistId }) {
+            Button {
+                navigateToArtist = matchedArtist
+            } label: {
+                Label("Go to Artist", systemImage: "music.mic")
+            }
+        }
+
+        Button {
+            showInfoSheet = true
+        } label: {
+            Label("Song Info", systemImage: "info.circle")
+        }
+
+        if let fileURL = appState.bookmarkManager.resolveTrackURL(for: track.raw) {
+            ShareLink(item: fileURL) {
+                Label("Share Song", systemImage: "square.and.arrow.up")
+            }
         }
     }
 }

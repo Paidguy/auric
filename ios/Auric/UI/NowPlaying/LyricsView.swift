@@ -1,330 +1,179 @@
 import SwiftUI
 
-// MARK: - Apple Music Style Full-Screen Synced Lyrics View
-
-struct AppleStyleLyricsView: View {
-    let document: LyricsDocument
-    @Bindable var appState: AppState
+struct LyricsView: View {
+    let document: LyricsDocument?
+    let currentTime: TimeInterval
+    let isLoading: Bool
+    let onSeek: (TimeInterval) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isManualScrolling = false
+    @State private var userIsScrollingManually = false
     @State private var manualScrollResetTask: Task<Void, Never>?
 
-    private var engine: AudioPlayerEngine { appState.audioEngine }
-
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !engine.isPlaying || reduceMotion)) { _ in
-            let compensatedTime = max(0, engine.currentTime - engine.outputLatency)
-            let activeIdx = document.activeLineIndex(at: compensatedTime)
+        Group {
+            if isLoading {
+                VStack(spacing: 12) {
+                    ProgressView()
+                        .tint(.white)
+                    Text("Loading lyrics...")
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.62))
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let doc = document, !doc.lines.isEmpty {
+                if doc.isTimeSynced {
+                    syncedLyricsList(document: doc)
+                } else {
+                    plainLyricsScroll(lines: doc.lines)
+                }
+            } else {
+                VStack(spacing: 12) {
+                    Image(systemName: "quote.bubble")
+                        .font(.system(size: 38, weight: .light))
+                        .foregroundStyle(.white.opacity(0.45))
 
-            ScrollViewReader { proxy in
-                ZStack(alignment: .bottom) {
-                    ScrollView(showsIndicators: false) {
-                        LazyVStack(alignment: .leading, spacing: 26) {
-                            ForEach(document.lines) { line in
-                                let isActive = (activeIdx == line.index)
-                                let distance = abs(line.index - (activeIdx ?? 0))
-                                let cellAlign: HorizontalAlignment = line.isRightAlignedDuet ? .trailing : .leading
+                    Text("No Lyrics Available")
+                        .font(.headline)
+                        .foregroundStyle(.white.opacity(0.86))
 
-                                VStack(alignment: cellAlign, spacing: 8) {
-                                    if line.hasPrecedingInstrumentalGap &&
-                                        compensatedTime >= line.precedingGapStart &&
-                                        compensatedTime < line.startTime {
-                                        InstrumentalDotsView(
-                                            progress: min(
-                                                1.0,
-                                                max(0.0, (compensatedTime - line.precedingGapStart) / max(0.5, line.startTime - line.precedingGapStart))
-                                            ),
-                                            reduceMotion: reduceMotion
-                                        )
-                                        .padding(.vertical, 6)
-                                    }
+                    Text("Embedded lyrics and matching .lrc or .ttml files appear here automatically.")
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.56))
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 20)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+    }
 
-                                    LyricsLineCellView(
-                                        line: line,
-                                        isActive: isActive,
-                                        distanceFromActive: distance,
-                                        playbackTime: compensatedTime,
-                                        wordSyncEnabled: document.isWordSynced && !reduceMotion,
-                                        reduceMotion: reduceMotion
-                                    ) {
-                                        Haptics.selection()
-                                        isManualScrolling = false
-                                        engine.seek(to: line.startTime)
-                                        if !engine.isPlaying {
-                                            engine.resume()
-                                        }
-                                    }
-                                }
-                                .frame(
-                                    maxWidth: .infinity,
-                                    alignment: line.isRightAlignedDuet ? .trailing : .leading
-                                )
-                                .id(line.index)
-                            }
+    private func syncedLyricsList(document: LyricsDocument) -> some View {
+        let lines = document.lines
+        let activeIdx = document.activeLineIndex(at: currentTime)
 
-                            Spacer(minLength: 96)
-                        }
-                        .padding(.horizontal, 28)
-                        .padding(.top, 20)
-                    }
-                    .simultaneousGesture(
-                        DragGesture(minimumDistance: 28)
-                            .onChanged { _ in
-                                pauseAutoScrollTemporarily()
-                            }
-                    )
-                    .onChange(of: activeIdx) { _, newIdx in
-                        guard let newIdx, !isManualScrolling else { return }
-                        if reduceMotion {
-                            proxy.scrollTo(newIdx, anchor: UnitPoint(x: 0.5, y: 0.28))
-                        } else {
-                            withAnimation(.spring(response: 0.48, dampingFraction: 0.84)) {
-                                proxy.scrollTo(newIdx, anchor: UnitPoint(x: 0.5, y: 0.28))
-                            }
-                        }
-                    }
+        return ScrollViewReader { proxy in
+            ScrollView(.vertical, showsIndicators: false) {
+                LazyVStack(alignment: .leading, spacing: 24) {
+                    Spacer(minLength: 26)
 
-                    if isManualScrolling && document.isTimeSynced {
+                    ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
+                        let isActive = (index == activeIdx)
+                        let distance = activeIdx.map { abs(index - $0) } ?? 99
+                        let isPast = activeIdx.map { index < $0 } ?? false
+                        let horizontalAlignment: HorizontalAlignment = line.isRightAlignedDuet ? .trailing : .leading
+                        let textAlignment: TextAlignment = line.isRightAlignedDuet ? .trailing : .leading
+                        let frameAlignment: Alignment = line.isRightAlignedDuet ? .trailing : .leading
+
                         Button {
-                            isManualScrolling = false
-                            if let activeIdx {
-                                withAnimation(.spring(response: 0.42, dampingFraction: 0.82)) {
-                                    proxy.scrollTo(activeIdx, anchor: UnitPoint(x: 0.5, y: 0.28))
+                            Haptics.selection()
+                            onSeek(line.startTime)
+                            userIsScrollingManually = false
+                        } label: {
+                            VStack(alignment: horizontalAlignment, spacing: 5) {
+                                Group {
+                                    if !line.words.isEmpty, isActive {
+                                        wordHighlightedText(line: line)
+                                    } else {
+                                        Text(line.text)
+                                    }
+                                }
+                                .font(.system(size: line.isBackgroundVocal ? 20 : 27, weight: .bold))
+                                .tracking(-0.3)
+                                .lineSpacing(3)
+                                .foregroundStyle(
+                                    isActive
+                                        ? Color.white
+                                        : (isPast ? Color.white.opacity(0.28) : Color.white.opacity(0.42))
+                                )
+
+                                if let translation = line.translationText, !translation.isEmpty {
+                                    Text(translation)
+                                        .font(.system(size: 16, weight: .medium))
+                                        .foregroundStyle(isActive ? Color.white.opacity(0.76) : Color.white.opacity(0.32))
+                                }
+
+                                if let bgVocal = line.backgroundVocalText, !bgVocal.isEmpty {
+                                    Text(bgVocal)
+                                        .font(.system(size: 15, weight: .semibold))
+                                        .foregroundStyle(isActive ? Color.white.opacity(0.64) : Color.white.opacity(0.26))
                                 }
                             }
-                        } label: {
-                            Label("Resume Sync", systemImage: "arrow.up.and.down.text.horizontal")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 8)
-                                .auricGlassCapsule(clear: true, interactive: true)
+                            .blur(radius: reduceMotion ? 0 : (isActive ? 0 : (distance == 1 ? 0.5 : 1.5)))
+                            .scaleEffect(isActive ? 1.0 : 0.96, anchor: line.isRightAlignedDuet ? .trailing : .leading)
+                            .multilineTextAlignment(textAlignment)
+                            .frame(maxWidth: .infinity, alignment: frameAlignment)
+                            .animation(
+                                reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.84),
+                                value: activeIdx
+                            )
                         }
                         .buttonStyle(.plain)
-                        .padding(.bottom, 12)
+                        .id(line.id)
+                    }
+
+                    Spacer(minLength: 140)
+                }
+                .padding(.horizontal, 2)
+            }
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 12)
+                    .onChanged { _ in
+                        userIsScrollingManually = true
+                        manualScrollResetTask?.cancel()
+                        manualScrollResetTask = Task {
+                            try? await Task.sleep(nanoseconds: 4_500_000_000)
+                            if !Task.isCancelled {
+                                await MainActor.run {
+                                    userIsScrollingManually = false
+                                }
+                            }
+                        }
+                    }
+            )
+            .onChange(of: activeIdx) { _, newIndex in
+                guard !userIsScrollingManually,
+                      let idx = newIndex,
+                      idx < lines.count else { return }
+                if reduceMotion {
+                    proxy.scrollTo(lines[idx].id, anchor: UnitPoint(x: 0.5, y: 0.28))
+                } else {
+                    withAnimation(.spring(response: 0.44, dampingFraction: 0.86)) {
+                        proxy.scrollTo(lines[idx].id, anchor: UnitPoint(x: 0.5, y: 0.28))
                     }
                 }
             }
         }
     }
 
-    private func pauseAutoScrollTemporarily() {
-        isManualScrolling = true
-        manualScrollResetTask?.cancel()
-        manualScrollResetTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 4_500_000_000)
-            if !Task.isCancelled {
-                isManualScrolling = false
-            }
+    private func wordHighlightedText(line: LyricsLine) -> Text {
+        var combined = Text("")
+        for (idx, word) in line.words.enumerated() {
+            let isSung = currentTime >= word.startTime
+            let piece = Text(word.text + (idx + 1 < line.words.count ? " " : ""))
+                .foregroundStyle(isSung ? Color.white : Color.white.opacity(0.42))
+            combined = combined + piece
         }
-    }
-}
-
-// MARK: - Single Lyric Line Cell
-
-struct LyricsLineCellView: View {
-    let line: LyricsLine
-    let isActive: Bool
-    let distanceFromActive: Int
-    let playbackTime: TimeInterval
-    let wordSyncEnabled: Bool
-    let reduceMotion: Bool
-    let onTapSeek: () -> Void
-
-    private let baseFontSize: CGFloat = 26
-    private let bgFontSize: CGFloat = 19
-
-    private var lineOpacity: Double {
-        if isActive { return 1.0 }
-        switch distanceFromActive {
-        case 1: return 0.48
-        case 2: return 0.34
-        default: return 0.22
-        }
+        return combined
     }
 
-    private var blurRadius: CGFloat {
-        guard !reduceMotion && !isActive else { return 0 }
-        return min(3.2, CGFloat(distanceFromActive) * 0.75)
-    }
+    private func plainLyricsScroll(lines: [LyricsLine]) -> some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 14) {
+                Spacer(minLength: 18)
 
-    private var textAlign: TextAlignment {
-        line.isRightAlignedDuet ? .trailing : .leading
-    }
-
-    var body: some View {
-        Button(action: onTapSeek) {
-            VStack(
-                alignment: line.isRightAlignedDuet ? .trailing : .leading,
-                spacing: 6
-            ) {
-                if isActive && wordSyncEnabled && !line.words.isEmpty {
-                    WordSyncedLineFlowView(
-                        words: line.words,
-                        playbackTime: playbackTime,
-                        fontSize: line.isBackgroundVocal ? bgFontSize : baseFontSize,
-                        isRightAligned: line.isRightAlignedDuet
-                    )
-                } else {
+                ForEach(lines) { line in
                     Text(line.text)
-                        .font(.system(
-                            size: line.isBackgroundVocal ? bgFontSize : baseFontSize,
-                            weight: .bold
-                        ))
-                        .foregroundStyle(.white.opacity(lineOpacity))
-                        .multilineTextAlignment(textAlign)
+                        .font(.system(size: 22, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.90))
+                        .lineSpacing(6)
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
-                if let bg = line.backgroundVocalText, !bg.isEmpty {
-                    Text(bg)
-                        .font(.system(size: bgFontSize, weight: .semibold))
-                        .foregroundStyle(.white.opacity(isActive ? 0.72 : 0.30))
-                        .multilineTextAlignment(textAlign)
-                }
-
-                if let translation = line.translationText, !translation.isEmpty {
-                    Text(translation)
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(.white.opacity(isActive ? 0.68 : 0.28))
-                        .multilineTextAlignment(textAlign)
-                }
+                Spacer(minLength: 90)
             }
-            .scaleEffect(isActive && !reduceMotion ? 1.02 : 1.0, anchor: line.isRightAlignedDuet ? .trailing : .leading)
-            .blur(radius: blurRadius)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.26), value: isActive)
-            .contentShape(Rectangle())
+            .padding(.horizontal, 2)
         }
-        .buttonStyle(.plain)
-    }
-}
-
-// MARK: - Word-by-Word Sweep Flow View
-
-struct WordSyncedLineFlowView: View {
-    let words: [LyricsWordSpan]
-    let playbackTime: TimeInterval
-    let fontSize: CGFloat
-    let isRightAligned: Bool
-
-    var body: some View {
-        WrappingWordLayout(alignment: isRightAligned ? .trailing : .leading, horizontalSpacing: fontSize * 0.26, verticalSpacing: 4) {
-            ForEach(words) { word in
-                let progress = wordProgress(for: word)
-                ZStack(alignment: .leading) {
-                    Text(word.text)
-                        .font(.system(size: fontSize, weight: .bold))
-                        .foregroundStyle(.white.opacity(0.36))
-
-                    Text(word.text)
-                        .font(.system(size: fontSize, weight: .bold))
-                        .foregroundStyle(.white)
-                        .mask(
-                            GeometryReader { geo in
-                                Rectangle()
-                                    .frame(width: geo.size.width * progress)
-                            }
-                        )
-                }
-                .offset(y: (progress > 0.01 && progress < 0.99) ? -1.5 : 0)
-            }
-        }
-    }
-
-    private func wordProgress(for word: LyricsWordSpan) -> CGFloat {
-        if playbackTime <= word.startTime { return 0.0 }
-        if playbackTime >= word.endTime { return 1.0 }
-        let dur = max(0.05, word.endTime - word.startTime)
-        return CGFloat(min(1.0, max(0.0, (playbackTime - word.startTime) / dur)))
-    }
-}
-
-struct WrappingWordLayout: Layout {
-    var alignment: HorizontalAlignment = .leading
-    var horizontalSpacing: CGFloat = 7
-    var verticalSpacing: CGFloat = 4
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let maxWidth = proposal.width ?? 320
-        let rows = computeRows(maxWidth: maxWidth, subviews: subviews)
-        let totalHeight = rows.reduce(CGFloat(0)) { acc, row in
-            acc + row.height
-        } + CGFloat(max(0, rows.count - 1)) * verticalSpacing
-        return CGSize(width: maxWidth, height: totalHeight)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let rows = computeRows(maxWidth: bounds.width, subviews: subviews)
-        var y = bounds.minY
-
-        for row in rows {
-            var x: CGFloat = (alignment == .trailing) ? (bounds.maxX - row.width) : bounds.minX
-
-            for item in row.items {
-                item.subview.place(
-                    at: CGPoint(x: x, y: y),
-                    proposal: ProposedViewSize(item.size)
-                )
-                x += item.size.width + horizontalSpacing
-            }
-            y += row.height + verticalSpacing
-        }
-    }
-
-    private struct RowItem {
-        let subview: LayoutSubview
-        let size: CGSize
-    }
-
-    private struct RowData {
-        var items: [RowItem] = []
-        var width: CGFloat = 0
-        var height: CGFloat = 0
-    }
-
-    private func computeRows(maxWidth: CGFloat, subviews: Subviews) -> [RowData] {
-        var rows: [RowData] = []
-        var currentRow = RowData()
-
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            let nextWidth = currentRow.items.isEmpty ? size.width : (currentRow.width + horizontalSpacing + size.width)
-            if nextWidth > maxWidth && !currentRow.items.isEmpty {
-                rows.append(currentRow)
-                currentRow = RowData(items: [RowItem(subview: subview, size: size)], width: size.width, height: size.height)
-            } else {
-                currentRow.items.append(RowItem(subview: subview, size: size))
-                currentRow.width = nextWidth
-                currentRow.height = max(currentRow.height, size.height)
-            }
-        }
-
-        if !currentRow.items.isEmpty {
-            rows.append(currentRow)
-        }
-        return rows
-    }
-}
-
-// MARK: - Three-Dot Instrumental Gap Indicator
-
-struct InstrumentalDotsView: View {
-    let progress: Double
-    let reduceMotion: Bool
-
-    var body: some View {
-        HStack(spacing: 8) {
-            ForEach(0 ..< 3, id: \.self) { index in
-                let threshold = Double(index) / 3.0
-                let isLit = progress >= threshold
-                Circle()
-                    .fill(Color.white.opacity(isLit ? 0.95 : 0.30))
-                    .frame(width: 10, height: 10)
-                    .scaleEffect(isLit && !reduceMotion ? 1.18 : 0.92)
-                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: isLit)
-            }
-        }
-        .padding(.vertical, 4)
-        .accessibilityLabel("Instrumental break")
     }
 }

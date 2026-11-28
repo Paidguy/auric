@@ -16,20 +16,20 @@ struct LiquidGlassMiniPlayerAccessory: View {
     var body: some View {
         let isInline = (placement == .inline)
 
-        HStack(spacing: isInline ? 8 : 12) {
+        HStack(spacing: isInline ? 8 : 11) {
             Button {
                 guard engine.currentTrack != nil else { return }
                 Haptics.lightImpact()
                 onExpand()
             } label: {
-                HStack(spacing: isInline ? 8 : 11) {
+                HStack(spacing: isInline ? 8 : 10) {
                     ArtworkImageView(
                         artworkKey: engine.currentTrack?.artworkKey,
                         cornerRadius: isInline ? 6 : 8,
                         fullResolution: false
                     )
                     .frame(width: isInline ? 28 : 38, height: isInline ? 28 : 38)
-                    .shadow(color: Color.black.opacity(0.14), radius: 3, x: 0, y: 1)
+                    .shadow(color: Color.black.opacity(0.16), radius: 4, x: 0, y: 1.5)
 
                     if isInline {
                         Text(engine.currentTrack?.title ?? "Not Playing")
@@ -37,7 +37,7 @@ struct LiquidGlassMiniPlayerAccessory: View {
                             .foregroundStyle(engine.currentTrack == nil ? .secondary : .primary)
                             .lineLimit(1)
                     } else {
-                        VStack(alignment: .leading, spacing: 1) {
+                        VStack(alignment: .leading, spacing: 1.5) {
                             Text(engine.currentTrack?.title ?? "Not Playing")
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(engine.currentTrack == nil ? .secondary : .primary)
@@ -138,21 +138,21 @@ struct MiniPlayerView: View {
 
     var body: some View {
         if let track = engine.currentTrack {
-            HStack(spacing: 12) {
+            HStack(spacing: 11) {
                 Button {
                     Haptics.lightImpact()
                     onExpand()
                 } label: {
-                    HStack(spacing: 12) {
+                    HStack(spacing: 11) {
                         ArtworkImageView(
                             artworkKey: track.artworkKey,
                             cornerRadius: 8,
                             fullResolution: false
                         )
                         .frame(width: 40, height: 40)
-                        .shadow(color: Color.black.opacity(0.14), radius: 4, x: 0, y: 2)
+                        .shadow(color: Color.black.opacity(0.16), radius: 4, x: 0, y: 2)
 
-                        VStack(alignment: .leading, spacing: 1) {
+                        VStack(alignment: .leading, spacing: 1.5) {
                             Text(track.title)
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(.primary)
@@ -178,7 +178,7 @@ struct MiniPlayerView: View {
                         .font(.system(size: 19, weight: .semibold))
                         .foregroundStyle(.primary)
                         .contentTransition(.symbolEffect(.replace))
-                        .frame(width: 40, height: 40)
+                        .frame(width: 38, height: 38)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(ScaleTouchButtonStyle())
@@ -191,7 +191,7 @@ struct MiniPlayerView: View {
                     Image(systemName: "forward.fill")
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(.primary)
-                        .frame(width: 40, height: 40)
+                        .frame(width: 38, height: 38)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(ScaleTouchButtonStyle())

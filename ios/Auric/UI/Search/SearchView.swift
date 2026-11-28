@@ -145,38 +145,58 @@ struct SearchView: View {
                                             endPoint: .bottomTrailing
                                         )
 
+                                        GeometryReader { geo in
+                                            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                                .fill(
+                                                    LinearGradient(
+                                                        colors: [Color.white.opacity(0.24), Color.clear],
+                                                        startPoint: .topLeading,
+                                                        endPoint: .bottomTrailing
+                                                    )
+                                                )
+                                                .frame(width: geo.size.width * 0.78, height: geo.size.height * 1.1)
+                                                .rotationEffect(.degrees(28))
+                                                .offset(x: geo.size.width * 0.36, y: -12)
+                                        }
+
                                         if let key = genre.representativeArtworkKey, !key.isEmpty {
                                             ArtworkImageView(artworkKey: key, cornerRadius: 0)
-                                                .opacity(0.32)
+                                                .opacity(0.28)
                                                 .blendMode(.overlay)
                                         }
 
                                         LinearGradient(
-                                            colors: [Color.clear, Color.black.opacity(0.42)],
+                                            colors: [Color.clear, Color.black.opacity(0.46)],
                                             startPoint: .top,
                                             endPoint: .bottom
                                         )
 
-                                        Text(genre.name)
-                                            .font(.headline.bold())
-                                            .foregroundStyle(.white)
-                                            .lineLimit(2)
-                                            .padding(14)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Spacer()
+                                            Text(genre.name)
+                                                .font(.headline.bold())
+                                                .foregroundStyle(.white)
+                                                .lineLimit(2)
+                                            Text("\(genre.trackCount) \(genre.trackCount == 1 ? "song" : "songs")")
+                                                .font(.caption2.weight(.medium))
+                                                .foregroundStyle(.white.opacity(0.76))
+                                        }
+                                        .padding(14)
                                     }
-                                    .frame(height: 112)
+                                    .frame(height: 116)
                                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 16, style: .continuous)
                                             .strokeBorder(
                                                 LinearGradient(
-                                                    colors: [Color.white.opacity(0.34), Color.white.opacity(0.06)],
+                                                    colors: [Color.white.opacity(0.32), Color.white.opacity(0.06)],
                                                     startPoint: .topLeading,
                                                     endPoint: .bottomTrailing
                                                 ),
                                                 lineWidth: 0.6
                                             )
                                     )
-                                    .shadow(color: colors[0].opacity(0.20), radius: 10, x: 0, y: 5)
+                                    .shadow(color: colors[0].opacity(0.22), radius: 10, x: 0, y: 5)
                                 }
                                 .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.96))
                             }

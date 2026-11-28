@@ -1,5 +1,7 @@
+import AVFoundation
 import AVKit
 import MediaPlayer
+import Observation
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
@@ -542,7 +544,364 @@ struct QualityBadgeButton: View {
     }
 }
 
-// MARK: - Hardware System Volume Slider (MPVolumeView Wrapper)
+// MARK: - Apple Music Animated Playing Equalizer Bars
+
+struct AnimatedEqualizerBars: View {
+    var isPlaying: Bool
+    var color: Color = AuricTheme.appleMusicRed
+    var barWidth: CGFloat = 2.6
+    var maxHeight: CGFloat = 14
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+
+    private var shouldAnimate: Bool {
+        isPlaying && !reduceMotion && scenePhase == .active
+    }
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: !shouldAnimate)) { timeline in
+            let t = shouldAnimate ? timeline.date.timeIntervalSinceReferenceDate : 0
+            HStack(alignment: .bottom, spacing: 2) {
+                ForEach(0 ..< 3, id: \.self) { index in
+                    let phase = Double(index) * 1.45
+                    let speed = 5.4 + Double(index) * 1.15
+                    let normalized = shouldAnimate
+                        ? (0.28 + 0.72 * abs(sin(t * speed + phase)))
+                        : (isPlaying ? [0.55, 0.92, 0.42][index] : 0.24)
+                    Capsule()
+                        .fill(color)
+                        .frame(width: barWidth, height: max(3, maxHeight * normalized))
+                }
+            }
+            .frame(height: maxHeight, alignment: .bottom)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+// MARK: - Apple Music Editorial Mix Poster Card ("Playlists Made for You")
+
+struct EditorialMixPosterCard: View {
+    let title: String
+    let subtitle: String
+    let gradientColors: [Color]
+    var artworkKey: String? = nil
+
+    var body: some View {
+        ZStack {
+            LinearGradient(
+                colors: gradientColors,
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+
+            if let artworkKey, !artworkKey.isEmpty {
+                ArtworkImageView(artworkKey: artworkKey, cornerRadius: 0)
+                    .blur(radius: 42)
+                    .scaleEffect(1.3)
+                    .opacity(0.24)
+                    .blendMode(.softLight)
+            }
+
+            // Subtle atmospheric bloom in center-top
+            RadialGradient(
+                colors: [Color.white.opacity(0.24), Color.clear],
+                center: .init(x: 0.65, y: 0.28),
+                startRadius: 10,
+                endRadius: 180
+            )
+
+            // Bottom subtle legibility vignette for artist list
+            LinearGradient(
+                colors: [Color.clear, Color.clear, Color.black.opacity(0.32)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 4) {
+                    Spacer()
+                    Image(systemName: "waveform")
+                        .font(.system(size: 11, weight: .bold))
+                    Text("Auric")
+                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                }
+                .foregroundStyle(.white.opacity(0.92))
+
+                Spacer(minLength: 16)
+
+                Text(title)
+                    .font(.system(size: 32, weight: .bold))
+                    .tracking(-0.7)
+                    .foregroundStyle(.white)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.75)
+                    .shadow(color: Color.black.opacity(0.14), radius: 8, x: 0, y: 3)
+                    .frame(maxWidth: .infinity, alignment: .center)
+
+                Spacer(minLength: 20)
+
+                Text(subtitle)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.white.opacity(0.88))
+                    .lineLimit(3)
+                    .lineSpacing(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(16)
+        }
+        .frame(width: 218, height: 282)
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [Color.white.opacity(0.32), Color.white.opacity(0.06)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 0.7
+                )
+        )
+        .shadow(color: (gradientColors.first ?? .black).opacity(0.26), radius: 14, x: 0, y: 8)
+    }
+}
+
+// MARK: - Apple Music Editorial Station Tile ("Stations for You")
+
+struct EditorialStationCard: View {
+    let title: String
+    let subtitle: String
+    let colors: [Color]
+    var symbolName: String = "dot.radiowaves.left.and.right"
+    var artworkKey: String? = nil
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            ZStack {
+                LinearGradient(
+                    colors: colors,
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+
+                // Bold layered geometric prisms reminiscent of iOS 26/27 Apple Music station covers
+                GeometryReader { geo in
+                    let w = geo.size.width
+                    let h = geo.size.height
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            .fill(
+                                LinearGradient(
+                                    colors: [Color.white.opacity(0.32), Color.white.opacity(0.02)],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            )
+                            .frame(width: w * 0.92, height: h * 0.92)
+                            .rotationEffect(.degrees(38))
+                            .offset(x: -w * 0.24, y: 0)
+
+                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                            .fill(
+                                LinearGradient(
+                                    colors: [Color.white.opacity(0.24), Color.black.opacity(0.10)],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
+                            )
+                            .frame(width: w * 0.72, height: h * 0.72)
+                            .rotationEffect(.degrees(38))
+                            .offset(x: -w * 0.42, y: 0)
+                    }
+                    .frame(width: w, height: h)
+                }
+
+                if let artworkKey, !artworkKey.isEmpty {
+                    ArtworkImageView(artworkKey: artworkKey, cornerRadius: 0)
+                        .opacity(0.20)
+                        .blendMode(.overlay)
+                }
+
+                VStack {
+                    HStack(spacing: 3) {
+                        Spacer()
+                        Image(systemName: "waveform")
+                            .font(.system(size: 10, weight: .bold))
+                        Text("Auric")
+                            .font(.system(size: 10, weight: .semibold, design: .rounded))
+                    }
+                    .foregroundStyle(.white.opacity(0.90))
+                    Spacer()
+                    HStack {
+                        Image(systemName: symbolName)
+                            .font(.system(size: 20, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.92))
+                        Spacer()
+                    }
+                }
+                .padding(12)
+            }
+            .frame(width: 156, height: 156)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.6)
+            )
+            .shadow(color: (colors.first ?? .black).opacity(0.22), radius: 10, x: 0, y: 5)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .frame(width: 156, alignment: .leading)
+    }
+}
+
+// MARK: - Apple Music Knobless Expanding Hardware Volume Bar
+
+@Observable
+final class SystemVolumeObserver {
+    var volume: Float = AVAudioSession.sharedInstance().outputVolume
+    private var observation: NSKeyValueObservation?
+
+    init() {
+        let session = AVAudioSession.sharedInstance()
+        self.volume = session.outputVolume
+        self.observation = session.observe(\.outputVolume, options: [.new]) { [weak self] _, change in
+            guard let newValue = change.newValue else { return }
+            DispatchQueue.main.async {
+                self?.volume = newValue
+            }
+        }
+    }
+
+    deinit {
+        observation?.invalidate()
+    }
+}
+
+private struct HiddenHardwareVolumeBridge: UIViewRepresentable {
+    @Binding var targetVolume: Float?
+
+    func makeUIView(context: Context) -> MPVolumeView {
+        let view = MPVolumeView(frame: CGRect(x: -1000, y: -1000, width: 1, height: 1))
+        view.alpha = 0.001
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ uiView: MPVolumeView, context: Context) {
+        guard let target = targetVolume else { return }
+        if let slider = uiView.subviews.first(where: { $0 is UISlider }) as? UISlider {
+            if abs(slider.value - target) > 0.005 {
+                slider.setValue(target, animated: false)
+                slider.sendActions(for: .valueChanged)
+            }
+        }
+        DispatchQueue.main.async {
+            if self.targetVolume == target {
+                self.targetVolume = nil
+            }
+        }
+    }
+}
+
+struct InteractiveVolumeBar: View {
+    @State private var observer = SystemVolumeObserver()
+    @State private var isDragging = false
+    @State private var dragVolume: Float = 0.5
+    @State private var pendingHardwareVolume: Float?
+
+    private var displayedVolume: Double {
+        Double(isDragging ? dragVolume : observer.volume)
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Button {
+                let next = max(0, observer.volume - 0.1)
+                pendingHardwareVolume = next
+                Haptics.selection()
+            } label: {
+                Image(systemName: "speaker.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color.white.opacity(isDragging ? 0.96 : 0.54))
+                    .frame(width: 18, height: 24)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Decrease Volume")
+
+            GeometryReader { geo in
+                let totalWidth = max(10, geo.size.width)
+                let fillWidth = totalWidth * min(1.0, max(0.0, displayedVolume))
+                let barHeight: CGFloat = isDragging ? 11 : 6
+
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(Color.white.opacity(isDragging ? 0.28 : 0.20))
+                        .frame(width: totalWidth, height: barHeight)
+
+                    Capsule()
+                        .fill(Color.white.opacity(isDragging ? 1.0 : 0.86))
+                        .frame(width: max(barHeight, fillWidth), height: barHeight)
+                }
+                .frame(height: 28)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { gesture in
+                            if !isDragging {
+                                isDragging = true
+                                Haptics.selection()
+                            }
+                            let ratio = Float(max(0, min(totalWidth, gesture.location.x)) / totalWidth)
+                            dragVolume = ratio
+                            pendingHardwareVolume = ratio
+                        }
+                        .onEnded { _ in
+                            withAnimation(.spring(response: 0.26, dampingFraction: 0.82)) {
+                                isDragging = false
+                            }
+                        }
+                )
+                .animation(.spring(response: 0.22, dampingFraction: 0.78), value: isDragging)
+            }
+            .frame(height: 28)
+
+            Button {
+                let next = min(1, observer.volume + 0.1)
+                pendingHardwareVolume = next
+                Haptics.selection()
+            } label: {
+                Image(systemName: "speaker.wave.3.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color.white.opacity(isDragging ? 0.96 : 0.54))
+                    .frame(width: 22, height: 24)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Increase Volume")
+        }
+        .scaleEffect(isDragging ? 1.02 : 1.0)
+        .animation(.spring(response: 0.24, dampingFraction: 0.80), value: isDragging)
+        .background(
+            HiddenHardwareVolumeBridge(targetVolume: $pendingHardwareVolume)
+                .frame(width: 1, height: 1)
+                .allowsHitTesting(false)
+        )
+    }
+}
+
+// MARK: - Legacy Hardware System Volume Slider (Kept for Compatibility)
 
 struct SystemVolumeSlider: UIViewRepresentable {
     func makeUIView(context: Context) -> MPVolumeView {
@@ -577,7 +936,7 @@ struct SystemVolumeSlider: UIViewRepresentable {
     }
 }
 
-// MARK: - Apple Music Expanding Liquid Glass Scrubber
+// MARK: - Apple Music Knobless Expanding Scrubber
 
 struct CustomInteractiveScrubber: View {
     let currentTime: TimeInterval
@@ -601,33 +960,18 @@ struct CustomInteractiveScrubber: View {
         GeometryReader { geo in
             let totalWidth = max(10, geo.size.width)
             let currentWidth = totalWidth * progress
-            let barHeight: CGFloat = isDragging ? 12 : 7
+            let barHeight: CGFloat = isDragging ? 11 : 6
 
             ZStack(alignment: .leading) {
                 Capsule()
-                    .fill(Color.white.opacity(isDragging ? 0.28 : 0.22))
-                    .overlay(
-                        Capsule()
-                            .strokeBorder(
-                                LinearGradient(
-                                    colors: [
-                                        Color.white.opacity(isDragging ? 0.42 : 0.16),
-                                        Color.white.opacity(0.04)
-                                    ],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                ),
-                                lineWidth: 0.6
-                            )
-                    )
+                    .fill(Color.white.opacity(isDragging ? 0.28 : 0.20))
                     .frame(width: totalWidth, height: barHeight)
 
                 Capsule()
-                    .fill(Color.white.opacity(isDragging ? 1.0 : 0.86))
+                    .fill(Color.white.opacity(isDragging ? 1.0 : 0.88))
                     .frame(width: max(barHeight, currentWidth), height: barHeight)
-                    .shadow(color: Color.white.opacity(isDragging ? 0.35 : 0.0), radius: 6, x: 0, y: 0)
             }
-            .frame(height: 34)
+            .frame(height: 28)
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)
@@ -650,9 +994,9 @@ struct CustomInteractiveScrubber: View {
                         }
                     }
             )
-            .animation(.spring(response: 0.24, dampingFraction: 0.76), value: isDragging)
+            .animation(.spring(response: 0.22, dampingFraction: 0.78), value: isDragging)
         }
-        .frame(height: 34)
+        .frame(height: 28)
     }
 }
 
@@ -661,7 +1005,7 @@ struct CustomInteractiveScrubber: View {
 struct AirPlayRoutePickerButton: UIViewRepresentable {
     func makeUIView(context: Context) -> AVRoutePickerView {
         let picker = AVRoutePickerView(frame: .zero)
-        picker.tintColor = UIColor.white.withAlphaComponent(0.90)
+        picker.tintColor = UIColor.white.withAlphaComponent(0.78)
         picker.activeTintColor = UIColor(red: 0.980, green: 0.141, blue: 0.235, alpha: 1.0)
         picker.prioritizesVideoDevices = false
         return picker
@@ -688,8 +1032,8 @@ struct DynamicArtworkBackdropView: View {
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 15.0, paused: !shouldAnimate)) { timeline in
             let t = shouldAnimate ? timeline.date.timeIntervalSinceReferenceDate : 0
-            let dx = Float(sin(t * 0.26) * 0.12)
-            let dy = Float(cos(t * 0.21) * 0.12)
+            let dx = Float(sin(t * 0.24) * 0.11)
+            let dy = Float(cos(t * 0.19) * 0.11)
 
             ZStack {
                 if #available(iOS 18.0, *) {
@@ -697,23 +1041,23 @@ struct DynamicArtworkBackdropView: View {
                         width: 3,
                         height: 3,
                         points: [
-                            .init(0.0, 0.0), .init(0.5 + dx * 0.4, 0.0), .init(1.0, 0.0),
-                            .init(0.0, 0.5 + dy * 0.4), .init(0.5 + dx, 0.5 + dy), .init(1.0, 0.5 - dy * 0.4),
-                            .init(0.0, 1.0), .init(0.5 - dx * 0.4, 1.0), .init(1.0, 1.0)
+                            .init(0.0, 0.0), .init(0.5 + dx * 0.38, 0.0), .init(1.0, 0.0),
+                            .init(0.0, 0.5 + dy * 0.38), .init(0.5 + dx, 0.5 + dy), .init(1.0, 0.5 - dy * 0.38),
+                            .init(0.0, 1.0), .init(0.5 - dx * 0.38, 1.0), .init(1.0, 1.0)
                         ],
                         colors: [
-                            palette.backgroundTop, palette.primary.opacity(0.72), palette.backgroundTop,
-                            palette.secondary.opacity(0.60), palette.primary.opacity(0.48), palette.backgroundBottom,
-                            palette.backgroundBottom, palette.secondary.opacity(0.36), Color.black
+                            palette.primary.opacity(0.68), palette.backgroundTop.opacity(0.95), palette.primary.opacity(0.54),
+                            palette.secondary.opacity(0.58), palette.primary.opacity(0.46), palette.backgroundBottom,
+                            palette.backgroundBottom, palette.secondary.opacity(0.38), Color(red: 0.07, green: 0.07, blue: 0.09)
                         ]
                     )
                 } else {
                     LinearGradient(
                         colors: [
-                            palette.primary.opacity(0.66),
+                            palette.primary.opacity(0.64),
                             palette.backgroundTop,
                             palette.backgroundBottom,
-                            Color.black
+                            Color(red: 0.07, green: 0.07, blue: 0.09)
                         ],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
@@ -722,16 +1066,18 @@ struct DynamicArtworkBackdropView: View {
 
                 if let artworkKey {
                     ArtworkImageView(artworkKey: artworkKey, cornerRadius: 0)
-                        .blur(radius: 88)
-                        .scaleEffect(1.36)
-                        .opacity(0.34)
+                        .blur(radius: 92)
+                        .scaleEffect(1.42)
+                        .opacity(0.42)
+                        .saturation(1.18)
                 }
 
+                // Balanced editorial scrim so crisp white typography & controls pop effortlessly
                 LinearGradient(
                     colors: [
-                        Color.black.opacity(0.18),
-                        Color.black.opacity(0.28),
-                        Color.black.opacity(0.46)
+                        Color.black.opacity(0.14),
+                        Color.black.opacity(0.24),
+                        Color.black.opacity(0.44)
                     ],
                     startPoint: .top,
                     endPoint: .bottom
@@ -739,7 +1085,7 @@ struct DynamicArtworkBackdropView: View {
             }
         }
         .ignoresSafeArea()
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.75), value: palette)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.8), value: palette)
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name.NSProcessInfoPowerStateDidChange)) { _ in
             isLowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
         }

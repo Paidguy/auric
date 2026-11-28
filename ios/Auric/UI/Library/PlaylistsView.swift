@@ -237,16 +237,16 @@ struct PlaylistDetailView: View {
         List {
             if let pl = currentPlaylist {
                 Section {
-                    VStack(spacing: 16) {
+                    VStack(spacing: 18) {
                         PlaylistMosaicCoverView(
                             artworkKeys: pl.artworkKeys,
                             cornerRadius: 14,
                             isSmartPlaylist: pl.playlist.isSmart
                         )
-                        .frame(width: 232, height: 232)
-                        .shadow(color: .black.opacity(0.28), radius: 20, x: 0, y: 12)
+                        .frame(width: 244, height: 244)
+                        .shadow(color: .black.opacity(0.28), radius: 22, x: 0, y: 12)
 
-                        VStack(spacing: 4) {
+                        VStack(spacing: 5) {
                             Text(pl.playlist.name)
                                 .font(.title2.bold())
                                 .multilineTextAlignment(.center)
@@ -256,10 +256,11 @@ struct PlaylistDetailView: View {
                                     .font(.subheadline)
                                     .foregroundStyle(.secondary)
                                     .multilineTextAlignment(.center)
+                                    .padding(.horizontal, 12)
                             }
 
-                            Text("\(pl.tracks.count) songs · \(Formatters.formatDuration(pl.totalDuration))")
-                                .font(.caption.weight(.medium))
+                            Text("\(pl.tracks.count) \(pl.tracks.count == 1 ? "song" : "songs") · \(Formatters.formatDuration(pl.totalDuration))")
+                                .font(.caption.weight(.semibold))
                                 .foregroundStyle(.secondary)
                         }
 
@@ -315,12 +316,12 @@ struct PlaylistDetailView: View {
         .background(alignment: .top) {
             if let key = currentPlaylist?.artworkKeys.first, !key.isEmpty {
                 ArtworkImageView(artworkKey: key, cornerRadius: 0)
-                    .frame(height: 360)
-                    .blur(radius: 72)
-                    .opacity(0.24)
+                    .frame(height: 410)
+                    .blur(radius: 78)
+                    .opacity(0.28)
                     .mask(
                         LinearGradient(
-                            colors: [.black, .black.opacity(0.5), .clear],
+                            colors: [.black, .black.opacity(0.55), .clear],
                             startPoint: .top,
                             endPoint: .bottom
                         )
