@@ -6,6 +6,7 @@ struct HomeView: View {
     @Binding var showSettings: Bool
     @State private var showFolderPicker = false
     @State private var showAudioFilePicker = false
+    @State private var showHomeCustomizationSheet = false
 
     init(appState: AppState, showSettings: Binding<Bool> = .constant(false)) {
         self.appState = appState
@@ -30,7 +31,7 @@ struct HomeView: View {
         let tracks: [EffectiveTrack]
     }
 
-    private var topPickAlbums: [AlbumRecord] {
+    private var recentlyPlayedAlbums: [AlbumRecord] {
         var picks: [AlbumRecord] = []
         var seen = Set<Int64>()
         for track in appState.recentlyPlayedTracks {
@@ -40,12 +41,7 @@ struct HomeView: View {
                 seen.insert(albumId)
                 picks.append(album)
             }
-        }
-        for album in appState.recentlyAddedAlbums where picks.count < 10 {
-            if let id = album.id, !seen.contains(id) {
-                seen.insert(id)
-                picks.append(album)
-            }
+            if picks.count >= 12 { break }
         }
         return picks
     }
@@ -117,7 +113,7 @@ struct HomeView: View {
             )
         }
 
-        // 4. Lossless Essentials (if library has lossless tracks)
+        // 4. Lossless Collection (if library has lossless tracks)
         let losslessTracks = supported.filter { $0.isLossless }
         if !losslessTracks.isEmpty {
             mixes.append(
@@ -227,35 +223,42 @@ struct HomeView: View {
         return unique.joined(separator: ", ")
     }
 
+    private func isSectionNonEmpty(_ section: HomeScreenSection) -> Bool {
+        switch section {
+        case .recentlyPlayed:
+            return !recentlyPlayedAlbums.isEmpty
+        case .recentlyAdded:
+            return !appState.recentlyAddedAlbums.isEmpty
+        case .fromYourLibrary:
+            return !libraryMixes.isEmpty
+        case .quickPlay:
+            return !offlineQuickCollections.isEmpty
+        case .playlists:
+            return !appState.playlists.isEmpty
+        case .albums:
+            return !appState.albums.isEmpty
+        case .artists:
+            return !appState.artists.isEmpty
+        case .favorites:
+            return !appState.favoriteTracks.isEmpty
+        }
+    }
+
+    private var activeRenderableSections: [HomeScreenSection] {
+        appState.visibleHomeSections.filter { isSectionNonEmpty($0) }
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 30) {
                     if appState.tracks.isEmpty {
                         welcomeEmptyState
+                    } else if activeRenderableSections.isEmpty {
+                        allSectionsHiddenState
                     } else {
-                        if !topPickAlbums.isEmpty {
-                            recentlyPlayedShelf
-                        }
-
-                        if !libraryMixes.isEmpty {
-                            libraryMixesSection
-                        }
-
-                        if !offlineQuickCollections.isEmpty {
-                            quickPlayCollectionsSection
-                        }
-
-                        if !appState.recentlyAddedAlbums.isEmpty {
-                            featuredLibraryAlbumsSection
-                        }
-
-                        if !appState.artists.isEmpty {
-                            artistsShelf
-                        }
-
-                        if !appState.favoriteTracks.isEmpty {
-                            favoritesShelf
+                        ForEach(activeRenderableSections) { section in
+                            sectionView(for: section)
                         }
                     }
                 }
@@ -270,6 +273,14 @@ struct HomeView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Button {
+                            showHomeCustomizationSheet = true
+                        } label: {
+                            Label("Customize Home Screen...", systemImage: "slider.horizontal.3")
+                        }
+
+                        Divider()
+
+                        Button {
                             showFolderPicker = true
                         } label: {
                             Label("Add Music Folder...", systemImage: "folder.badge.plus")
@@ -280,8 +291,6 @@ struct HomeView: View {
                         } label: {
                             Label("Import Audio Files...", systemImage: "square.and.arrow.down")
                         }
-
-                        Divider()
 
                         Button {
                             appState.rescanAllFolders()
@@ -297,17 +306,29 @@ struct HomeView: View {
                             Label("Settings", systemImage: "gearshape")
                         }
                     } label: {
-                        Image(systemName: "plus.circle.fill")
-                            .font(.system(size: 21, weight: .medium))
+                        Image(systemName: "ellipsis.circle")
+                            .font(.system(size: 21, weight: .regular))
                             .foregroundStyle(AuricTheme.appleMusicRed)
                     }
-                    .accessibilityLabel("Add Music and Settings")
+                    .accessibilityLabel("Home Options and Settings")
                 }
             }
             .sheet(isPresented: $showFolderPicker) {
                 FolderDocumentPicker { url in
                     appState.addExternalFolderAndScan(url: url)
                 }
+            }
+            .sheet(isPresented: $showHomeCustomizationSheet) {
+                NavigationStack {
+                    HomeCustomizationSettingsView(appState: appState)
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("Done") { showHomeCustomizationSheet = false }
+                                    .fontWeight(.semibold)
+                            }
+                        }
+                }
+                .auricSheetPresentation()
             }
             .fileImporter(
                 isPresented: $showAudioFilePicker,
@@ -321,17 +342,40 @@ struct HomeView: View {
         }
     }
 
-    // MARK: - Recently Played / Added Compact Top Row
+    @ViewBuilder
+    private func sectionView(for section: HomeScreenSection) -> some View {
+        switch section {
+        case .recentlyPlayed:
+            recentlyPlayedShelf
+        case .recentlyAdded:
+            recentlyAddedShelf
+        case .fromYourLibrary:
+            libraryMixesSection
+        case .quickPlay:
+            quickPlayCollectionsSection
+        case .playlists:
+            playlistsShelf
+        case .albums:
+            featuredLibraryAlbumsSection
+        case .artists:
+            artistsShelf
+        case .favorites:
+            favoritesShelf
+        }
+    }
+
+    // MARK: - 1. Recently Played Shelf
 
     private var recentlyPlayedShelf: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(appState.recentlyPlayedTracks.isEmpty ? "Recently Added" : "Recently Played")
-                .font(.title3.bold())
-                .padding(.horizontal, 20)
+            AuricSectionHeader("Recently Played") {
+                RecentlyPlayedBrowserView(appState: appState)
+            }
+            .padding(.horizontal, 20)
 
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 14) {
-                    ForEach(topPickAlbums.prefix(10)) { album in
+                    ForEach(recentlyPlayedAlbums) { album in
                         NavigationLink {
                             AlbumDetailView(album: album, appState: appState)
                         } label: {
@@ -362,7 +406,49 @@ struct HomeView: View {
         }
     }
 
-    // MARK: - Your Library Mixes (Tall Editorial Poster Cards)
+    // MARK: - 2. Recently Added Shelf
+
+    private var recentlyAddedShelf: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            AuricSectionHeader("Recently Added") {
+                RecentlyAddedBrowserView(appState: appState)
+            }
+            .padding(.horizontal, 20)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 14) {
+                    ForEach(appState.recentlyAddedAlbums.prefix(12)) { album in
+                        NavigationLink {
+                            AlbumDetailView(album: album, appState: appState)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 6) {
+                                ArtworkImageView(artworkKey: album.artworkKey, cornerRadius: 12)
+                                    .frame(width: 156, height: 156)
+                                    .shadow(color: .black.opacity(0.14), radius: 8, x: 0, y: 4)
+
+                                Text(album.title)
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+
+                                Text(album.albumArtist)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            .frame(width: 156, alignment: .leading)
+                        }
+                        .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.96))
+                    }
+                }
+                .scrollTargetLayout()
+                .padding(.horizontal, 20)
+            }
+            .scrollTargetBehavior(.viewAligned)
+        }
+    }
+
+    // MARK: - 3. From Your Library (Tall Editorial Poster Cards)
 
     private var libraryMixesSection: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -412,7 +498,7 @@ struct HomeView: View {
         }
     }
 
-    // MARK: - Quick Play Collections (Offline Library Tiles)
+    // MARK: - 4. Quick Play Collections (Offline Library Tiles)
 
     private var quickPlayCollectionsSection: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -449,17 +535,64 @@ struct HomeView: View {
         }
     }
 
-    // MARK: - Featured Albums in Your Library
+    // MARK: - 5. Playlists Shelf
+
+    private var playlistsShelf: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            AuricSectionHeader("Playlists") {
+                PlaylistsListView(appState: appState)
+            }
+            .padding(.horizontal, 20)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 14) {
+                    ForEach(appState.playlists.prefix(12)) { pl in
+                        NavigationLink {
+                            PlaylistDetailView(playlistId: pl.id, appState: appState)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 6) {
+                                PlaylistMosaicCoverView(
+                                    artworkKeys: pl.artworkKeys,
+                                    cornerRadius: 12,
+                                    isSmartPlaylist: pl.playlist.isSmart
+                                )
+                                .frame(width: 156, height: 156)
+                                .shadow(color: .black.opacity(0.14), radius: 8, x: 0, y: 4)
+
+                                Text(pl.playlist.name)
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+
+                                Text("\(pl.tracks.count) \(pl.tracks.count == 1 ? "song" : "songs")")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            .frame(width: 156, alignment: .leading)
+                        }
+                        .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.96))
+                    }
+                }
+                .scrollTargetLayout()
+                .padding(.horizontal, 20)
+            }
+            .scrollTargetBehavior(.viewAligned)
+        }
+    }
+
+    // MARK: - 6. Featured Albums in Your Library
 
     private var featuredLibraryAlbumsSection: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Albums in Your Library")
-                .font(.title3.bold())
-                .padding(.horizontal, 20)
+            AuricSectionHeader("Albums") {
+                AlbumsBrowserView(appState: appState)
+            }
+            .padding(.horizontal, 20)
 
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 16) {
-                    ForEach(appState.recentlyAddedAlbums.prefix(8)) { album in
+                    ForEach(appState.albums.prefix(10)) { album in
                         NavigationLink {
                             AlbumDetailView(album: album, appState: appState)
                         } label: {
@@ -528,13 +661,14 @@ struct HomeView: View {
         }
     }
 
-    // MARK: - Artists Circular Portrait Shelf
+    // MARK: - 7. Artists Circular Portrait Shelf
 
     private var artistsShelf: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Artists")
-                .font(.title3.bold())
-                .padding(.horizontal, 20)
+            AuricSectionHeader("Artists") {
+                ArtistsBrowserView(appState: appState)
+            }
+            .padding(.horizontal, 20)
 
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 16) {
@@ -564,13 +698,14 @@ struct HomeView: View {
         }
     }
 
-    // MARK: - Favorites Quick Shelf
+    // MARK: - 8. Favorites Quick Shelf
 
     private var favoritesShelf: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Favorites")
-                .font(.title3.bold())
-                .padding(.horizontal, 20)
+            AuricSectionHeader("Favorite Songs") {
+                FavoritesBrowserView(appState: appState)
+            }
+            .padding(.horizontal, 20)
 
             VStack(spacing: 0) {
                 ForEach(Array(appState.favoriteTracks.prefix(5).enumerated()), id: \.element.id) { idx, track in
@@ -589,6 +724,40 @@ struct HomeView: View {
                 }
             }
         }
+    }
+
+    // MARK: - All Sections Hidden State
+
+    private var allSectionsHiddenState: some View {
+        VStack(spacing: 18) {
+            Image(systemName: "slider.horizontal.3")
+                .font(.system(size: 40, weight: .light))
+                .foregroundStyle(.secondary)
+                .padding(.top, 60)
+
+            Text("No Home Sections Enabled")
+                .font(.title3.bold())
+
+            Text("Choose which sections appear on your Home screen or restore the default layout.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 36)
+
+            Button {
+                Haptics.lightImpact()
+                showHomeCustomizationSheet = true
+            } label: {
+                Text("Customize Home Screen")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 12)
+                    .background(AuricTheme.appleMusicRed, in: Capsule())
+            }
+            .buttonStyle(ScaleTouchButtonStyle())
+        }
+        .frame(maxWidth: .infinity)
     }
 
     // MARK: - Welcome Empty State

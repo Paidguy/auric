@@ -19,6 +19,8 @@ struct NowPlayingView: View {
     @State private var showAddToPlaylistSheet: Bool = false
     @State private var showSleepTimerSheet: Bool = false
     @State private var showEqualizerSheet: Bool = false
+    @State private var navigateToAlbum: AlbumRecord?
+    @State private var navigateToArtist: ArtistRecord?
 
     @State private var palette: ArtworkPalette = .defaultAuric
     @State private var lyricsDocument: LyricsDocument?
@@ -139,6 +141,29 @@ struct NowPlayingView: View {
             }
             .auricSheetPresentation()
         }
+        .sheet(item: $navigateToAlbum) { album in
+            NavigationStack {
+                AlbumDetailView(album: album, appState: appState)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Close") { navigateToAlbum = nil }
+                        }
+                    }
+            }
+            .auricSheetPresentation()
+        }
+        .sheet(item: $navigateToArtist) { artist in
+            NavigationStack {
+                ArtistDetailView(artist: artist, appState: appState)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Close") { navigateToArtist = nil }
+                                .foregroundStyle(.white)
+                        }
+                    }
+            }
+            .auricSheetPresentation()
+        }
     }
 
     // MARK: - Subtle Top Grabber
@@ -231,10 +256,21 @@ struct NowPlayingView: View {
                             .foregroundStyle(.white)
                             .lineLimit(1)
 
-                        Text(track.artist)
-                            .font(.system(size: 19, weight: .regular))
-                            .foregroundStyle(.white.opacity(0.66))
-                            .lineLimit(1)
+                        Button {
+                            if let matchedArtist = appState.artists.first(where: { $0.name == track.artist || $0.id == track.raw.artistId }) {
+                                Haptics.selection()
+                                navigateToArtist = matchedArtist
+                            } else if let matchedAlbum = appState.albums.first(where: { $0.id == track.raw.albumId || $0.title == track.album }) {
+                                Haptics.selection()
+                                navigateToAlbum = matchedAlbum
+                            }
+                        } label: {
+                            Text(track.artist)
+                                .font(.system(size: 19, weight: .regular))
+                                .foregroundStyle(.white.opacity(0.68))
+                                .lineLimit(1)
+                        }
+                        .buttonStyle(.plain)
                     }
 
                     Spacer(minLength: 6)
@@ -630,6 +666,22 @@ struct NowPlayingView: View {
                         showAddToPlaylistSheet = true
                     } label: {
                         Label("Add to a Playlist...", systemImage: "text.badge.plus")
+                    }
+
+                    if let matchedAlbum = appState.albums.first(where: { $0.id == track.raw.albumId || $0.title == track.album }) {
+                        Button {
+                            navigateToAlbum = matchedAlbum
+                        } label: {
+                            Label("Go to Album", systemImage: "square.stack")
+                        }
+                    }
+
+                    if let matchedArtist = appState.artists.first(where: { $0.name == track.artist || $0.id == track.raw.artistId }) {
+                        Button {
+                            navigateToArtist = matchedArtist
+                        } label: {
+                            Label("Go to Artist", systemImage: "music.mic")
+                        }
                     }
                 }
 

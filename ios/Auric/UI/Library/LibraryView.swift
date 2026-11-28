@@ -22,6 +22,7 @@ enum AlbumSortOrder: String, CaseIterable, Identifiable {
 
 struct LibraryView: View {
     @Bindable var appState: AppState
+    @State private var showEditCategoriesSheet = false
 
     private let recentColumns = [
         GridItem(.flexible(), spacing: 16),
@@ -32,45 +33,20 @@ struct LibraryView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 26) {
-                    // Apple Music Category Navigation List
+                    // Apple Music Category Navigation List (User Customizable Order & Visibility)
                     VStack(spacing: 0) {
-                        categoryLink(title: "Playlists", icon: "music.note.list") {
-                            PlaylistsListView(appState: appState)
-                        }
-                        categoryDivider
+                        let visibleCategories = appState.visibleLibrarySections
+                        ForEach(Array(visibleCategories.enumerated()), id: \.element.id) { idx, section in
+                            libraryCategoryDestination(for: section)
 
-                        categoryLink(title: "Artists", icon: "music.mic") {
-                            ArtistsBrowserView(appState: appState)
-                        }
-                        categoryDivider
-
-                        categoryLink(title: "Albums", icon: "square.stack") {
-                            AlbumsBrowserView(appState: appState)
-                        }
-                        categoryDivider
-
-                        categoryLink(title: "Songs", icon: "music.note") {
-                            SongsAZBrowserView(appState: appState)
-                        }
-                        categoryDivider
-
-                        categoryLink(title: "Favorites", icon: "star") {
-                            FavoritesBrowserView(appState: appState)
-                        }
-                        categoryDivider
-
-                        categoryLink(title: "Genres", icon: "guitars") {
-                            GenresBrowserView(appState: appState)
-                        }
-                        categoryDivider
-
-                        categoryLink(title: "Folders", icon: "folder") {
-                            FoldersBrowserView(appState: appState)
+                            if idx + 1 < visibleCategories.count {
+                                categoryDivider
+                            }
                         }
                     }
                     .padding(.top, 4)
 
-                    if !appState.recentlyAddedAlbums.isEmpty {
+                    if appState.showRecentlyAddedInLibrary && !appState.recentlyAddedAlbums.isEmpty {
                         VStack(alignment: .leading, spacing: 14) {
                             AuricSectionHeader("Recently Added") {
                                 RecentlyAddedBrowserView(appState: appState)
@@ -93,7 +69,13 @@ struct LibraryView: View {
             }
             .navigationTitle("Library")
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button("Edit") {
+                        Haptics.selection()
+                        showEditCategoriesSheet = true
+                    }
+                    .foregroundStyle(AuricTheme.appleMusicRed)
+
                     Button {
                         Haptics.lightImpact()
                         appState.rescanAllFolders()
@@ -103,6 +85,52 @@ struct LibraryView: View {
                     .disabled(appState.scanProgress.isScanning)
                     .accessibilityLabel("Rescan Library")
                 }
+            }
+            .sheet(isPresented: $showEditCategoriesSheet) {
+                NavigationStack {
+                    LibraryCategoriesCustomizationView(appState: appState)
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("Done") { showEditCategoriesSheet = false }
+                                    .fontWeight(.semibold)
+                            }
+                        }
+                }
+                .auricSheetPresentation()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func libraryCategoryDestination(for section: LibrarySection) -> some View {
+        switch section {
+        case .playlists:
+            categoryLink(title: section.title, icon: section.systemImage) {
+                PlaylistsListView(appState: appState)
+            }
+        case .artists:
+            categoryLink(title: section.title, icon: section.systemImage) {
+                ArtistsBrowserView(appState: appState)
+            }
+        case .albums:
+            categoryLink(title: section.title, icon: section.systemImage) {
+                AlbumsBrowserView(appState: appState)
+            }
+        case .songs:
+            categoryLink(title: section.title, icon: section.systemImage) {
+                SongsAZBrowserView(appState: appState)
+            }
+        case .favorites:
+            categoryLink(title: section.title, icon: section.systemImage) {
+                FavoritesBrowserView(appState: appState)
+            }
+        case .genres:
+            categoryLink(title: section.title, icon: section.systemImage) {
+                GenresBrowserView(appState: appState)
+            }
+        case .folders:
+            categoryLink(title: section.title, icon: section.systemImage) {
+                FoldersBrowserView(appState: appState)
             }
         }
     }
@@ -419,6 +447,9 @@ struct SongsAZBrowserView: View {
         }
         .navigationTitle("Songs")
         .searchable(text: $filterText, prompt: "Find in Songs")
+        .onAppear {
+            sortOrder = appState.defaultTrackSortOrder
+        }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
@@ -478,6 +509,9 @@ struct AlbumsBrowserView: View {
         }
         .navigationTitle("Albums")
         .searchable(text: $filterText, prompt: "Find in Albums")
+        .onAppear {
+            sortOrder = appState.defaultAlbumSortOrder
+        }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {

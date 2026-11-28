@@ -79,6 +79,7 @@ struct MotionArtworkView: View {
     var scalesWhenPaused: Bool = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("auric.animatedArtworkEnabled") private var animatedArtworkEnabled: Bool = true
     @State private var discoveredAsset: AnimatedArtworkAsset?
 
     var body: some View {
@@ -90,7 +91,7 @@ struct MotionArtworkView: View {
                 showShadow: false
             )
 
-            if let asset = discoveredAsset, isPlaying && !reduceMotion {
+            if let asset = discoveredAsset, isPlaying && !reduceMotion && animatedArtworkEnabled {
                 switch asset {
                 case .video(let url):
                     SilentLoopingVideoPlayerView(videoURL: url, isPlaying: isPlaying)

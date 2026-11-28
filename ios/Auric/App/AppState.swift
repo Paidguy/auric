@@ -9,6 +9,115 @@ struct AuricToast: Equatable, Identifiable {
     let isError: Bool
 }
 
+enum HomeScreenSection: String, CaseIterable, Identifiable, Codable, Sendable {
+    case recentlyPlayed = "recentlyPlayed"
+    case recentlyAdded = "recentlyAdded"
+    case fromYourLibrary = "fromYourLibrary"
+    case quickPlay = "quickPlay"
+    case playlists = "playlists"
+    case albums = "albums"
+    case artists = "artists"
+    case favorites = "favorites"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .recentlyPlayed: return "Recently Played"
+        case .recentlyAdded: return "Recently Added"
+        case .fromYourLibrary: return "From Your Library"
+        case .quickPlay: return "Quick Play"
+        case .playlists: return "Playlists"
+        case .albums: return "Albums"
+        case .artists: return "Artists"
+        case .favorites: return "Favorite Songs"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .recentlyPlayed: return "Albums and songs you listened to recently"
+        case .recentlyAdded: return "Newest music added to your device"
+        case .fromYourLibrary: return "Personal mixes crafted from your collection"
+        case .quickPlay: return "One-tap shuffle, lossless, and unplayed mixes"
+        case .playlists: return "Your personal and smart playlists"
+        case .albums: return "Featured albums from your library"
+        case .artists: return "Circular artist portraits from your library"
+        case .favorites: return "Quick access to your starred songs"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .recentlyPlayed: return "clock.arrow.circlepath"
+        case .recentlyAdded: return "sparkles.rectangle.stack"
+        case .fromYourLibrary: return "rectangle.portrait.on.rectangle.portrait.angled.fill"
+        case .quickPlay: return "play.square.stack.fill"
+        case .playlists: return "music.note.list"
+        case .albums: return "square.stack.fill"
+        case .artists: return "music.mic"
+        case .favorites: return "star.fill"
+        }
+    }
+
+    static let defaultOrder: [HomeScreenSection] = [
+        .recentlyPlayed,
+        .fromYourLibrary,
+        .quickPlay,
+        .recentlyAdded,
+        .playlists,
+        .albums,
+        .artists,
+        .favorites
+    ]
+}
+
+enum LibrarySection: String, CaseIterable, Identifiable, Codable, Sendable {
+    case playlists = "playlists"
+    case artists = "artists"
+    case albums = "albums"
+    case songs = "songs"
+    case favorites = "favorites"
+    case genres = "genres"
+    case folders = "folders"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .playlists: return "Playlists"
+        case .artists: return "Artists"
+        case .albums: return "Albums"
+        case .songs: return "Songs"
+        case .favorites: return "Favorites"
+        case .genres: return "Genres"
+        case .folders: return "Folders"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .playlists: return "music.note.list"
+        case .artists: return "music.mic"
+        case .albums: return "square.stack"
+        case .songs: return "music.note"
+        case .favorites: return "star"
+        case .genres: return "guitars"
+        case .folders: return "folder"
+        }
+    }
+
+    static let defaultOrder: [LibrarySection] = [
+        .playlists,
+        .artists,
+        .albums,
+        .songs,
+        .favorites,
+        .genres,
+        .folders
+    ]
+}
+
 @Observable
 @MainActor
 final class AppState {
@@ -31,10 +140,114 @@ final class AppState {
     var activeToast: AuricToast?
     private var toastDismissTask: Task<Void, Never>?
 
-    // MARK: - Essential User Preference
+    // MARK: - Essential User Preferences & Layout Customization
 
     var appearanceMode: AppAppearanceMode = .system {
         didSet { UserDefaults.standard.set(appearanceMode.rawValue, forKey: "auric.appearanceMode") }
+    }
+
+    var animatedArtworkEnabled: Bool = true {
+        didSet { UserDefaults.standard.set(animatedArtworkEnabled, forKey: "auric.animatedArtworkEnabled") }
+    }
+
+    var showRecentlyAddedInLibrary: Bool = true {
+        didSet { UserDefaults.standard.set(showRecentlyAddedInLibrary, forKey: "auric.showRecentlyAddedInLibrary") }
+    }
+
+    var defaultTrackSortOrder: TrackSortOrder = .title {
+        didSet { UserDefaults.standard.set(defaultTrackSortOrder.rawValue, forKey: "auric.defaultTrackSortOrder") }
+    }
+
+    var defaultAlbumSortOrder: AlbumSortOrder = .dateAdded {
+        didSet { UserDefaults.standard.set(defaultAlbumSortOrder.rawValue, forKey: "auric.defaultAlbumSortOrder") }
+    }
+
+    var orderedHomeSections: [HomeScreenSection] = HomeScreenSection.defaultOrder {
+        didSet {
+            UserDefaults.standard.set(orderedHomeSections.map(\.rawValue), forKey: "auric.orderedHomeSections")
+        }
+    }
+
+    var hiddenHomeSections: Set<HomeScreenSection> = [] {
+        didSet {
+            UserDefaults.standard.set(hiddenHomeSections.map(\.rawValue), forKey: "auric.hiddenHomeSections")
+        }
+    }
+
+    var orderedLibrarySections: [LibrarySection] = LibrarySection.defaultOrder {
+        didSet {
+            UserDefaults.standard.set(orderedLibrarySections.map(\.rawValue), forKey: "auric.orderedLibrarySections")
+        }
+    }
+
+    var hiddenLibrarySections: Set<LibrarySection> = [] {
+        didSet {
+            UserDefaults.standard.set(hiddenLibrarySections.map(\.rawValue), forKey: "auric.hiddenLibrarySections")
+        }
+    }
+
+    var visibleHomeSections: [HomeScreenSection] {
+        orderedHomeSections.filter { !hiddenHomeSections.contains($0) }
+    }
+
+    var visibleLibrarySections: [LibrarySection] {
+        orderedLibrarySections.filter { !hiddenLibrarySections.contains($0) }
+    }
+
+    func isHomeSectionEnabled(_ section: HomeScreenSection) -> Bool {
+        !hiddenHomeSections.contains(section)
+    }
+
+    func setHomeSection(_ section: HomeScreenSection, enabled: Bool) {
+        if enabled {
+            hiddenHomeSections.remove(section)
+        } else {
+            hiddenHomeSections.insert(section)
+        }
+    }
+
+    func moveHomeSections(from source: IndexSet, to destination: Int) {
+        var updated = orderedHomeSections
+        let moving = source.map { updated[$0] }
+        for idx in source.sorted(by: >) {
+            updated.remove(at: idx)
+        }
+        let target = min(updated.count, max(0, destination - source.filter { $0 < destination }.count))
+        updated.insert(contentsOf: moving, at: target)
+        orderedHomeSections = updated
+    }
+
+    func resetHomeSectionsToDefault() {
+        orderedHomeSections = HomeScreenSection.defaultOrder
+        hiddenHomeSections = []
+    }
+
+    func isLibrarySectionEnabled(_ section: LibrarySection) -> Bool {
+        !hiddenLibrarySections.contains(section)
+    }
+
+    func setLibrarySection(_ section: LibrarySection, enabled: Bool) {
+        if enabled {
+            hiddenLibrarySections.remove(section)
+        } else {
+            hiddenLibrarySections.insert(section)
+        }
+    }
+
+    func moveLibrarySections(from source: IndexSet, to destination: Int) {
+        var updated = orderedLibrarySections
+        let moving = source.map { updated[$0] }
+        for idx in source.sorted(by: >) {
+            updated.remove(at: idx)
+        }
+        let target = min(updated.count, max(0, destination - source.filter { $0 < destination }.count))
+        updated.insert(contentsOf: moving, at: target)
+        orderedLibrarySections = updated
+    }
+
+    func resetLibrarySectionsToDefault() {
+        orderedLibrarySections = LibrarySection.defaultOrder
+        hiddenLibrarySections = []
     }
 
     // MARK: - Computed Library Collections
@@ -67,6 +280,44 @@ final class AppState {
         if let rawTheme = defaults.string(forKey: "auric.appearanceMode"),
            let mode = AppAppearanceMode(rawValue: rawTheme) {
             self.appearanceMode = mode
+        }
+        if defaults.object(forKey: "auric.animatedArtworkEnabled") != nil {
+            self.animatedArtworkEnabled = defaults.bool(forKey: "auric.animatedArtworkEnabled")
+        }
+        if defaults.object(forKey: "auric.showRecentlyAddedInLibrary") != nil {
+            self.showRecentlyAddedInLibrary = defaults.bool(forKey: "auric.showRecentlyAddedInLibrary")
+        }
+        if let rawTrackSort = defaults.string(forKey: "auric.defaultTrackSortOrder"),
+           let trackSort = TrackSortOrder(rawValue: rawTrackSort) {
+            self.defaultTrackSortOrder = trackSort
+        }
+        if let rawAlbumSort = defaults.string(forKey: "auric.defaultAlbumSortOrder"),
+           let albumSort = AlbumSortOrder(rawValue: rawAlbumSort) {
+            self.defaultAlbumSortOrder = albumSort
+        }
+        if let rawHomeOrder = defaults.stringArray(forKey: "auric.orderedHomeSections") {
+            var decoded = rawHomeOrder.compactMap(HomeScreenSection.init(rawValue:))
+            for section in HomeScreenSection.defaultOrder where !decoded.contains(section) {
+                decoded.append(section)
+            }
+            if !decoded.isEmpty {
+                self.orderedHomeSections = decoded
+            }
+        }
+        if let rawHomeHidden = defaults.stringArray(forKey: "auric.hiddenHomeSections") {
+            self.hiddenHomeSections = Set(rawHomeHidden.compactMap(HomeScreenSection.init(rawValue:)))
+        }
+        if let rawLibOrder = defaults.stringArray(forKey: "auric.orderedLibrarySections") {
+            var decoded = rawLibOrder.compactMap(LibrarySection.init(rawValue:))
+            for section in LibrarySection.defaultOrder where !decoded.contains(section) {
+                decoded.append(section)
+            }
+            if !decoded.isEmpty {
+                self.orderedLibrarySections = decoded
+            }
+        }
+        if let rawLibHidden = defaults.stringArray(forKey: "auric.hiddenLibrarySections") {
+            self.hiddenLibrarySections = Set(rawLibHidden.compactMap(LibrarySection.init(rawValue:)))
         }
         self.recentSearches = defaults.stringArray(forKey: "auric.recentSearches") ?? []
 
@@ -369,6 +620,12 @@ final class AppState {
 
     func resetSettingsToDefault() {
         appearanceMode = .system
+        animatedArtworkEnabled = true
+        showRecentlyAddedInLibrary = true
+        defaultTrackSortOrder = .title
+        defaultAlbumSortOrder = .dateAdded
+        resetHomeSectionsToDefault()
+        resetLibrarySectionsToDefault()
         audioEngine.bitPerfectMode = true
         audioEngine.gaplessEnabled = true
         audioEngine.replayGainEnabled = false
