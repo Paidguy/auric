@@ -309,7 +309,10 @@ struct NowPlayingView: View {
                 audioFileURL: appState.bookmarkManager.resolveTrackURL(for: track.raw),
                 albumTitle: track.album,
                 albumFolderPath: appState.albums.first(where: { $0.id == track.raw.albumId })?.folderPath,
-                isPlaying: engine.isPlaying
+                palette: palette,
+                isPlaying: engine.isPlaying,
+                containerWidth: screenWidth,
+                heroHeight: heroHeight
             )
             .matchedGeometryEffect(id: heroArtworkID, in: artworkMorphNamespace)
             .frame(width: screenWidth, height: heroHeight)
