@@ -38,13 +38,17 @@ if [ ! -x "$BIN_PATH" ]; then
 
   git clone --depth 1 --branch 2.1.2 https://github.com/marmelroy/Zip.git "$CACHE_DIR/vendor/Zip"
 
-  # Copy exact unmodified marmelroy/Zip minizip C sources and Swift wrapper sources
-  cp "$CACHE_DIR/vendor/Zip/Zip/minizip/"*.c "$CACHE_DIR/Sources/Minizip/"
-  cp "$CACHE_DIR/vendor/Zip/Zip/minizip/"*.h "$CACHE_DIR/Sources/Minizip/"
-  rm -f "$CACHE_DIR/Sources/Minizip/iowin32."*
+  # Copy exact unmodified marmelroy/Zip minizip C sources (preserving include/*.h) and Swift sources
+  cp -R "$CACHE_DIR/vendor/Zip/Zip/minizip/." "$CACHE_DIR/Sources/Minizip/"
+  rm -rf "$CACHE_DIR/Sources/Minizip/module" "$CACHE_DIR/Sources/Minizip/iowin32."*
   cp "$CACHE_DIR/vendor/Zip/Zip/"*.swift "$CACHE_DIR/Sources/Zip/"
 
-  cat > "$CACHE_DIR/Package.swift" <<'EOF'
+  PUBLIC_HEADERS_PATH="include"
+  if [ ! -d "$CACHE_DIR/Sources/Minizip/include" ]; then
+    PUBLIC_HEADERS_PATH="."
+  fi
+
+  cat > "$CACHE_DIR/Package.swift" <<EOF
 // swift-tools-version: 5.9
 import PackageDescription
 
@@ -55,7 +59,7 @@ let package = Package(
         .target(
             name: "Minizip",
             path: "Sources/Minizip",
-            publicHeadersPath: ".",
+            publicHeadersPath: "${PUBLIC_HEADERS_PATH}",
             cSettings: [
                 .unsafeFlags(["-w"])
             ],
