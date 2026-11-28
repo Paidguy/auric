@@ -26,6 +26,7 @@ struct AuricApp: App {
 struct AuricRootTabView: View {
     @Bindable var appState: AppState
     @State private var selectedTab: AuricTab = .home
+    @State private var showSettings = false
     @Namespace private var nowPlayingNamespace
 
     private let nowPlayingTransitionID = "auricNowPlayingDock"
@@ -58,6 +59,9 @@ struct AuricRootTabView: View {
             } else {
                 NowPlayingView(appState: appState)
             }
+        }
+        .sheet(isPresented: $showSettings) {
+            SettingsView(appState: appState)
         }
     }
 
@@ -118,7 +122,7 @@ struct AuricRootTabView: View {
     private var liquidGlassTabView: some View {
         TabView(selection: $selectedTab) {
             Tab("Home", systemImage: "house.fill", value: AuricTab.home) {
-                HomeView(appState: appState)
+                HomeView(appState: appState, showSettings: $showSettings)
             }
 
             Tab("Library", systemImage: "square.stack.fill", value: AuricTab.library) {
@@ -149,7 +153,7 @@ struct AuricRootTabView: View {
     private var legacyTabContainer: some View {
         ZStack(alignment: .bottom) {
             TabView(selection: $selectedTab) {
-                HomeView(appState: appState)
+                HomeView(appState: appState, showSettings: $showSettings)
                     .tabItem {
                         Label("Home", systemImage: "house.fill")
                     }
