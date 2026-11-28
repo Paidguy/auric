@@ -135,9 +135,12 @@ def verify_ipa_packaging(repo_root: Path) -> list[str]:
     errors: list[str] = []
     workflow = repo_root / ".github" / "workflows" / "build-ios.yml"
     packager = repo_root / "ios" / "scripts" / "package_ipa.sh"
+    builder = repo_root / "ios" / "scripts" / "build_clean_ipa.py"
 
     if not packager.exists():
         errors.append(f"Missing IPA packaging script at {packager}")
+    if not builder.exists():
+        errors.append(f"Missing PKZIP 2.0 IPA builder at {builder}")
     if workflow.exists():
         wf_text = workflow.read_text(encoding="utf-8")
         if "--sequesterRsrc" in wf_text:

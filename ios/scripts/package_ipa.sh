@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# Packages and strictly verifies a clean, unsigned iOS .ipa from an .xcarchive.
-# Avoids macOS ditto --sequesterRsrc (__MACOSX AppleDouble junk) and deprecated
-# codesign --deep mutations that cause AltStore, SideStore, Sideloadly, and
-# TrollStore to reject IPAs as corrupt.
+# Packages and strictly verifies a clean, unsigned, PKZIP 2.0 iOS .ipa from an .xcarchive.
+# Uses ios/scripts/build_clean_ipa.py (pure PKZIP 2.0: zero data descriptors, zero ZIP64,
+# zero extra fields, zero __MACOSX forks, zero broken symlinks) so marmelroy/Zip (minizip),
+# Feather, ESign, KSign, AltStore, SideStore, Sideloadly, and TrollStore extract cleanly
+# without `Zip.ZipError error 1` (unzipFail).
 
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ARCHIVE_PATH="${1:-build/Auric.xcarchive}"
 OUTPUT_IPA="${2:-Auric.ipa}"
 EXPECTED_BUNDLE_ID="${3:-com.paidguy.auric}"
@@ -29,9 +31,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-PAYLOAD_DIR="$STAGE_DIR/Payload"
-STAGED_APP="$PAYLOAD_DIR/$APP_NAME"
-mkdir -p "$PAYLOAD_DIR"
+STAGED_APP="$STAGE_DIR/$APP_NAME"
 
 echo "Staging $APP_NAME cleanly (stripping resource forks & extended attributes)..."
 if command -v ditto >/dev/null 2>&1; then
@@ -40,15 +40,10 @@ else
   cp -a "$APP_PATH" "$STAGED_APP"
 fi
 
-# Strip all macOS extended attributes, AppleDouble files, and Finder metadata
 if command -v xattr >/dev/null 2>&1; then
   xattr -cr "$STAGED_APP" || true
 fi
-find "$PAYLOAD_DIR" \( -name '.DS_Store' -o -name '._*' -o -name '__MACOSX' \) -exec rm -rf {} +
-
-# Remove any partial/unsigned signature folders or provisioning profiles so sideloaders
-# (AltStore, SideStore, Sideloadly, Feather, ESign, TrollStore) sign cleanly from scratch
-find "$STAGED_APP" \( -name '_CodeSignature' -o -name 'embedded.mobileprovision' -o -name 'SC_Info' \) -exec rm -rf {} +
+find "$STAGED_APP" \( -name '.DS_Store' -o -name '._*' -o -name '__MACOSX' -o -name '_CodeSignature' -o -name 'embedded.mobileprovision' -o -name 'SC_Info' \) -exec rm -rf {} +
 
 # Verify Info.plist integrity and expanded build settings
 INFO_PLIST="$STAGED_APP/Info.plist"
@@ -121,40 +116,21 @@ if [ ! -f "$STAGED_APP/Assets.car" ]; then
   exit 1
 fi
 
-# Package standard universal ZIP (.ipa) with ZERO __MACOSX or OS-specific extra fields
+# Build strict PKZIP 2.0 IPA (zero data descriptors, zero ZIP64, zero extra fields)
+# and run byte-level Local Header + Central Directory + CRC verification
 OUTPUT_ABS="$(cd "$(dirname "$OUTPUT_IPA")" && pwd)/$(basename "$OUTPUT_IPA")"
-rm -f "$OUTPUT_ABS"
+python3 "$SCRIPT_DIR/build_clean_ipa.py" "$STAGED_APP" "$OUTPUT_ABS" "$ACTUAL_EXECUTABLE"
 
-(
-  cd "$STAGE_DIR"
-  COPYFILE_DISABLE=1 zip -qr -y -9 -X "$OUTPUT_ABS" Payload
-)
-
-# Strict post-packaging verification of the generated .ipa archive
-echo "Verifying ZIP structure and CRCs for $OUTPUT_IPA..."
-unzip -tq "$OUTPUT_ABS"
-
-ZIP_ENTRIES="$(zipinfo -1 "$OUTPUT_ABS")"
-if printf '%s\n' "$ZIP_ENTRIES" | grep -qE '(^__MACOSX/|/\.DS_Store$|/\._)'; then
-  echo "❌ Found forbidden macOS metadata entries inside $OUTPUT_IPA!" >&2
-  exit 1
+# Cross-verify with Info-ZIP `unzip` as an independent second parser
+if command -v unzip >/dev/null 2>&1; then
+  unzip -tq "$OUTPUT_ABS"
 fi
 
-if printf '%s\n' "$ZIP_ENTRIES" | grep -qv '^Payload/'; then
-  echo "❌ Found top-level entries outside Payload/ inside $OUTPUT_IPA!" >&2
-  printf '%s\n' "$ZIP_ENTRIES" | grep -v '^Payload/' >&2
-  exit 1
+# Write SHA-256 checksum sidecar for download integrity verification
+if command -v shasum >/dev/null 2>&1; then
+  (cd "$(dirname "$OUTPUT_ABS")" && shasum -a 256 "$(basename "$OUTPUT_ABS")" > "$(basename "$OUTPUT_ABS").sha256")
+  cat "${OUTPUT_ABS}.sha256"
 fi
-
-for REQUIRED_ENTRY in \
-  "Payload/$APP_NAME/Info.plist" \
-  "Payload/$APP_NAME/$ACTUAL_EXECUTABLE" \
-  "Payload/$APP_NAME/Assets.car"; do
-  if ! printf '%s\n' "$ZIP_ENTRIES" | grep -Fxq "$REQUIRED_ENTRY"; then
-    echo "❌ Missing required entry in $OUTPUT_IPA: $REQUIRED_ENTRY" >&2
-    exit 1
-  fi
-done
 
 ls -lh "$OUTPUT_ABS"
-echo "✓ Successfully packaged and verified clean unsigned IPA: $OUTPUT_IPA"
+echo "✓ Successfully packaged and verified clean PKZIP 2.0 IPA: $OUTPUT_IPA"

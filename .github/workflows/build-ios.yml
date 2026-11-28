@@ -108,18 +108,28 @@ jobs:
       - name: Package & Verify Clean Unsigned IPA
         run: |
           cd ios
-          chmod +x scripts/package_ipa.sh
-          rm -rf Payload Auric.ipa Auric.xcarchive.zip
+          chmod +x scripts/package_ipa.sh scripts/build_clean_ipa.py
+          rm -rf Payload Auric.ipa Auric.ipa.sha256 Auric.xcarchive.zip
           ./scripts/package_ipa.sh build/Auric.xcarchive Auric.ipa com.paidguy.auric Auric
-          (cd build && COPYFILE_DISABLE=1 zip -qr -y -9 -X ../Auric.xcarchive.zip Auric.xcarchive)
-          ls -lh Auric.ipa Auric.xcarchive.zip
+          (cd build && COPYFILE_DISABLE=1 zip -qr -y -6 -X ../Auric.xcarchive.zip Auric.xcarchive)
+          ls -lh Auric.ipa Auric.ipa.sha256 Auric.xcarchive.zip
+          {
+            echo "### Auric.ipa Build & Integrity Summary"
+            echo "- **Format**: Strict PKZIP 2.0 (minizip / \`Zip.swift\` safe: zero data descriptors, zero ZIP64, zero extra fields, zero \`__MACOSX\`)"
+            echo "- **Size**: $(wc -c < Auric.ipa | tr -d ' ') bytes"
+            echo "- **SHA-256**: \`$(awk '{print $1}' Auric.ipa.sha256)\`"
+            echo "- **Download Note**: Download \`Auric.ipa\` directly from the **Releases** page. If downloading the Actions Artifact (\`Auric-ipa\`), extract \`Auric-ipa.zip\` once first to obtain \`Auric.ipa\`."
+          } >> "$GITHUB_STEP_SUMMARY"
           echo "✓ Successfully packaged and verified Auric.ipa and Auric.xcarchive.zip"
 
       - name: Upload Auric.ipa Artifact
         uses: actions/upload-artifact@v4
         with:
           name: Auric-ipa
-          path: ios/Auric.ipa
+          path: |
+            ios/Auric.ipa
+            ios/Auric.ipa.sha256
+          compression-level: 0
           if-no-files-found: error
 
       - name: Upload Auric.xcarchive Artifact
@@ -127,6 +137,7 @@ jobs:
         with:
           name: Auric-xcarchive
           path: ios/Auric.xcarchive.zip
+          compression-level: 0
           if-no-files-found: warn
 
       - name: Upload build.log Artifact
@@ -144,10 +155,11 @@ jobs:
         with:
           tag_name: latest
           name: "Auric v1.0.0 (com.paidguy.auric) — Unsigned iOS Build"
-          body: "Automated unsigned iOS Release build of **Auric** (`com.paidguy.auric` by `paidguy`). Install using AltStore, SideStore, or Sideloadly with a free Apple ID. Licensed under the PolyForm Noncommercial License 1.0.0."
+          body: "Automated unsigned iOS Release build of **Auric** (`com.paidguy.auric` by `paidguy`), packaged as strict PKZIP 2.0 (minizip / Feather / AltStore / SideStore / Sideloadly / TrollStore compatible). Download **`Auric.ipa`** directly below. Licensed under the PolyForm Noncommercial License 1.0.0."
           prerelease: false
           files: |
             ios/Auric.ipa
+            ios/Auric.ipa.sha256
             ios/Auric.xcarchive.zip
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
