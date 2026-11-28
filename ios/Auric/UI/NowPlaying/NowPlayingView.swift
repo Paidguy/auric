@@ -191,14 +191,14 @@ struct NowPlayingView: View {
             if let track = currentTrack {
                 if appState.isTrackStoredInAppDocuments(track) {
                     Button("Delete Local File & Remove", role: .destructive) {
-                        Task { await appState.removeTrackFromLibrary(track, deleteLocalFileIfInAppDocuments: true) }
+                        appState.removeTrackFromLibrary(track, deleteLocalFileIfInAppDocuments: true)
                     }
                     Button("Remove from Library Only", role: .destructive) {
-                        Task { await appState.removeTrackFromLibrary(track, deleteLocalFileIfInAppDocuments: false) }
+                        appState.removeTrackFromLibrary(track, deleteLocalFileIfInAppDocuments: false)
                     }
                 } else {
                     Button("Remove from Library", role: .destructive) {
-                        Task { await appState.removeTrackFromLibrary(track, deleteLocalFileIfInAppDocuments: false) }
+                        appState.removeTrackFromLibrary(track, deleteLocalFileIfInAppDocuments: false)
                     }
                 }
             }
@@ -670,12 +670,7 @@ struct NowPlayingView: View {
                         withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
                             engine.removeFromQueue(at: IndexSet(integer: idx))
                         }
-                        appState.showToast(
-                            title: "Removed from Queue",
-                            subtitle: track.title,
-                            icon: "minus.circle.fill",
-                            tint: .secondary
-                        )
+                        appState.showToast("Removed from Queue", systemImage: "minus.circle.fill")
                     } label: {
                         Label("Remove from Queue", systemImage: "trash")
                     }

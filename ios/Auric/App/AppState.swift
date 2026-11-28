@@ -806,18 +806,21 @@ final class AppState {
             playlists = (try? database.fetchPlaylistsWithTracks()) ?? []
             if let toastMessage {
                 let removedSome = orderedTrackIds.count < previousIds.count
-                showToast(
-                    toastMessage,
-                    systemImage: removedSome ? "minus.circle" : "arrow.up.arrow.down",
-                    undoTitle: removedSome ? "Undo" : nil,
-                    undoAction: removedSome ? { [weak self] in
+                if removedSome {
+                    showToast(
+                        toastMessage,
+                        systemImage: "minus.circle",
+                        undoTitle: "Undo"
+                    ) { [weak self] in
                         self?.replacePlaylistTracks(
                             playlistId: playlistId,
                             orderedTrackIds: previousIds,
                             toastMessage: "Restored Playlist Songs"
                         )
-                    } : nil
-                )
+                    }
+                } else {
+                    showToast(toastMessage, systemImage: "arrow.up.arrow.down")
+                }
             }
         } catch {
             Haptics.error()
