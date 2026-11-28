@@ -365,6 +365,62 @@ final class AppState {
         }
     }
 
+    func importAudioFiles(urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        var importedCount = 0
+
+        for url in urls {
+            let didStart = url.startAccessingSecurityScopedResource()
+            defer {
+                if didStart {
+                    url.stopAccessingSecurityScopedResource()
+                }
+            }
+            do {
+                let docsURL = try FileManager.default.url(
+                    for: .documentDirectory,
+                    in: .userDomainMask,
+                    appropriateFor: nil,
+                    create: true
+                )
+                let importedDir = docsURL.appendingPathComponent("Imported", isDirectory: true)
+                try FileManager.default.createDirectory(at: importedDir, withIntermediateDirectories: true)
+
+                let baseName = url.deletingPathExtension().lastPathComponent
+                let ext = url.pathExtension
+                var destURL = importedDir.appendingPathComponent(url.lastPathComponent)
+                var collisionIndex = 2
+                while FileManager.default.fileExists(atPath: destURL.path) {
+                    let existingSize = (try? FileManager.default.attributesOfItem(atPath: destURL.path)[.size] as? NSNumber)?.int64Value
+                    let incomingSize = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value
+                    if existingSize != nil && existingSize == incomingSize {
+                        break
+                    }
+                    let uniqueName = ext.isEmpty ? "\(baseName) \(collisionIndex)" : "\(baseName) \(collisionIndex).\(ext)"
+                    destURL = importedDir.appendingPathComponent(uniqueName)
+                    collisionIndex += 1
+                }
+
+                if !FileManager.default.fileExists(atPath: destURL.path) {
+                    try FileManager.default.copyItem(at: url, to: destURL)
+                }
+                importedCount += 1
+            } catch {
+                AppLogger.app.error("Failed to import file \(url.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            }
+        }
+
+        if importedCount > 0 {
+            showToast(
+                importedCount == 1 ? "Imported 1 Audio File" : "Imported \(importedCount) Audio Files",
+                systemImage: "square.and.arrow.down"
+            )
+            rescanAllFolders()
+        } else {
+            showToast("Could not import audio files", systemImage: "exclamationmark.triangle.fill", isError: true)
+        }
+    }
+
     // MARK: - Reset Essential Settings
 
     func resetSettingsToDefault() {

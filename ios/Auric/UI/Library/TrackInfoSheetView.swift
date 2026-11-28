@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftUI
 
 struct TrackInfoSheetView: View {
@@ -10,12 +11,14 @@ struct TrackInfoSheetView: View {
     @State private var albumArtist: String
     @State private var album: String
     @State private var trackNumberText: String
+    @State private var discNumberText: String
     @State private var yearText: String
     @State private var genre: String
+    @State private var composer: String
     @State private var customArtworkKey: String?
 
-    @State private var isSearchingArtwork = false
-    @State private var candidates: [MusicBrainzLookupCandidate] = []
+    @State private var selectedPhotoItem: PhotosPickerItem?
+    @State private var showArtworkFileImporter = false
     @State private var statusMessage: String?
 
     init(track: EffectiveTrack, appState: AppState) {
@@ -26,8 +29,10 @@ struct TrackInfoSheetView: View {
         _albumArtist = State(initialValue: track.albumArtist)
         _album = State(initialValue: track.album)
         _trackNumberText = State(initialValue: track.trackNumber.map(String.init) ?? "")
+        _discNumberText = State(initialValue: track.discNumber.map(String.init) ?? "")
         _yearText = State(initialValue: track.year.map(String.init) ?? "")
         _genre = State(initialValue: track.genre ?? "")
+        _composer = State(initialValue: track.composer ?? "")
         _customArtworkKey = State(initialValue: track.overrideRecord?.customArtworkKey)
     }
 
@@ -35,10 +40,12 @@ struct TrackInfoSheetView: View {
         NavigationStack {
             Form {
                 Section {
-                    HStack(spacing: 14) {
-                        ArtworkImageView(artworkKey: customArtworkKey ?? track.artworkKey, cornerRadius: 10)
-                            .frame(width: 64, height: 64)
-                        VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 16) {
+                        ArtworkImageView(artworkKey: customArtworkKey ?? track.artworkKey, cornerRadius: 12)
+                            .frame(width: 72, height: 72)
+                            .shadow(color: .black.opacity(0.18), radius: 8, x: 0, y: 4)
+
+                        VStack(alignment: .leading, spacing: 4) {
                             Text(title.isEmpty ? track.title : title)
                                 .font(.headline)
                                 .lineLimit(1)
@@ -47,68 +54,35 @@ struct TrackInfoSheetView: View {
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                             Text(track.qualityBadge)
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(.secondary)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(track.isHiRes ? AuricTheme.hiResGold : AuricTheme.appleMusicRed)
                         }
                     }
                     .padding(.vertical, 4)
 
+                    PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
+                        Label("Choose Artwork from Photos...", systemImage: "photo.on.rectangle")
+                    }
+
                     Button {
-                        lookupArtworkAndTags()
+                        showArtworkFileImporter = true
                     } label: {
-                        HStack {
-                            Label("Find Artwork & Info", systemImage: "sparkles")
-                            Spacer()
-                            if isSearchingArtwork {
-                                ProgressView()
-                            }
+                        Label("Import Artwork from Files...", systemImage: "folder")
+                    }
+
+                    if customArtworkKey != nil {
+                        Button(role: .destructive) {
+                            customArtworkKey = nil
+                            statusMessage = "Custom artwork removed."
+                        } label: {
+                            Label("Remove Custom Artwork", systemImage: "trash")
                         }
                     }
-                    .disabled(isSearchingArtwork)
 
                     if let msg = statusMessage {
                         Text(msg)
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                    }
-
-                    ForEach(candidates) { candidate in
-                        Button {
-                            applyCandidate(candidate)
-                        } label: {
-                            HStack(spacing: 12) {
-                                if let direct = candidate.directArtworkURL, let artUrl = URL(string: direct) {
-                                    AsyncImage(url: artUrl) { phase in
-                                        if let img = phase.image {
-                                            img.resizable().scaledToFill()
-                                        } else {
-                                            RoundedRectangle(cornerRadius: 6)
-                                                .fill(Color.secondary.opacity(0.18))
-                                        }
-                                    }
-                                    .frame(width: 42, height: 42)
-                                    .clipShape(RoundedRectangle(cornerRadius: 6))
-                                } else {
-                                    Image(systemName: "music.note")
-                                        .font(.system(size: 16))
-                                        .foregroundStyle(AuricTheme.appleMusicRed)
-                                        .frame(width: 42, height: 42)
-                                        .background(RoundedRectangle(cornerRadius: 6).fill(Color.secondary.opacity(0.12)))
-                                }
-
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(candidate.title)
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(.primary)
-                                        .lineLimit(1)
-                                    Text("\(candidate.artist) · \(candidate.album)")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                }
-                            }
-                            .padding(.vertical, 2)
-                        }
                     }
                 }
 
@@ -129,8 +103,17 @@ struct TrackInfoSheetView: View {
                         TextField("Album", text: $album)
                             .multilineTextAlignment(.trailing)
                     }
+                    LabeledContent("Composer") {
+                        TextField("Composer", text: $composer)
+                            .multilineTextAlignment(.trailing)
+                    }
                     LabeledContent("Track #") {
                         TextField("Track", text: $trackNumberText)
+                            .keyboardType(.numberPad)
+                            .multilineTextAlignment(.trailing)
+                    }
+                    LabeledContent("Disc #") {
+                        TextField("Disc", text: $discNumberText)
                             .keyboardType(.numberPad)
                             .multilineTextAlignment(.trailing)
                     }
@@ -153,13 +136,13 @@ struct TrackInfoSheetView: View {
                         }
                     }
                 } header: {
-                    Text("Details")
+                    Text("Metadata & Credits")
                 } footer: {
-                    Text("Changes update your Auric library without modifying original audio files.")
+                    Text("Changes update your local Auric library without altering your original audio files.")
                 }
 
                 Section("Audio File") {
-                    LabeledContent("Format", value: track.codec)
+                    LabeledContent("Format", value: track.codec.uppercased())
                     if let bitDepth = track.bitDepth {
                         LabeledContent("Resolution", value: "\(bitDepth)-bit / \(Formatters.formatSampleRate(track.sampleRate))")
                     } else {
@@ -168,8 +151,10 @@ struct TrackInfoSheetView: View {
                     if let kbps = track.bitrateKbps {
                         LabeledContent("Bitrate", value: "\(kbps) kbps")
                     }
+                    LabeledContent("Channels", value: track.channels == 1 ? "Mono" : "\(track.channels) Channels")
                     LabeledContent("Duration", value: Formatters.formatDuration(track.duration))
-                    LabeledContent("Size", value: Formatters.formatFileSize(track.raw.fileSize))
+                    LabeledContent("File Size", value: Formatters.formatFileSize(track.raw.fileSize))
+                    LabeledContent("Play Count", value: "\(track.raw.playCount)")
                 }
             }
             .navigationTitle("Song Info")
@@ -187,74 +172,43 @@ struct TrackInfoSheetView: View {
                     .fontWeight(.semibold)
                 }
             }
-        }
-        .auricSheetPresentation()
-    }
-
-    private func lookupArtworkAndTags() {
-        isSearchingArtwork = true
-        statusMessage = nil
-        let qTitle = title.isEmpty ? track.title : title
-        let qArtist = artist.isEmpty ? track.artist : artist
-        let qAlbum = album.isEmpty ? track.album : album
-
-        Task {
-            do {
-                let results = try await MusicBrainzService.shared.searchRecordings(
-                    title: qTitle,
-                    artist: qArtist,
-                    album: qAlbum
-                )
-                await MainActor.run {
-                    self.candidates = results
-                    self.isSearchingArtwork = false
-                    if results.isEmpty {
-                        self.statusMessage = "No matching releases found."
+            .onChange(of: selectedPhotoItem) { _, newItem in
+                guard let newItem else { return }
+                Task {
+                    if let data = try? await newItem.loadTransferable(type: Data.self),
+                       let key = await ArtworkCache.shared.storeArtworkData(data) {
+                        await MainActor.run {
+                            self.customArtworkKey = key
+                            self.statusMessage = "Custom artwork selected."
+                            Haptics.success()
+                        }
                     }
                 }
-            } catch {
-                await MainActor.run {
-                    self.isSearchingArtwork = false
-                    self.statusMessage = "Unable to search right now."
+            }
+            .fileImporter(
+                isPresented: $showArtworkFileImporter,
+                allowedContentTypes: [.image],
+                allowsMultipleSelection: false
+            ) { result in
+                guard case .success(let urls) = result, let url = urls.first else { return }
+                let didStart = url.startAccessingSecurityScopedResource()
+                defer {
+                    if didStart { url.stopAccessingSecurityScopedResource() }
+                }
+                if let data = try? Data(contentsOf: url) {
+                    Task {
+                        if let key = await ArtworkCache.shared.storeArtworkData(data) {
+                            await MainActor.run {
+                                self.customArtworkKey = key
+                                self.statusMessage = "Custom artwork imported."
+                                Haptics.success()
+                            }
+                        }
+                    }
                 }
             }
         }
-    }
-
-    private func applyCandidate(_ candidate: MusicBrainzLookupCandidate) {
-        title = candidate.title
-        artist = candidate.artist
-        albumArtist = candidate.artist
-        album = candidate.album
-        if let y = candidate.year {
-            yearText = String(y)
-        }
-        statusMessage = "Fetching artwork..."
-
-        Task {
-            if let direct = candidate.directArtworkURL,
-               let url = URL(string: direct),
-               let (data, _) = try? await URLSession.shared.data(from: url),
-               let key = await ArtworkCache.shared.storeArtworkData(data) {
-                await MainActor.run {
-                    self.customArtworkKey = key
-                    self.statusMessage = "Artwork and info updated."
-                    Haptics.success()
-                }
-            } else if let imgData = await MusicBrainzService.shared.fetchCoverArtFrontImage(releaseMBID: candidate.id),
-               let key = await ArtworkCache.shared.storeArtworkData(imgData) {
-                await MainActor.run {
-                    self.customArtworkKey = key
-                    self.statusMessage = "Artwork and info updated."
-                    Haptics.success()
-                }
-            } else {
-                await MainActor.run {
-                    self.statusMessage = "Song info updated."
-                    Haptics.success()
-                }
-            }
-        }
+        .auricSheetPresentation()
     }
 
     private func saveOverrides() {
@@ -265,10 +219,10 @@ struct TrackInfoSheetView: View {
             albumArtist: albumArtist.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : albumArtist,
             album: album.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : album,
             trackNumber: Int(trackNumberText),
-            discNumber: track.discNumber,
+            discNumber: Int(discNumberText) ?? track.discNumber,
             year: Int(yearText),
             genre: genre.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : genre,
-            composer: track.composer,
+            composer: composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : composer,
             comment: track.comment,
             customArtworkKey: customArtworkKey,
             updatedAt: Date()

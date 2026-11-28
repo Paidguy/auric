@@ -249,17 +249,11 @@ actor DefaultLyricsManager: LyricsProvider {
         }),
            let doc = parseAutoDetectingFormat(
                rawText: cachedRow.rawContent,
-               source: .lrclib,
+               source: .embedded,
                totalDuration: track.duration
            ) {
             memoryCache[track.id] = doc
             return doc
-        }
-
-        // 4. Automatic online lyrics lookup via LRCLIB
-        if let fetched = await fetchOnlineLyrics(for: track) {
-            memoryCache[track.id] = fetched
-            return fetched
         }
 
         return nil
@@ -282,124 +276,6 @@ actor DefaultLyricsManager: LyricsProvider {
         }
 
         return LRCParser.parse(rawText: trimmed, source: source, totalDuration: totalDuration)
-    }
-
-    private func fetchOnlineLyrics(for track: EffectiveTrack) async -> LyricsDocument? {
-        let elapsed = Date().timeIntervalSince(lastNetworkRequestTime)
-        if elapsed < 0.45 {
-            try? await Task.sleep(nanoseconds: UInt64((0.45 - elapsed) * 1_000_000_000))
-        }
-        lastNetworkRequestTime = Date()
-
-        let cleanTitle = track.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let cleanArtist = track.artist.replacingOccurrences(of: "Unknown Artist", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleanTitle.isEmpty else { return nil }
-
-        struct LRCLIBResponse: Decodable {
-            let trackName: String?
-            let artistName: String?
-            let syncedLyrics: String?
-            let plainLyrics: String?
-            let duration: Double?
-        }
-
-        let userAgent = "Auric/1.0.0 (https://github.com/paidguy/Auric; com.paidguy.auric)"
-
-        if var getComponents = URLComponents(string: "https://lrclib.net/api/get") {
-            var queryItems = [
-                URLQueryItem(name: "track_name", value: cleanTitle),
-                URLQueryItem(name: "artist_name", value: cleanArtist)
-            ]
-            if !track.album.isEmpty && track.album != "Unknown Album" {
-                queryItems.append(URLQueryItem(name: "album_name", value: track.album))
-            }
-            if track.duration > 0 {
-                queryItems.append(URLQueryItem(name: "duration", value: String(Int(track.duration.rounded()))))
-            }
-            getComponents.queryItems = queryItems
-
-            if let getURL = getComponents.url {
-                var request = URLRequest(url: getURL)
-                request.timeoutInterval = 7
-                request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
-
-                if let (data, response) = try? await URLSession.shared.data(for: request),
-                   let http = response as? HTTPURLResponse, http.statusCode == 200,
-                   let decoded = try? JSONDecoder().decode(LRCLIBResponse.self, from: data) {
-                    let text = decoded.syncedLyrics ?? decoded.plainLyrics
-                    if let text, !text.isEmpty {
-                        return await persistAndParseLyrics(
-                            text: text,
-                            isSynced: decoded.syncedLyrics != nil,
-                            track: track
-                        )
-                    }
-                }
-            }
-        }
-
-        guard var searchComponents = URLComponents(string: "https://lrclib.net/api/search") else { return nil }
-        searchComponents.queryItems = [
-            URLQueryItem(name: "q", value: "\(cleanArtist) \(cleanTitle)".trimmingCharacters(in: .whitespacesAndNewlines))
-        ]
-        guard let searchURL = searchComponents.url else { return nil }
-
-        var searchRequest = URLRequest(url: searchURL)
-        searchRequest.timeoutInterval = 8
-        searchRequest.setValue(userAgent, forHTTPHeaderField: "User-Agent")
-
-        do {
-            let (data, response) = try await URLSession.shared.data(for: searchRequest)
-            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return nil }
-            let results = try JSONDecoder().decode([LRCLIBResponse].self, from: data)
-
-            let scored = results.compactMap { item -> (LRCLIBResponse, Int)? in
-                guard item.syncedLyrics != nil || item.plainLyrics != nil else { return nil }
-                let score = TrackIdentityMatcher.scoreCandidate(
-                    expectedTitle: track.title,
-                    expectedArtist: track.artist,
-                    expectedDurationSeconds: track.duration,
-                    candidateTitle: item.trackName ?? track.title,
-                    candidateArtist: item.artistName ?? track.artist,
-                    candidateDurationSeconds: item.duration
-                )
-                guard score >= 55 else { return nil }
-                let syncBonus = (item.syncedLyrics != nil) ? 5 : 0
-                return (item, min(100, score + syncBonus))
-            }
-            .sorted { $0.1 > $1.1 }
-
-            if let (best, _) = scored.first, let chosenText = best.syncedLyrics ?? best.plainLyrics, !chosenText.isEmpty {
-                return await persistAndParseLyrics(
-                    text: chosenText,
-                    isSynced: best.syncedLyrics != nil,
-                    track: track
-                )
-            }
-            return nil
-        } catch {
-            AppLogger.lyrics.debug("Online lyrics lookup skipped: \(error.localizedDescription, privacy: .public)")
-            return nil
-        }
-    }
-
-    private func persistAndParseLyrics(
-        text: String,
-        isSynced: Bool,
-        track: EffectiveTrack
-    ) async -> LyricsDocument? {
-        let format = isSynced ? "lrc" : "plain"
-        let cacheRecord = LyricsCacheRecord(
-            trackId: track.id,
-            source: "lrclib",
-            format: format,
-            rawContent: text,
-            updatedAt: Date()
-        )
-        try? await database.dbWriter.write { db in
-            try cacheRecord.save(db)
-        }
-        return LRCParser.parse(rawText: text, source: .lrclib, totalDuration: track.duration)
     }
 
     private static func readTextFile(at url: URL) -> String? {

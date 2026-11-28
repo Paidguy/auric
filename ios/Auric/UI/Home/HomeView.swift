@@ -3,26 +3,26 @@ import UniformTypeIdentifiers
 
 struct HomeView: View {
     @Bindable var appState: AppState
-    @Binding var showSettings: Bool
     @State private var showFolderPicker = false
     @State private var showAudioFilePicker = false
+    @State private var showSettingsSheet = false
 
-    private struct PersonalStation: Identifiable {
-        let id: String
-        let title: String
-        let subtitle: String
-        let colors: [Color]
-        let symbolName: String
-        let tracks: [EffectiveTrack]
-    }
-
-    private struct MadeForYouMix: Identifiable {
+    private struct LibraryMix: Identifiable {
         let id: String
         let title: String
         let subtitle: String
         let colors: [Color]
         let tracks: [EffectiveTrack]
         let playlistId: Int64?
+    }
+
+    private struct OfflineQuickCollection: Identifiable {
+        let id: String
+        let title: String
+        let subtitle: String
+        let colors: [Color]
+        let symbolName: String
+        let tracks: [EffectiveTrack]
     }
 
     private var topPickAlbums: [AlbumRecord] {
@@ -36,7 +36,7 @@ struct HomeView: View {
                 picks.append(album)
             }
         }
-        for album in appState.albums where picks.count < 10 {
+        for album in appState.recentlyAddedAlbums where picks.count < 10 {
             if let id = album.id, !seen.contains(id) {
                 seen.insert(id)
                 picks.append(album)
@@ -45,25 +45,27 @@ struct HomeView: View {
         return picks
     }
 
-    private var recentlyAddedAlbums: [AlbumRecord] {
-        Array(appState.albums.prefix(12))
-    }
-
-    private var madeForYouMixes: [MadeForYouMix] {
-        var mixes: [MadeForYouMix] = []
+    private var libraryMixes: [LibraryMix] {
+        var mixes: [LibraryMix] = []
         let supported = appState.tracks.filter { $0.isSupported }
         guard !supported.isEmpty else { return [] }
 
-        // 1. Heavy Rotation (most played / recently played)
+        // 1. Heavy Rotation (most played & recently played offline tracks)
         let heavyTracks: [EffectiveTrack] = {
             let sorted = supported.sorted { $0.raw.playCount > $1.raw.playCount }
-            return Array((appState.recentlyPlayedTracks.isEmpty ? sorted : appState.recentlyPlayedTracks + sorted).prefix(25))
+            var combined: [EffectiveTrack] = []
+            var seen = Set<Int64>()
+            for t in (appState.recentlyPlayedTracks + sorted) where seen.insert(t.id).inserted {
+                combined.append(t)
+                if combined.count >= 25 { break }
+            }
+            return combined
         }()
         mixes.append(
-            MadeForYouMix(
+            LibraryMix(
                 id: "heavy_rotation",
                 title: "Heavy\nRotation",
-                subtitle: artistSummary(for: heavyTracks, fallback: "Your most played songs in one mix."),
+                subtitle: artistSummary(for: heavyTracks, fallback: "Your most played songs in one offline mix."),
                 colors: [
                     Color(red: 0.96, green: 0.68, blue: 0.14),
                     Color(red: 0.88, green: 0.42, blue: 0.12),
@@ -77,10 +79,10 @@ struct HomeView: View {
         // 2. Favorites Mix
         let favTracks = appState.favoriteTracks.isEmpty ? Array(supported.prefix(25)) : appState.favoriteTracks
         mixes.append(
-            MadeForYouMix(
+            LibraryMix(
                 id: "favorites_mix",
                 title: "Favorites\nMix",
-                subtitle: artistSummary(for: favTracks, fallback: "Songs you love, ready to play."),
+                subtitle: artistSummary(for: favTracks, fallback: "Starred songs from your offline collection."),
                 colors: [
                     Color(red: 0.14, green: 0.24, blue: 0.88),
                     Color(red: 0.22, green: 0.56, blue: 0.94),
@@ -99,7 +101,7 @@ struct HomeView: View {
         ]
         for (idx, pl) in appState.playlists.prefix(4).enumerated() where !pl.tracks.isEmpty {
             mixes.append(
-                MadeForYouMix(
+                LibraryMix(
                     id: "playlist_\(pl.id)",
                     title: pl.playlist.name,
                     subtitle: artistSummary(for: pl.tracks, fallback: "\(pl.tracks.count) songs"),
@@ -110,14 +112,14 @@ struct HomeView: View {
             )
         }
 
-        // 4. Lossless Master Mix (if library has lossless tracks)
+        // 4. Lossless Essentials (if library has lossless tracks)
         let losslessTracks = supported.filter { $0.isLossless }
         if !losslessTracks.isEmpty {
             mixes.append(
-                MadeForYouMix(
+                LibraryMix(
                     id: "lossless_mix",
-                    title: "Lossless\nEssentials",
-                    subtitle: artistSummary(for: losslessTracks, fallback: "Bit-perfect lossless highlights from your library."),
+                    title: "Lossless\nCollection",
+                    subtitle: artistSummary(for: losslessTracks, fallback: "Bit-perfect lossless tracks on your device."),
                     colors: [
                         Color(red: 0.12, green: 0.58, blue: 0.50),
                         Color(red: 0.08, green: 0.34, blue: 0.42),
@@ -132,78 +134,74 @@ struct HomeView: View {
         return mixes
     }
 
-    private var personalStations: [PersonalStation] {
+    private var offlineQuickCollections: [OfflineQuickCollection] {
         let supported = appState.tracks.filter { $0.isSupported }
         guard !supported.isEmpty else { return [] }
 
-        var stations: [PersonalStation] = [
-            PersonalStation(
-                id: "my_station",
-                title: "Your Station",
-                subtitle: "Personal Mix",
+        var collections: [OfflineQuickCollection] = [
+            OfflineQuickCollection(
+                id: "library_shuffle",
+                title: "Library Shuffle",
+                subtitle: "\(supported.count) Songs",
                 colors: [
                     Color(red: 0.98, green: 0.26, blue: 0.34),
                     Color(red: 0.92, green: 0.12, blue: 0.42),
                     Color(red: 0.56, green: 0.06, blue: 0.24)
                 ],
-                symbolName: "waveform",
+                symbolName: "shuffle",
                 tracks: supported
             ),
-            PersonalStation(
-                id: "discovery_station",
-                title: "Discovery Station",
-                subtitle: "Deep Cuts & Gems",
+            OfflineQuickCollection(
+                id: "recently_added_mix",
+                title: "Recently Added",
+                subtitle: "Latest Imports",
                 colors: [
                     Color(red: 0.24, green: 0.26, blue: 0.88),
                     Color(red: 0.12, green: 0.54, blue: 0.86),
                     Color(red: 0.10, green: 0.72, blue: 0.70)
                 ],
-                symbolName: "sparkles",
-                tracks: supported.sorted { $0.raw.playCount < $1.raw.playCount }
+                symbolName: "clock.arrow.circlepath",
+                tracks: Array(appState.recentlyAddedTracks.filter { $0.isSupported }.prefix(40))
             )
         ]
 
-        if !appState.favoriteTracks.isEmpty {
-            stations.append(
-                PersonalStation(
-                    id: "favorites_station",
-                    title: "Favorites Radio",
-                    subtitle: "Starred Songs",
+        let lossless = supported.filter { $0.isLossless }
+        if !lossless.isEmpty {
+            collections.append(
+                OfflineQuickCollection(
+                    id: "lossless_audio",
+                    title: "Lossless Audio",
+                    subtitle: "\(lossless.count) Tracks",
                     colors: [
                         Color(red: 0.92, green: 0.48, blue: 0.16),
                         Color(red: 0.82, green: 0.22, blue: 0.28),
                         Color(red: 0.46, green: 0.10, blue: 0.20)
                     ],
-                    symbolName: "star.fill",
-                    tracks: appState.favoriteTracks
+                    symbolName: "waveform",
+                    tracks: lossless
                 )
             )
         }
 
-        if let topGenre = appState.genres.first {
-            let genreTracks = supported.filter {
-                let g = ($0.genre ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                return (g.isEmpty ? "Other" : g) == topGenre.name
-            }
-            if !genreTracks.isEmpty {
-                stations.append(
-                    PersonalStation(
-                        id: "genre_\(topGenre.id)",
-                        title: "\(topGenre.name) Station",
-                        subtitle: "Genre Radio",
-                        colors: [
-                            Color(red: 0.46, green: 0.20, blue: 0.82),
-                            Color(red: 0.22, green: 0.14, blue: 0.58),
-                            Color(red: 0.10, green: 0.08, blue: 0.30)
-                        ],
-                        symbolName: "dot.radiowaves.left.and.right",
-                        tracks: genreTracks
-                    )
+        let unplayed = supported.filter { $0.raw.playCount == 0 }
+        if !unplayed.isEmpty {
+            collections.append(
+                OfflineQuickCollection(
+                    id: "unplayed_gems",
+                    title: "Unplayed Tracks",
+                    subtitle: "\(unplayed.count) Songs",
+                    colors: [
+                        Color(red: 0.46, green: 0.20, blue: 0.82),
+                        Color(red: 0.22, green: 0.14, blue: 0.58),
+                        Color(red: 0.10, green: 0.08, blue: 0.30)
+                    ],
+                    symbolName: "sparkles",
+                    tracks: unplayed
                 )
-            }
+            )
         }
 
-        return stations
+        return collections
     }
 
     private func artistSummary(for tracks: [EffectiveTrack], fallback: String) -> String {
@@ -231,20 +229,20 @@ struct HomeView: View {
                     if appState.tracks.isEmpty {
                         welcomeEmptyState
                     } else {
-                        if !recentlyAddedAlbums.isEmpty {
-                            recentlyAddedShelf
-                        }
-
-                        if !madeForYouMixes.isEmpty {
-                            playlistsMadeForYouSection
-                        }
-
-                        if !personalStations.isEmpty {
-                            stationsForYouSection
-                        }
-
                         if !topPickAlbums.isEmpty {
-                            topPicksSection
+                            recentlyPlayedShelf
+                        }
+
+                        if !libraryMixes.isEmpty {
+                            libraryMixesSection
+                        }
+
+                        if !offlineQuickCollections.isEmpty {
+                            quickPlayCollectionsSection
+                        }
+
+                        if !appState.recentlyAddedAlbums.isEmpty {
+                            featuredLibraryAlbumsSection
                         }
 
                         if !appState.artists.isEmpty {
@@ -265,15 +263,32 @@ struct HomeView: View {
             .navigationTitle("Home")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        Haptics.lightImpact()
-                        showSettings = true
+                    Menu {
+                        Button {
+                            showFolderPicker = true
+                        } label: {
+                            Label("Add Music Folder...", systemImage: "folder.badge.plus")
+                        }
+
+                        Button {
+                            showAudioFilePicker = true
+                        } label: {
+                            Label("Import Audio Files...", systemImage: "square.and.arrow.down")
+                        }
+
+                        Divider()
+
+                        Button {
+                            appState.rescanAllFolders()
+                        } label: {
+                            Label("Rescan Library", systemImage: "arrow.clockwise")
+                        }
                     } label: {
-                        Image(systemName: "person.crop.circle")
-                            .font(.system(size: 22, weight: .regular))
+                        Image(systemName: "plus.circle.fill")
+                            .font(.system(size: 21, weight: .medium))
                             .foregroundStyle(AuricTheme.appleMusicRed)
                     }
-                    .accessibilityLabel("Settings")
+                    .accessibilityLabel("Add Music")
                 }
             }
             .sheet(isPresented: $showFolderPicker) {
@@ -295,7 +310,7 @@ struct HomeView: View {
 
     // MARK: - Recently Played / Added Compact Top Row
 
-    private var recentlyAddedShelf: some View {
+    private var recentlyPlayedShelf: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(appState.recentlyPlayedTracks.isEmpty ? "Recently Added" : "Recently Played")
                 .font(.title3.bold())
@@ -334,17 +349,17 @@ struct HomeView: View {
         }
     }
 
-    // MARK: - Playlists Made for You (Tall Editorial Poster Cards)
+    // MARK: - Your Library Mixes (Tall Editorial Poster Cards)
 
-    private var playlistsMadeForYouSection: some View {
+    private var libraryMixesSection: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Playlists Made for You")
+            Text("From Your Library")
                 .font(.title3.bold())
                 .padding(.horizontal, 20)
 
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 16) {
-                    ForEach(madeForYouMixes) { mix in
+                    ForEach(libraryMixes) { mix in
                         if let pid = mix.playlistId {
                             NavigationLink {
                                 PlaylistDetailView(playlistId: pid, appState: appState)
@@ -384,31 +399,31 @@ struct HomeView: View {
         }
     }
 
-    // MARK: - Stations for You (Bold Geometric Prism Tiles)
+    // MARK: - Quick Play Collections (Offline Library Tiles)
 
-    private var stationsForYouSection: some View {
+    private var quickPlayCollectionsSection: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Stations for You")
+            Text("Quick Play")
                 .font(.title3.bold())
                 .padding(.horizontal, 20)
 
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 14) {
-                    ForEach(personalStations) { station in
+                    ForEach(offlineQuickCollections) { item in
                         Button {
                             Haptics.mediumImpact()
-                            appState.audioEngine.playShuffled(tracks: station.tracks)
+                            appState.audioEngine.playShuffled(tracks: item.tracks)
                             appState.showToast(
-                                station.title,
-                                systemImage: station.symbolName
+                                item.title,
+                                systemImage: item.symbolName
                             )
                         } label: {
                             EditorialStationCard(
-                                title: station.title,
-                                subtitle: station.subtitle,
-                                colors: station.colors,
-                                symbolName: station.symbolName,
-                                artworkKey: station.tracks.first?.artworkKey
+                                title: item.title,
+                                subtitle: item.subtitle,
+                                colors: item.colors,
+                                symbolName: item.symbolName,
+                                artworkKey: item.tracks.first?.artworkKey
                             )
                         }
                         .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.96))
@@ -421,22 +436,22 @@ struct HomeView: View {
         }
     }
 
-    // MARK: - Top Picks Editorial Cards
+    // MARK: - Featured Albums in Your Library
 
-    private var topPicksSection: some View {
+    private var featuredLibraryAlbumsSection: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Top Picks for You")
+            Text("Albums in Your Library")
                 .font(.title3.bold())
                 .padding(.horizontal, 20)
 
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 16) {
-                    ForEach(topPickAlbums.prefix(8)) { album in
+                    ForEach(appState.recentlyAddedAlbums.prefix(8)) { album in
                         NavigationLink {
                             AlbumDetailView(album: album, appState: appState)
                         } label: {
                             VStack(alignment: .leading, spacing: 7) {
-                                Text(album.genre?.isEmpty == false ? album.genre! : "Featured Album")
+                                Text(album.genre?.isEmpty == false ? album.genre! : (album.isLossless ? "Lossless Album" : "Album"))
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
@@ -581,7 +596,7 @@ struct HomeView: View {
                 Text("Welcome to Auric")
                     .font(.title.bold())
 
-                Text("Add a music folder or import songs from Files to start listening to your collection.")
+                Text("Add a music folder or import songs from Files to start listening to your offline music collection.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
