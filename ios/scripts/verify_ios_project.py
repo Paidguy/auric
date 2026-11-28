@@ -136,11 +136,14 @@ def verify_ipa_packaging(repo_root: Path) -> list[str]:
     workflow = repo_root / ".github" / "workflows" / "build-ios.yml"
     packager = repo_root / "ios" / "scripts" / "package_ipa.sh"
     builder = repo_root / "ios" / "scripts" / "build_clean_ipa.py"
+    marmelroy_verifier = repo_root / "ios" / "scripts" / "verify_with_marmelroy_zip.sh"
 
     if not packager.exists():
         errors.append(f"Missing IPA packaging script at {packager}")
     if not builder.exists():
         errors.append(f"Missing PKZIP 2.0 IPA builder at {builder}")
+    if not marmelroy_verifier.exists():
+        errors.append(f"Missing live marmelroy/Zip verifier script at {marmelroy_verifier}")
     if workflow.exists():
         wf_text = workflow.read_text(encoding="utf-8")
         if "--sequesterRsrc" in wf_text:
@@ -151,6 +154,8 @@ def verify_ipa_packaging(repo_root: Path) -> list[str]:
             errors.append("build-ios.yml must NOT set 'continue-on-error: true' (can silently serve stale/corrupted Auric.ipa releases)")
         if "--clobber" not in wf_text:
             errors.append("build-ios.yml must overwrite GitHub Release assets with 'gh release upload ... --clobber'")
+        if "verify_with_marmelroy_zip.sh" not in wf_text:
+            errors.append("build-ios.yml must run live marmelroy/Zip verification via verify_with_marmelroy_zip.sh")
     return errors
 
 

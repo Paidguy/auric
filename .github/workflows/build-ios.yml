@@ -119,22 +119,29 @@ jobs:
               2>&1 | tee build.log
           fi
 
-      - name: Package & Verify Clean Unsigned IPA
+      - name: Cache marmelroy/Zip Verification Harness
+        uses: actions/cache@v4
+        with:
+          path: /tmp/marmelroy-zip-verifier
+          key: ${{ runner.os }}-marmelroy-zip-2.1.2-${{ hashFiles('ios/scripts/verify_with_marmelroy_zip.sh') }}
+
+      - name: Package & Verify Clean Unsigned IPA (with live marmelroy/Zip v2.1.2)
         run: |
           cd ios
-          chmod +x scripts/package_ipa.sh scripts/build_clean_ipa.py
+          chmod +x scripts/package_ipa.sh scripts/build_clean_ipa.py scripts/verify_with_marmelroy_zip.sh
           rm -rf Payload Auric.ipa Auric.ipa.sha256 Auric.xcarchive.zip
-          ./scripts/package_ipa.sh build/Auric.xcarchive Auric.ipa com.paidguy.auric Auric
+          VERIFY_MARMELROY_ZIP=1 ./scripts/package_ipa.sh build/Auric.xcarchive Auric.ipa com.paidguy.auric Auric
           (cd build && COPYFILE_DISABLE=1 zip -qr -y -6 -X ../Auric.xcarchive.zip Auric.xcarchive)
           ls -lh Auric.ipa Auric.ipa.sha256 Auric.xcarchive.zip
           {
             echo "### Auric.ipa Build & Integrity Summary"
-            echo "- **Format**: Strict PKZIP 2.0 (minizip / \`Zip.swift\` safe: zero data descriptors, zero ZIP64, zero extra fields, zero \`__MACOSX\`)"
+            echo "- **Build**: #${GITHUB_RUN_NUMBER} (\`${GITHUB_SHA::7}\`)"
+            echo "- **Extraction Proof**: Passed live **\`marmelroy/Zip\` v2.1.2** (\`Zip.unzipFile\`), Info-ZIP \`unzip\`, and macOS \`ditto -xk\`"
             echo "- **Size**: $(wc -c < Auric.ipa | tr -d ' ') bytes"
             echo "- **SHA-256**: \`$(awk '{print $1}' Auric.ipa.sha256)\`"
-            echo "- **Download Note**: Download \`Auric.ipa\` directly from the **Releases** page. If downloading the Actions Artifact (\`Auric-ipa-UNZIP-FIRST\`), extract the downloaded \`.zip\` once first to obtain \`Auric.ipa\`."
+            echo "- **Download Note**: Download **\`Auric-b${GITHUB_RUN_NUMBER}.ipa\`** or **\`Auric.ipa\`** directly from the **Releases** page. If downloading the Actions Artifact (\`Auric-ipa-UNZIP-FIRST\`), extract the outer \`.zip\` once first."
           } >> "$GITHUB_STEP_SUMMARY"
-          echo "✓ Successfully packaged and verified Auric.ipa and Auric.xcarchive.zip"
+          echo "✓ Successfully packaged and verified Auric.ipa with live marmelroy/Zip v2.1.2"
 
       - name: Upload Auric.ipa Artifact (Wrapped in ZIP by GitHub Actions)
         uses: actions/upload-artifact@v4
@@ -162,13 +169,16 @@ jobs:
           path: ios/build.log
           if-no-files-found: warn
 
-      - name: Publish & Verify 'latest' GitHub Release
+      - name: Publish & Round-Trip Verify 'latest' GitHub Release
         if: success()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           SHORT_SHA="${GITHUB_SHA::7}"
+          BUILD_IPA="ios/Auric-b${GITHUB_RUN_NUMBER}.ipa"
+          cp ios/Auric.ipa "$BUILD_IPA"
+
           LOCAL_SIZE="$(wc -c < ios/Auric.ipa | tr -d ' ')"
           IPA_SHA256="$(awk '{print $1}' ios/Auric.ipa.sha256)"
           RELEASE_TITLE="Auric v1.0.0 (Build #${GITHUB_RUN_NUMBER} · ${SHORT_SHA}) — Unsigned iOS IPA"
@@ -177,49 +187,60 @@ jobs:
           Automated unsigned iOS Release build of **Auric** (\`com.paidguy.auric\` by \`paidguy\`).
 
           - **Build**: #${GITHUB_RUN_NUMBER} (\`${SHORT_SHA}\`)
-          - **Format**: Strict PKZIP 2.0 (native Info-ZIP \`-X\`, zero data descriptors, zero extra fields, zero ZIP64, zero \`__MACOSX\`) — verified for **Feather, ESign, KSign, AltStore, SideStore, Sideloadly, and TrollStore**
+          - **Verified With**: Live \`marmelroy/Zip\` v2.1.2 (\`Zip.unzipFile\`), Info-ZIP \`unzip\`, and macOS \`ditto -xk\`
           - **Size**: ${LOCAL_SIZE} bytes
           - **SHA-256**: \`${IPA_SHA256}\`
 
           ### Install
-          Download **\`Auric.ipa\`** directly from the **Assets** list below and import it into your sideloader.
+          Download **\`Auric-b${GITHUB_RUN_NUMBER}.ipa\`** (unique filename so Safari never serves a cached old file) or **\`Auric.ipa\`** directly from **Assets** below and import into Feather, ESign, KSign, AltStore, SideStore, Sideloadly, or TrollStore.
 
           Licensed under the PolyForm Noncommercial License 1.0.0.
           EOF
 
-          # Keep the 'latest' git tag pinned to this exact commit
-          git tag -f latest "$GITHUB_SHA"
-          git push -f origin refs/tags/latest
-
           if gh release view latest >/dev/null 2>&1; then
             gh release edit latest \
+              --target "$GITHUB_SHA" \
               --title "$RELEASE_TITLE" \
               --notes-file /tmp/release-notes.md \
               --latest
             gh release upload latest \
               ios/Auric.ipa \
+              "$BUILD_IPA" \
               ios/Auric.ipa.sha256 \
               ios/Auric.xcarchive.zip \
               --clobber
           else
             gh release create latest \
               ios/Auric.ipa \
+              "$BUILD_IPA" \
               ios/Auric.ipa.sha256 \
               ios/Auric.xcarchive.zip \
+              --target "$GITHUB_SHA" \
               --title "$RELEASE_TITLE" \
               --notes-file /tmp/release-notes.md \
               --latest
           fi
 
-          # Hard verification: confirm the live GitHub Release asset byte size matches local ios/Auric.ipa
-          REMOTE_SIZE="$(gh release view latest --json assets --jq '.assets[] | select(.name == "Auric.ipa") | .size')"
-          echo "Local Auric.ipa size : ${LOCAL_SIZE} bytes"
-          echo "Remote Auric.ipa size: ${REMOTE_SIZE} bytes"
-          if [ -z "$REMOTE_SIZE" ] || [ "$REMOTE_SIZE" != "$LOCAL_SIZE" ]; then
-            echo "::error::GitHub Release Auric.ipa size mismatch (local=${LOCAL_SIZE}, remote=${REMOTE_SIZE:-missing})"
+          # Hard Round-Trip Verification:
+          # Download the LIVE Auric.ipa back from GitHub Releases, verify exact SHA-256 match,
+          # and extract the downloaded release asset with marmelroy/Zip v2.1.2!
+          ROUNDTRIP_IPA="/tmp/roundtrip-Auric.ipa"
+          rm -f "$ROUNDTRIP_IPA"
+          gh release download latest -p Auric.ipa -O "$ROUNDTRIP_IPA"
+
+          REMOTE_SIZE="$(wc -c < "$ROUNDTRIP_IPA" | tr -d ' ')"
+          REMOTE_SHA256="$(shasum -a 256 "$ROUNDTRIP_IPA" | awk '{print $1}')"
+          echo "Local  Auric.ipa: ${LOCAL_SIZE} bytes · sha256=${IPA_SHA256}"
+          echo "Remote Auric.ipa: ${REMOTE_SIZE} bytes · sha256=${REMOTE_SHA256}"
+
+          if [ "$REMOTE_SIZE" != "$LOCAL_SIZE" ] || [ "$REMOTE_SHA256" != "$IPA_SHA256" ]; then
+            echo "::error::Live GitHub Release Auric.ipa checksum/size mismatch!"
             exit 1
           fi
-          echo "✓ Verified live GitHub Release 'latest' serves the exact freshly built Auric.ipa (${REMOTE_SIZE} bytes)"
+
+          ios/scripts/verify_with_marmelroy_zip.sh "$ROUNDTRIP_IPA" Auric.app Auric
+          rm -f "$ROUNDTRIP_IPA" "$BUILD_IPA"
+          echo "✓ Round-trip verified: live GitHub Release 'latest' Auric.ipa matches SHA-256 and extracts cleanly in marmelroy/Zip v2.1.2"
 
       - name: Write Build Errors to Job Summary on Failure
         if: failure()

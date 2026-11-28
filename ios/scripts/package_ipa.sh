@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
-# Packages and strictly verifies a clean, unsigned, PKZIP 2.0 iOS .ipa from an .xcarchive.
-# Uses native Info-ZIP `zip -qr -X -6` (with Python PKZIP 2.0 fallback if `zip` is absent)
-# and cross-verifies the output with:
-#   1. build_clean_ipa.py --audit-only (exact EOCD, zero data descriptors, zero extra fields,
-#      zero ZIP64, raw DEFLATE -15 + CRC32, valid POSIX modes, full Python extraction)
-#   2. Info-ZIP `unzip -tq` + real extraction check
-#   3. macOS `ditto -xk` extraction check (when on macOS)
-# This guarantees marmelroy/Zip (minizip), Feather, ESign, KSign, AltStore, SideStore,
-# Sideloadly, and TrollStore extract Auric.ipa cleanly without `Zip.ZipError error 1`.
+# Packages and exhaustively verifies a clean, unsigned iOS .ipa from an .xcarchive.
+# Tests candidate packaging strategies in priority order against:
+#   1. Info-ZIP `unzip -tq` + full extraction check
+#   2. macOS `ditto -xk` extraction check (when on macOS)
+#   3. Live `marmelroy/Zip` v2.1.2 (`Zip.unzipFile`) extraction test on macOS CI
+#      (the EXACT library used by Feather/KSign that throws `Zip.ZipError error 1`)
+#
+# Refuses to succeed unless the produced .ipa passes EVERY available extractor.
 
 set -euo pipefail
 
@@ -121,7 +120,6 @@ if [ ! -s "$EXEC_PATH" ]; then
 fi
 chmod 755 "$EXEC_PATH"
 
-# Also ensure any embedded dylibs or framework binaries remain executable
 if [ -d "$STAGED_APP/Frameworks" ]; then
   find "$STAGED_APP/Frameworks" -type f \( -name '*.dylib' -o -perm -u+x \) -exec chmod 755 {} +
 fi
@@ -133,7 +131,6 @@ if ! printf '%s' "$ARCHS" | grep -q 'arm64'; then
   exit 1
 fi
 
-# Verify compiled asset catalog exists
 if [ ! -f "$STAGED_APP/Assets.car" ]; then
   echo "❌ Compiled Assets.car missing from $STAGED_APP (AppIcon/AccentColor not compiled)" >&2
   exit 1
@@ -143,46 +140,112 @@ OUTPUT_DIR="$(cd "$(dirname "$OUTPUT_IPA")" && pwd)"
 OUTPUT_ABS="$OUTPUT_DIR/$(basename "$OUTPUT_IPA")"
 rm -f "$OUTPUT_ABS" "${OUTPUT_ABS}.sha256"
 
-# Package strict PKZIP 2.0 archive using native Info-ZIP `zip -qr -X -6` when available
-# (-X strips all UX/UT extra fields; no -y so symlinks are dereferenced cleanly for minizip).
-# If the host `zip` binary ever emits unexpected flags/extra fields, automatically rebuild with
-# our deterministic Python PKZIP 2.0 writer and re-verify.
-if command -v zip >/dev/null 2>&1; then
-  echo "Packaging IPA with native Info-ZIP (strict PKZIP 2.0, -X zero extra fields)..."
-  (cd "$STAGE_DIR" && COPYFILE_DISABLE=1 zip -qr -X -6 "$OUTPUT_ABS" Payload)
-  if ! python3 "$SCRIPT_DIR/build_clean_ipa.py" --audit-only "$OUTPUT_ABS" "$APP_NAME" "$ACTUAL_EXECUTABLE"; then
-    echo "⚠️ Native zip output did not satisfy strict PKZIP 2.0 audit; rebuilding with deterministic PKZIP 2.0 packager..."
-    rm -f "$OUTPUT_ABS"
-    python3 "$SCRIPT_DIR/build_clean_ipa.py" "$STAGED_APP" "$OUTPUT_ABS" "$ACTUAL_EXECUTABLE"
+verify_candidate() {
+  local candidate_ipa="$1"
+  local strategy_name="$2"
+  local strict_audit="$3"
+
+  if [ "$strict_audit" = "1" ]; then
+    if ! python3 "$SCRIPT_DIR/build_clean_ipa.py" --audit-only "$candidate_ipa" "$APP_NAME" "$ACTUAL_EXECUTABLE"; then
+      echo "⚠️ [$strategy_name] failed strict PKZIP 2.0 audit" >&2
+      return 1
+    fi
   fi
-else
-  echo "Packaging IPA with Python PKZIP 2.0 builder..."
+
+  # Extractor #1: Info-ZIP `unzip`
+  if command -v unzip >/dev/null 2>&1; then
+    local test_unzip="$STAGE_DIR/test-unzip-$strategy_name"
+    rm -rf "$test_unzip"
+    mkdir -p "$test_unzip"
+    if ! unzip -tq "$candidate_ipa" || ! unzip -q "$candidate_ipa" -d "$test_unzip"; then
+      echo "⚠️ [$strategy_name] failed Info-ZIP unzip extraction" >&2
+      return 1
+    fi
+    test -s "$test_unzip/Payload/$APP_NAME/Info.plist" || return 1
+    test -s "$test_unzip/Payload/$APP_NAME/$ACTUAL_EXECUTABLE" || return 1
+    test -s "$test_unzip/Payload/$APP_NAME/Assets.car" || return 1
+    echo "✓ [$strategy_name] Info-ZIP unzip extraction passed"
+  fi
+
+  # Extractor #2: macOS Archive Utility (`ditto -xk`)
+  if command -v ditto >/dev/null 2>&1; then
+    local test_ditto="$STAGE_DIR/test-ditto-$strategy_name"
+    rm -rf "$test_ditto"
+    mkdir -p "$test_ditto"
+    if ! ditto -xk "$candidate_ipa" "$test_ditto"; then
+      echo "⚠️ [$strategy_name] failed macOS ditto -xk extraction" >&2
+      return 1
+    fi
+    test -s "$test_ditto/Payload/$APP_NAME/Info.plist" || return 1
+    test -s "$test_ditto/Payload/$APP_NAME/$ACTUAL_EXECUTABLE" || return 1
+    test -s "$test_ditto/Payload/$APP_NAME/Assets.car" || return 1
+    echo "✓ [$strategy_name] macOS ditto -xk extraction passed"
+  fi
+
+  # Extractor #3: ACTUAL marmelroy/Zip v2.1.2 Swift library (the exact library behind Zip.ZipError 1)
+  if [ "${VERIFY_MARMELROY_ZIP:-1}" = "1" ] && [ -x "$SCRIPT_DIR/verify_with_marmelroy_zip.sh" ] && command -v swift >/dev/null 2>&1; then
+    if ! "$SCRIPT_DIR/verify_with_marmelroy_zip.sh" "$candidate_ipa" "$APP_NAME" "$ACTUAL_EXECUTABLE"; then
+      echo "⚠️ [$strategy_name] FAILED live marmelroy/Zip v2.1.2 extraction!" >&2
+      return 1
+    fi
+  fi
+
+  return 0
+}
+
+WINNING_STRATEGY=""
+
+# Strategy 1: Native Info-ZIP strict PKZIP 2.0 (-X strips all extra fields, DEFLATE level 6)
+if [ -z "$WINNING_STRATEGY" ] && command -v zip >/dev/null 2>&1; then
+  echo "Trying strategy 1: native Info-ZIP (zip -qr -X -6)..."
+  rm -f "$OUTPUT_ABS"
+  (cd "$STAGE_DIR" && COPYFILE_DISABLE=1 zip -qr -X -6 "$OUTPUT_ABS" Payload)
+  if verify_candidate "$OUTPUT_ABS" "native-zip-no-extra" "1"; then
+    WINNING_STRATEGY="native-zip-no-extra"
+  fi
+fi
+
+# Strategy 2: Deterministic Python PKZIP 2.0 (zero data descriptors, zero extra fields)
+if [ -z "$WINNING_STRATEGY" ]; then
+  echo "Trying strategy 2: deterministic Python PKZIP 2.0..."
+  rm -f "$OUTPUT_ABS"
   python3 "$SCRIPT_DIR/build_clean_ipa.py" "$STAGED_APP" "$OUTPUT_ABS" "$ACTUAL_EXECUTABLE"
+  if verify_candidate "$OUTPUT_ABS" "python-pkzip20" "1"; then
+    WINNING_STRATEGY="python-pkzip20"
+  fi
 fi
 
-# Cross-verify #1: Info-ZIP `unzip` integrity test + real full extraction check
-if command -v unzip >/dev/null 2>&1; then
-  unzip -tq "$OUTPUT_ABS"
-  mkdir -p "$STAGE_DIR/test-unzip"
-  unzip -q "$OUTPUT_ABS" -d "$STAGE_DIR/test-unzip"
-  test -s "$STAGE_DIR/test-unzip/Payload/$APP_NAME/Info.plist"
-  test -s "$STAGE_DIR/test-unzip/Payload/$APP_NAME/$ACTUAL_EXECUTABLE"
-  test -s "$STAGE_DIR/test-unzip/Payload/$APP_NAME/Assets.car"
-  echo "✓ Info-ZIP unzip extraction test passed"
+# Strategy 3: Native Info-ZIP standard headers (zip -qr -6 without -X)
+if [ -z "$WINNING_STRATEGY" ] && command -v zip >/dev/null 2>&1; then
+  echo "Trying strategy 3: native Info-ZIP standard (zip -qr -6)..."
+  rm -f "$OUTPUT_ABS"
+  (cd "$STAGE_DIR" && COPYFILE_DISABLE=1 zip -qr -6 "$OUTPUT_ABS" Payload)
+  if verify_candidate "$OUTPUT_ABS" "native-zip-standard" "0"; then
+    WINNING_STRATEGY="native-zip-standard"
+  fi
 fi
 
-# Cross-verify #2: macOS Archive Utility (`ditto -xk`) extraction check
-if command -v ditto >/dev/null 2>&1; then
-  mkdir -p "$STAGE_DIR/test-ditto"
-  ditto -xk "$OUTPUT_ABS" "$STAGE_DIR/test-ditto"
-  test -s "$STAGE_DIR/test-ditto/Payload/$APP_NAME/Info.plist"
-  test -s "$STAGE_DIR/test-ditto/Payload/$APP_NAME/$ACTUAL_EXECUTABLE"
-  test -s "$STAGE_DIR/test-ditto/Payload/$APP_NAME/Assets.car"
-  echo "✓ macOS ditto -xk extraction test passed"
+# Strategy 4: Native Info-ZIP uncompressed STORED (zip -qr -X -0 — zero zlib inflate needed)
+if [ -z "$WINNING_STRATEGY" ] && command -v zip >/dev/null 2>&1; then
+  echo "Trying strategy 4: native Info-ZIP STORED uncompressed (zip -qr -X -0)..."
+  rm -f "$OUTPUT_ABS"
+  (cd "$STAGE_DIR" && COPYFILE_DISABLE=1 zip -qr -X -0 "$OUTPUT_ABS" Payload)
+  if verify_candidate "$OUTPUT_ABS" "native-zip-stored" "1"; then
+    WINNING_STRATEGY="native-zip-stored"
+  fi
 fi
+
+if [ -z "$WINNING_STRATEGY" ]; then
+  echo "❌ FATAL: No IPA packaging strategy passed all extraction verifiers (including marmelroy/Zip)!" >&2
+  exit 1
+fi
+
+echo "✓ Winning verified IPA strategy: $WINNING_STRATEGY"
 
 if command -v zipinfo >/dev/null 2>&1; then
   zipinfo -h "$OUTPUT_ABS"
+  echo "--- Archive Entries ---"
+  zipinfo -1 "$OUTPUT_ABS" | head -n 40
 fi
 
 # Write SHA-256 checksum sidecar for download integrity verification
@@ -195,4 +258,4 @@ elif command -v sha256sum >/dev/null 2>&1; then
 fi
 
 ls -lh "$OUTPUT_ABS"
-echo "✓ Successfully packaged and multi-extractor verified clean PKZIP 2.0 IPA: $OUTPUT_IPA"
+echo "✓ Successfully packaged and verified IPA with [$WINNING_STRATEGY]: $OUTPUT_IPA"
