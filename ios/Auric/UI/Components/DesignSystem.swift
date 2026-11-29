@@ -1072,20 +1072,32 @@ struct SystemVolumeSlider: UIViewRepresentable {
     }
 }
 
-// MARK: - Apple Music Knobless Expanding Scrubber
+// MARK: - Apple Music Knobless Expanding Scrubber with Vertical Precision & A–B Loop Markers
 
 struct CustomInteractiveScrubber: View {
     let currentTime: TimeInterval
     let duration: TimeInterval
+    var loopStart: TimeInterval? = nil
+    var loopEnd: TimeInterval? = nil
     let onSeek: (TimeInterval) -> Void
     var onScrubbingChanged: ((TimeInterval?) -> Void)? = nil
+    var onScrubRateChanged: ((String?) -> Void)? = nil
 
     @State private var isDragging: Bool = false
-    @State private var dragStartTime: TimeInterval = 0
+    @State private var dragAnchorTime: TimeInterval = 0
+    @State private var lastDragTranslationX: CGFloat = 0
     @State private var dragTime: TimeInterval = 0
+    @State private var pendingSeekTime: TimeInterval? = nil
+    @State private var activeSensitivityFactor: Double = 1.0
 
     private var displayTime: TimeInterval {
-        isDragging ? dragTime : currentTime
+        if isDragging {
+            return dragTime
+        }
+        if let pending = pendingSeekTime {
+            return pending
+        }
+        return currentTime
     }
 
     private var progress: Double {
@@ -1093,16 +1105,43 @@ struct CustomInteractiveScrubber: View {
         return min(1.0, max(0.0, displayTime / duration))
     }
 
+    private func sensitivityInfo(for verticalDistance: CGFloat) -> (factor: Double, label: String?) {
+        let absY = abs(verticalDistance)
+        if absY < 38 {
+            return (1.0, nil)
+        } else if absY < 78 {
+            return (0.5, "Half-Speed Scrubbing")
+        } else if absY < 118 {
+            return (0.25, "Quarter-Speed Scrubbing")
+        } else {
+            return (0.1, "Fine Scrubbing")
+        }
+    }
+
     var body: some View {
         GeometryReader { geo in
             let totalWidth = max(10, geo.size.width)
             let currentWidth = totalWidth * progress
             let barHeight: CGFloat = isDragging ? 12 : 6.5
+            let safeDuration = max(1, duration)
 
             ZStack(alignment: .leading) {
                 Rectangle()
                     .fill(Color.white.opacity(isDragging ? 0.30 : 0.25))
                     .frame(width: totalWidth, height: barHeight)
+
+                // A–B Section Loop Highlight Overlay
+                if let start = loopStart, duration > 0 {
+                    let startRatio = min(1.0, max(0.0, start / safeDuration))
+                    let endRatio = min(1.0, max(startRatio, (loopEnd ?? currentTime) / safeDuration))
+                    let loopX = totalWidth * startRatio
+                    let loopW = max(3, totalWidth * (endRatio - startRatio))
+
+                    Rectangle()
+                        .fill(AuricTheme.hiResGold.opacity(isDragging ? 0.55 : 0.42))
+                        .frame(width: loopW, height: barHeight)
+                        .offset(x: loopX)
+                }
 
                 Rectangle()
                     .fill(Color.white.opacity(isDragging ? 1.0 : 0.90))
@@ -1115,34 +1154,62 @@ struct CustomInteractiveScrubber: View {
             .highPriorityGesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { gesture in
-                        let safeDuration = max(1, duration)
                         if !isDragging {
                             isDragging = true
+                            pendingSeekTime = nil
                             let touchRatio = Double(max(0, min(totalWidth, gesture.startLocation.x)) / totalWidth)
                             let currentRatio = min(1.0, max(0.0, currentTime / safeDuration))
                             if abs(touchRatio - currentRatio) < 0.18 {
-                                dragStartTime = currentTime
+                                dragAnchorTime = currentTime
                             } else {
-                                dragStartTime = touchRatio * safeDuration
+                                dragAnchorTime = touchRatio * safeDuration
                             }
-                            dragTime = dragStartTime
+                            lastDragTranslationX = 0
+                            activeSensitivityFactor = 1.0
+                            dragTime = dragAnchorTime
                             onScrubbingChanged?(dragTime)
+                            onScrubRateChanged?(nil)
                             Haptics.selection()
                         }
-                        let deltaRatio = Double(gesture.translation.width / totalWidth)
-                        let newTime = min(safeDuration, max(0, dragStartTime + deltaRatio * safeDuration))
+
+                        let (factor, rateLabel) = sensitivityInfo(for: gesture.translation.height)
+                        if factor != activeSensitivityFactor {
+                            activeSensitivityFactor = factor
+                            onScrubRateChanged?(rateLabel)
+                            Haptics.selection()
+                        }
+
+                        let incrementalDX = gesture.translation.width - lastDragTranslationX
+                        lastDragTranslationX = gesture.translation.width
+                        let deltaRatio = Double(incrementalDX / totalWidth) * factor
+                        let newTime = min(safeDuration, max(0, dragAnchorTime + deltaRatio * safeDuration))
+                        dragAnchorTime = newTime
                         dragTime = newTime
                         onScrubbingChanged?(dragTime)
                     }
                     .onEnded { _ in
+                        let target = dragTime
+                        pendingSeekTime = target
                         Haptics.selection()
-                        onSeek(dragTime)
+                        onSeek(target)
                         onScrubbingChanged?(nil)
+                        onScrubRateChanged?(nil)
                         withAnimation(.spring(response: 0.28, dampingFraction: 0.80)) {
                             isDragging = false
                         }
+                        Task { @MainActor in
+                            try? await Task.sleep(nanoseconds: 220_000_000)
+                            if pendingSeekTime == target {
+                                pendingSeekTime = nil
+                            }
+                        }
                     }
             )
+            .onChange(of: currentTime) { _, newValue in
+                if let pending = pendingSeekTime, abs(newValue - pending) < 0.35 {
+                    pendingSeekTime = nil
+                }
+            }
             .scaleEffect(x: isDragging ? 1.012 : 1.0, y: 1.0)
             .animation(.spring(response: 0.22, dampingFraction: 0.78), value: isDragging)
         }

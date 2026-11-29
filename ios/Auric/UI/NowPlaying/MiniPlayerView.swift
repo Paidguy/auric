@@ -1,5 +1,98 @@
 import SwiftUI
 
+// MARK: - Isolated 30Hz Mini Player Progress Line (Prevents Parent Re-Evaluation)
+
+private struct MiniPlayerProgressLine: View {
+    let engine: AudioPlayerEngine
+
+    private var progress: Double {
+        guard engine.duration > 0 else { return 0 }
+        return min(1.0, max(0.0, engine.currentTime / engine.duration))
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(Color.primary.opacity(0.08))
+                    .frame(width: w, height: 2)
+
+                Capsule()
+                    .fill(engine.signalPath.verification.isBitPerfect ? AuricTheme.bitPerfectGreen.opacity(0.85) : AuricTheme.appleMusicRed.opacity(0.88))
+                    .frame(width: max(0, w * progress), height: 2)
+            }
+        }
+        .frame(height: 2)
+        .allowsHitTesting(false)
+    }
+}
+
+private struct MiniPlayerContextMenuItems: View {
+    let engine: AudioPlayerEngine
+    let onExpand: () -> Void
+
+    var body: some View {
+        Button {
+            onExpand()
+        } label: {
+            Label("Open Now Playing", systemImage: "chevron.up.circle")
+        }
+
+        Divider()
+
+        Button {
+            engine.togglePlayPause()
+        } label: {
+            Label(engine.isPlaying ? "Pause" : "Play", systemImage: engine.isPlaying ? "pause.fill" : "play.fill")
+        }
+
+        Button {
+            engine.skipToNext()
+        } label: {
+            Label("Next Track", systemImage: "forward.fill")
+        }
+
+        Button {
+            engine.skipToPrevious()
+        } label: {
+            Label("Previous Track", systemImage: "backward.fill")
+        }
+
+        Divider()
+
+        Button {
+            engine.toggleShuffle()
+        } label: {
+            Label(engine.isShuffleEnabled ? "Shuffle On" : "Turn On Shuffle", systemImage: "shuffle")
+        }
+
+        Button {
+            engine.cycleRepeatMode()
+        } label: {
+            Label("Repeat: \(engine.repeatMode.label)", systemImage: engine.repeatMode.systemImage)
+        }
+
+        Button {
+            engine.bitPerfectMode.toggle()
+        } label: {
+            Label(
+                engine.bitPerfectMode ? "Bit-Perfect Mode: On" : "Bit-Perfect Mode: Off",
+                systemImage: engine.bitPerfectMode ? "checkmark.seal.fill" : "waveform.path.ecg"
+            )
+        }
+
+        if engine.queue.count > 1 {
+            Divider()
+            Button(role: .destructive) {
+                engine.clearUpNext()
+            } label: {
+                Label("Clear Up Next", systemImage: "text.badge.minus")
+            }
+        }
+    }
+}
+
 // MARK: - Native iOS 26/27 Liquid Glass TabView Bottom Accessory Mini Player
 // NOTE: .tabViewBottomAccessory supplies the native floating Liquid Glass capsule and morphs
 // smoothly between .expanded (above the dock) and .inline (docked beside the minimized tab orb).
@@ -40,10 +133,17 @@ struct LiquidGlassMiniPlayerAccessory: View {
                             .lineLimit(1)
 
                         if let artist = engine.currentTrack?.artist, !artist.isEmpty {
-                            Text(artist)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
+                            HStack(spacing: 5) {
+                                if engine.signalPath.verification.isBitPerfect {
+                                    Circle()
+                                        .fill(AuricTheme.bitPerfectGreen)
+                                        .frame(width: 5, height: 5)
+                                }
+                                Text(artist)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
                         }
                     }
                 }
@@ -94,6 +194,17 @@ struct LiquidGlassMiniPlayerAccessory: View {
         .padding(.leading, isInline ? 8 : 10)
         .padding(.trailing, isInline ? 6 : 8)
         .padding(.vertical, isInline ? 4 : 6)
+        .overlay(alignment: .bottom) {
+            if !isInline && engine.currentTrack != nil {
+                MiniPlayerProgressLine(engine: engine)
+                    .padding(.horizontal, 14)
+            }
+        }
+        .contextMenu {
+            if engine.currentTrack != nil {
+                MiniPlayerContextMenuItems(engine: engine, onExpand: onExpand)
+            }
+        }
         .animation(.spring(response: 0.34, dampingFraction: 0.86), value: isInline)
         .simultaneousGesture(
             DragGesture(minimumDistance: 14)
@@ -163,10 +274,17 @@ struct MiniPlayerView: View {
                             .foregroundStyle(.primary)
                             .lineLimit(1)
 
-                        Text(track.artist)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                        HStack(spacing: 5) {
+                            if engine.signalPath.verification.isBitPerfect {
+                                Circle()
+                                    .fill(AuricTheme.bitPerfectGreen)
+                                    .frame(width: 5, height: 5)
+                            }
+                            Text(track.artist)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
                     }
 
                     Spacer(minLength: 4)
@@ -208,7 +326,15 @@ struct MiniPlayerView: View {
             .padding(.leading, 10)
             .padding(.trailing, 8)
             .padding(.vertical, 8)
+            .overlay(alignment: .bottom) {
+                MiniPlayerProgressLine(engine: engine)
+                    .padding(.horizontal, 18)
+                    .padding(.bottom, 1.5)
+            }
             .auricGlassCapsule()
+            .contextMenu {
+                MiniPlayerContextMenuItems(engine: engine, onExpand: onExpand)
+            }
             .simultaneousGesture(
                 DragGesture(minimumDistance: 14)
                     .onChanged { value in
@@ -248,3 +374,4 @@ struct MiniPlayerView: View {
         }
     }
 }
+

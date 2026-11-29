@@ -1,16 +1,20 @@
 #!/usr/bin/env bash
-# Packages and exhaustively verifies a clean, unsigned iOS .ipa from an .xcarchive.
-# Tests candidate packaging strategies in priority order against:
-#   1. Info-ZIP `unzip -tq` + full extraction check
-#   2. macOS `ditto -xk` extraction check (when on macOS)
-#   3. Live `marmelroy/Zip` v2.1.2 (`Zip.unzipFile`) extraction test on macOS CI
-#      (the EXACT library used by Feather/KSign that throws `Zip.ZipError error 1`)
+# Packages and exhaustively verifies a clean, ad-hoc signed, sideloader-ready iOS .ipa from an .xcarchive.
 #
-# Refuses to succeed unless the produced .ipa passes EVERY available extractor.
+# Key guarantees for Feather / KSign / ESign (zsign), AltStore / SideStore (AltSign), Sideloadly, and TrollStore:
+#   1. Flattens/removes code-less SwiftPM resource bundles (e.g. GRDB_GRDB.bundle) after promoting
+#      PrivacyInfo.xcprivacy, eliminating nested bundle signature failures (0xe800801c / 0xe8008017) in zsign & installd.
+#   2. Generates standalone AppIcon60x60@2x.png / @3x.png / ~ipad.png alongside Assets.car and ensures
+#      CFBundleIcons + PkgInfo exist for OTA itms-services:// manifest generation.
+#   3. Applies a clean, page-aligned Apple ad-hoc signature (`codesign --force --sign - --timestamp=none`)
+#      so the Mach-O binary has a valid LC_CODE_SIGNATURE load command and sealed _CodeSignature/CodeResources.
+#   4. Verifies the packaged .ipa against strict PKZIP 2.0 header audit, Info-ZIP `unzip`, macOS `ditto -xk`,
+#      live `marmelroy/Zip` v2.1.2 (`Zip.unzipFile`), and post-extraction `codesign --verify --deep --strict`.
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 ARCHIVE_PATH="${1:-build/Auric.xcarchive}"
 OUTPUT_IPA="${2:-Auric.ipa}"
 EXPECTED_BUNDLE_ID="${3:-com.paidguy.auric}"
@@ -37,7 +41,7 @@ trap cleanup EXIT
 mkdir -p "$STAGE_DIR/Payload"
 STAGED_APP="$STAGE_DIR/Payload/$APP_NAME"
 
-echo "Staging $APP_NAME cleanly (stripping resource forks, signatures & extended attributes)..."
+echo "Staging $APP_NAME cleanly (stripping resource forks, stale signatures & extended attributes)..."
 if command -v ditto >/dev/null 2>&1; then
   ditto --norsrc "$APP_PATH" "$STAGED_APP"
 else
@@ -57,18 +61,74 @@ find "$STAGED_APP" \( \
   -name 'SC_Info' \
 \) -exec rm -rf {} +
 
-# Normalize POSIX permissions so marmelroy/Zip / minizip chmod always succeeds cleanly
-chmod 755 "$STAGE_DIR/Payload"
-find "$STAGED_APP" -type d -exec chmod 755 {} +
-find "$STAGED_APP" -type f -exec chmod 644 {} +
+# Step 1: Flatten/remove code-less SwiftPM resource bundles (e.g. GRDB_GRDB.bundle).
+# SwiftPM creates GRDB_GRDB.bundle solely to hold PrivacyInfo.xcprivacy, with NO Mach-O executable.
+# Nested .bundle directories without CFBundleExecutable cause zsign (Feather/KSign/ESign), AltSign,
+# and iOS installd to fail bundle verification during installation.
+shopt -s nullglob
+for nested_bundle in "$STAGED_APP"/*.bundle; do
+  [ -d "$nested_bundle" ] || continue
+  nested_plist="$nested_bundle/Info.plist"
+  nested_exec=""
+  if [ -f "$nested_plist" ] && [ -x /usr/libexec/PlistBuddy ]; then
+    nested_exec="$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$nested_plist" 2>/dev/null || true)"
+  fi
+  if [ -z "$nested_exec" ] || [ ! -f "$nested_bundle/$nested_exec" ]; then
+    if [ -f "$nested_bundle/PrivacyInfo.xcprivacy" ] && [ ! -f "$STAGED_APP/PrivacyInfo.xcprivacy" ]; then
+      cp "$nested_bundle/PrivacyInfo.xcprivacy" "$STAGED_APP/PrivacyInfo.xcprivacy"
+      echo "✓ Promoted PrivacyInfo.xcprivacy from $(basename "$nested_bundle") to root of $APP_NAME"
+    fi
+    echo "✓ Removed code-less SwiftPM resource bundle: $(basename "$nested_bundle")"
+    rm -rf "$nested_bundle"
+  fi
+done
+shopt -u nullglob
 
-# Verify Info.plist integrity and expanded build settings
+# Step 2: Ensure PkgInfo exists (standard 8-byte APPL???? marker expected by iOS installers)
+printf 'APPL????' > "$STAGED_APP/PkgInfo"
+
+# Step 3: Verify Info.plist integrity and ensure standalone AppIcon PNGs + CFBundleIcons exist
 INFO_PLIST="$STAGED_APP/Info.plist"
 if [ ! -f "$INFO_PLIST" ]; then
   echo "❌ Missing Info.plist inside $STAGED_APP" >&2
   exit 1
 fi
 
+SRC_ICON="$REPO_ROOT/ios/Auric/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
+if [ -f "$SRC_ICON" ] && command -v sips >/dev/null 2>&1; then
+  if [ ! -f "$STAGED_APP/AppIcon60x60@2x.png" ]; then
+    sips -s format png -z 120 120 "$SRC_ICON" --out "$STAGED_APP/AppIcon60x60@2x.png" >/dev/null
+  fi
+  if [ ! -f "$STAGED_APP/AppIcon60x60@3x.png" ]; then
+    sips -s format png -z 180 180 "$SRC_ICON" --out "$STAGED_APP/AppIcon60x60@3x.png" >/dev/null
+  fi
+  if [ ! -f "$STAGED_APP/AppIcon76x76@2x~ipad.png" ]; then
+    sips -s format png -z 152 152 "$SRC_ICON" --out "$STAGED_APP/AppIcon76x76@2x~ipad.png" >/dev/null
+  fi
+  echo "✓ Generated standalone AppIcon60x60@2x/3x & AppIcon76x76@2x~ipad PNGs for OTA sideloader manifests"
+fi
+
+if [ -x /usr/libexec/PlistBuddy ]; then
+  # Ensure CFBundleIcons & CFBundleIcons~ipad contain CFBundleIconFiles and CFBundleIconName
+  /usr/libexec/PlistBuddy -c "Add :CFBundleIcons dict" "$INFO_PLIST" 2>/dev/null || true
+  /usr/libexec/PlistBuddy -c "Add :CFBundleIcons:CFBundlePrimaryIcon dict" "$INFO_PLIST" 2>/dev/null || true
+  /usr/libexec/PlistBuddy -c "Delete :CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconFiles" "$INFO_PLIST" 2>/dev/null || true
+  /usr/libexec/PlistBuddy -c "Add :CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconFiles array" "$INFO_PLIST"
+  /usr/libexec/PlistBuddy -c "Add :CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconFiles:0 string AppIcon60x60" "$INFO_PLIST"
+  /usr/libexec/PlistBuddy -c "Set :CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName AppIcon" "$INFO_PLIST" 2>/dev/null || \
+    /usr/libexec/PlistBuddy -c "Add :CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName string AppIcon" "$INFO_PLIST"
+
+  /usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad dict" "$INFO_PLIST" 2>/dev/null || true
+  /usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad:CFBundlePrimaryIcon dict" "$INFO_PLIST" 2>/dev/null || true
+  /usr/libexec/PlistBuddy -c "Delete :CFBundleIcons~ipad:CFBundlePrimaryIcon:CFBundleIconFiles" "$INFO_PLIST" 2>/dev/null || true
+  /usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad:CFBundlePrimaryIcon:CFBundleIconFiles array" "$INFO_PLIST"
+  /usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad:CFBundlePrimaryIcon:CFBundleIconFiles:0 string AppIcon60x60" "$INFO_PLIST"
+  /usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad:CFBundlePrimaryIcon:CFBundleIconFiles:1 string AppIcon76x76" "$INFO_PLIST"
+  /usr/libexec/PlistBuddy -c "Set :CFBundleIcons~ipad:CFBundlePrimaryIcon:CFBundleIconName AppIcon" "$INFO_PLIST" 2>/dev/null || \
+    /usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad:CFBundlePrimaryIcon:CFBundleIconName string AppIcon" "$INFO_PLIST"
+fi
+
+plutil -convert binary1 "$INFO_PLIST"
 plutil -lint "$INFO_PLIST"
 
 XML_PLIST="$(plutil -convert xml1 -o - "$INFO_PLIST")"
@@ -87,13 +147,16 @@ ACTUAL_EXECUTABLE="$(read_plist_key CFBundleExecutable)"
 ACTUAL_PKG_TYPE="$(read_plist_key CFBundlePackageType)"
 ACTUAL_MIN_OS="$(read_plist_key MinimumOSVersion)"
 ACTUAL_PLATFORM="$(read_plist_key DTPlatformName)"
+ACTUAL_VERSION="$(read_plist_key CFBundleShortVersionString)"
+ACTUAL_BUILD="$(read_plist_key CFBundleVersion)"
 
 echo "Info.plist verified:"
-echo "  CFBundleIdentifier : $ACTUAL_BUNDLE_ID"
-echo "  CFBundleExecutable : $ACTUAL_EXECUTABLE"
-echo "  CFBundlePackageType: $ACTUAL_PKG_TYPE"
-echo "  MinimumOSVersion   : $ACTUAL_MIN_OS"
-echo "  DTPlatformName     : $ACTUAL_PLATFORM"
+echo "  CFBundleIdentifier         : $ACTUAL_BUNDLE_ID"
+echo "  CFBundleExecutable         : $ACTUAL_EXECUTABLE"
+echo "  CFBundlePackageType        : $ACTUAL_PKG_TYPE"
+echo "  CFBundleShortVersionString : $ACTUAL_VERSION (Build $ACTUAL_BUILD)"
+echo "  MinimumOSVersion           : $ACTUAL_MIN_OS"
+echo "  DTPlatformName             : $ACTUAL_PLATFORM"
 
 if [ "$ACTUAL_BUNDLE_ID" != "$EXPECTED_BUNDLE_ID" ]; then
   echo "❌ Expected CFBundleIdentifier '$EXPECTED_BUNDLE_ID', got '$ACTUAL_BUNDLE_ID'" >&2
@@ -112,7 +175,11 @@ if [ "$ACTUAL_PLATFORM" != "iphoneos" ]; then
   exit 1
 fi
 
-# Verify main Mach-O executable exists, is executable, and targets arm64
+# Step 4: Normalize POSIX permissions before ad-hoc code signing
+chmod 755 "$STAGE_DIR/Payload"
+find "$STAGED_APP" -type d -exec chmod 755 {} +
+find "$STAGED_APP" -type f -exec chmod 644 {} +
+
 EXEC_PATH="$STAGED_APP/$ACTUAL_EXECUTABLE"
 if [ ! -s "$EXEC_PATH" ]; then
   echo "❌ Main executable missing or empty at: $EXEC_PATH" >&2
@@ -125,7 +192,7 @@ if [ -d "$STAGED_APP/Frameworks" ]; then
 fi
 
 ARCHS="$(lipo -archs "$EXEC_PATH" 2>/dev/null || file "$EXEC_PATH")"
-echo "  Binary architectures: $ARCHS"
+echo "  Binary architectures       : $ARCHS"
 if ! printf '%s' "$ARCHS" | grep -q 'arm64'; then
   echo "❌ Main executable does not contain arm64 iOS slice: $ARCHS" >&2
   exit 1
@@ -134,6 +201,37 @@ fi
 if [ ! -f "$STAGED_APP/Assets.car" ]; then
   echo "❌ Compiled Assets.car missing from $STAGED_APP (AppIcon/AccentColor not compiled)" >&2
   exit 1
+fi
+
+# Step 5: Apply a clean ad-hoc code signature (`codesign --force --sign - --timestamp=none`).
+# This ensures:
+#   - Payload/Auric.app/Auric has a valid, 16KB page-aligned LC_CODE_SIGNATURE load command in __LINKEDIT
+#     so zsign (Feather/KSign/ESign), AltSign (AltStore/SideStore), and Sideloadly can re-sign in-place
+#     without corrupting Xcode 16/26 ld_prime Mach-O segments.
+#   - Payload/Auric.app/_CodeSignature/CodeResources is sealed for TrollStore / direct installation.
+if command -v codesign >/dev/null 2>&1; then
+  echo "Applying clean ad-hoc code signature to $APP_NAME..."
+  if [ -d "$STAGED_APP/Frameworks" ]; then
+    while IFS= read -r -d '' fw; do
+      codesign --force --sign - --timestamp=none "$fw"
+    done < <(find "$STAGED_APP/Frameworks" -maxdepth 2 \( -name '*.framework' -o -name '*.dylib' \) -print0)
+  fi
+  codesign --force --sign - --timestamp=none "$STAGED_APP"
+  if command -v xattr >/dev/null 2>&1; then
+    xattr -cr "$STAGED_APP" || true
+  fi
+  codesign --verify --deep --strict --verbose=2 "$STAGED_APP"
+  if [ ! -s "$STAGED_APP/_CodeSignature/CodeResources" ]; then
+    echo "❌ _CodeSignature/CodeResources was not created by codesign!" >&2
+    exit 1
+  fi
+  if command -v otool >/dev/null 2>&1; then
+    if ! otool -l "$EXEC_PATH" | grep -q 'LC_CODE_SIGNATURE'; then
+      echo "❌ Main executable is missing LC_CODE_SIGNATURE load command after codesign!" >&2
+      exit 1
+    fi
+  fi
+  echo "✓ Verified clean ad-hoc signature (LC_CODE_SIGNATURE + _CodeSignature/CodeResources)"
 fi
 
 OUTPUT_DIR="$(cd "$(dirname "$OUTPUT_IPA")" && pwd)"
@@ -164,7 +262,10 @@ verify_candidate() {
     test -s "$test_unzip/Payload/$APP_NAME/Info.plist" || return 1
     test -s "$test_unzip/Payload/$APP_NAME/$ACTUAL_EXECUTABLE" || return 1
     test -s "$test_unzip/Payload/$APP_NAME/Assets.car" || return 1
-    echo "✓ [$strategy_name] Info-ZIP unzip extraction passed"
+    if command -v codesign >/dev/null 2>&1; then
+      codesign --verify --deep --strict "$test_unzip/Payload/$APP_NAME" || return 1
+    fi
+    echo "✓ [$strategy_name] Info-ZIP unzip extraction & code signature check passed"
   fi
 
   # Extractor #2: macOS Archive Utility (`ditto -xk`)
@@ -179,10 +280,13 @@ verify_candidate() {
     test -s "$test_ditto/Payload/$APP_NAME/Info.plist" || return 1
     test -s "$test_ditto/Payload/$APP_NAME/$ACTUAL_EXECUTABLE" || return 1
     test -s "$test_ditto/Payload/$APP_NAME/Assets.car" || return 1
-    echo "✓ [$strategy_name] macOS ditto -xk extraction passed"
+    if command -v codesign >/dev/null 2>&1; then
+      codesign --verify --deep --strict "$test_ditto/Payload/$APP_NAME" || return 1
+    fi
+    echo "✓ [$strategy_name] macOS ditto -xk extraction & code signature check passed"
   fi
 
-  # Extractor #3: ACTUAL marmelroy/Zip v2.1.2 Swift library (the exact library behind Zip.ZipError 1)
+  # Extractor #3: ACTUAL marmelroy/Zip v2.1.2 Swift library (used by Feather/KSign)
   if [ "${VERIFY_MARMELROY_ZIP:-1}" = "1" ] && [ -x "$SCRIPT_DIR/verify_with_marmelroy_zip.sh" ] && command -v swift >/dev/null 2>&1; then
     if ! "$SCRIPT_DIR/verify_with_marmelroy_zip.sh" "$candidate_ipa" "$APP_NAME" "$ACTUAL_EXECUTABLE"; then
       echo "⚠️ [$strategy_name] FAILED live marmelroy/Zip v2.1.2 extraction!" >&2
@@ -225,18 +329,8 @@ if [ -z "$WINNING_STRATEGY" ] && command -v zip >/dev/null 2>&1; then
   fi
 fi
 
-# Strategy 4: Native Info-ZIP uncompressed STORED (zip -qr -X -0 — zero zlib inflate needed)
-if [ -z "$WINNING_STRATEGY" ] && command -v zip >/dev/null 2>&1; then
-  echo "Trying strategy 4: native Info-ZIP STORED uncompressed (zip -qr -X -0)..."
-  rm -f "$OUTPUT_ABS"
-  (cd "$STAGE_DIR" && COPYFILE_DISABLE=1 zip -qr -X -0 "$OUTPUT_ABS" Payload)
-  if verify_candidate "$OUTPUT_ABS" "native-zip-stored" "1"; then
-    WINNING_STRATEGY="native-zip-stored"
-  fi
-fi
-
 if [ -z "$WINNING_STRATEGY" ]; then
-  echo "❌ FATAL: No IPA packaging strategy passed all extraction verifiers (including marmelroy/Zip)!" >&2
+  echo "❌ FATAL: No IPA packaging strategy passed all extraction & signature verifiers!" >&2
   exit 1
 fi
 
@@ -258,4 +352,4 @@ elif command -v sha256sum >/dev/null 2>&1; then
 fi
 
 ls -lh "$OUTPUT_ABS"
-echo "✓ Successfully packaged and verified IPA with [$WINNING_STRATEGY]: $OUTPUT_IPA"
+echo "✓ Successfully packaged and verified install-ready IPA with [$WINNING_STRATEGY]: $OUTPUT_IPA"

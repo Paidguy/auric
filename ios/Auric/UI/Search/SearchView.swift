@@ -10,11 +10,41 @@ enum SearchScopeFilter: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+private enum SearchQuickFilter: String, CaseIterable, Identifiable {
+    case lossless = "Lossless"
+    case hiRes = "Hi-Res"
+    case favorites = "Favorites"
+    case recentlyAdded = "Recently Added"
+    case mostPlayed = "Most Played"
+
+    var id: String { rawValue }
+
+    var systemImage: String {
+        switch self {
+        case .lossless: return "waveform"
+        case .hiRes: return "sparkles"
+        case .favorites: return "star.fill"
+        case .recentlyAdded: return "clock.fill"
+        case .mostPlayed: return "chart.bar.fill"
+        }
+    }
+
+    var tint: Color {
+        switch self {
+        case .lossless: return AuricTheme.bitPerfectGreen
+        case .hiRes: return AuricTheme.hiResGold
+        case .favorites: return AuricTheme.appleMusicRed
+        case .recentlyAdded: return .blue
+        case .mostPlayed: return .purple
+        }
+    }
+}
+
 struct SearchView: View {
     @Bindable var appState: AppState
     @State private var query: String = ""
     @State private var scope: SearchScopeFilter = .all
-    @State private var matchingTracks: [EffectiveTrack] = []
+    @State private var ftsMatchedTrackIds: Set<Int64> = []
 
     private let categoryColumns = [
         GridItem(.flexible(), spacing: 14),
@@ -32,6 +62,25 @@ struct SearchView: View {
 
     private var trimmedQuery: String {
         query.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var matchingTracks: [EffectiveTrack] {
+        let q = trimmedQuery
+        guard !q.isEmpty else { return [] }
+        let lower = q.lowercased()
+        return appState.tracks.filter { track in
+            if ftsMatchedTrackIds.contains(track.id) { return true }
+            if track.title.localizedCaseInsensitiveContains(q) { return true }
+            if track.artist.localizedCaseInsensitiveContains(q) { return true }
+            if track.album.localizedCaseInsensitiveContains(q) { return true }
+            if let genre = track.genre, genre.localizedCaseInsensitiveContains(q) { return true }
+            if track.codec.localizedCaseInsensitiveContains(q) { return true }
+            if track.qualityBadge.localizedCaseInsensitiveContains(q) { return true }
+            if (lower == "lossless" && track.isLossless) || ((lower == "hi-res" || lower == "hires") && track.isHiRes) {
+                return true
+            }
+            return false
+        }
     }
 
     private var matchingArtists: [ArtistRecord] {
@@ -56,6 +105,21 @@ struct SearchView: View {
         }
     }
 
+    private func tracks(for filter: SearchQuickFilter) -> [EffectiveTrack] {
+        switch filter {
+        case .lossless:
+            return appState.tracks.filter(\.isLossless)
+        case .hiRes:
+            return appState.tracks.filter(\.isHiRes)
+        case .favorites:
+            return appState.favoriteTracks
+        case .recentlyAdded:
+            return Array(appState.tracks.sorted { $0.raw.addedAt > $1.raw.addedAt }.prefix(50))
+        case .mostPlayed:
+            return appState.mostPlayedTracks
+        }
+    }
+
     var body: some View {
         NavigationStack {
             Group {
@@ -66,12 +130,13 @@ struct SearchView: View {
                 }
             }
             .navigationTitle("Search")
-            .searchable(text: $query, prompt: "Artists, Songs, Albums, and More")
+            .searchable(text: $query, prompt: "Songs, Artists, Albums, Formats")
             .onSubmit(of: .search) {
                 appState.recordRecentSearch(trimmedQuery)
             }
             .onChange(of: query) { _, newValue in
-                matchingTracks = (try? AppDatabase.shared.searchTracksFTS(newValue)) ?? []
+                let ftsResults = (try? AppDatabase.shared.searchTracksFTS(newValue)) ?? []
+                ftsMatchedTrackIds = Set(ftsResults.map(\.id))
             }
         }
     }
@@ -79,6 +144,64 @@ struct SearchView: View {
     private var browseView: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 26) {
+                // Quick Library Filters Strip
+                if !appState.tracks.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 10) {
+                            ForEach(SearchQuickFilter.allCases) { filter in
+                                let filteredTracks = tracks(for: filter)
+                                if !filteredTracks.isEmpty {
+                                    NavigationLink {
+                                        List {
+                                            Section {
+                                                AuricPlayShuffleBar(
+                                                    onPlay: {
+                                                        if let first = filteredTracks.first {
+                                                            appState.audioEngine.play(track: first, inQueue: filteredTracks)
+                                                        }
+                                                    },
+                                                    onShuffle: {
+                                                        appState.audioEngine.playShuffled(tracks: filteredTracks)
+                                                    }
+                                                )
+                                                .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+                                                .listRowSeparator(.hidden)
+                                            }
+
+                                            Section {
+                                                ForEach(filteredTracks) { track in
+                                                    TrackRowView(track: track, appState: appState, queueContext: filteredTracks)
+                                                }
+                                            }
+                                        }
+                                        .listStyle(.plain)
+                                        .navigationTitle(filter.rawValue)
+                                    } label: {
+                                        HStack(spacing: 7) {
+                                            Image(systemName: filter.systemImage)
+                                                .font(.system(size: 13, weight: .semibold))
+                                                .foregroundStyle(filter.tint)
+                                            Text(filter.rawValue)
+                                                .font(.subheadline.weight(.semibold))
+                                                .foregroundStyle(.primary)
+                                            Text("\(filteredTracks.count)")
+                                                .font(.caption.weight(.semibold).monospacedDigit())
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        .padding(.horizontal, 14)
+                                        .padding(.vertical, 9)
+                                        .background(
+                                            Capsule()
+                                                .fill(Color(uiColor: .secondarySystemFill))
+                                        )
+                                    }
+                                    .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.95))
+                                }
+                            }
+                        }
+                    }
+                }
+
                 if !appState.recentSearches.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
@@ -86,6 +209,7 @@ struct SearchView: View {
                                 .font(.title3.bold())
                             Spacer()
                             Button("Clear") {
+                                Haptics.selection()
                                 appState.clearRecentSearches()
                             }
                             .font(.subheadline)
@@ -95,6 +219,7 @@ struct SearchView: View {
                         VStack(spacing: 0) {
                             ForEach(Array(appState.recentSearches.enumerated()), id: \.element) { idx, recent in
                                 Button {
+                                    Haptics.selection()
                                     query = recent
                                 } label: {
                                     HStack(spacing: 12) {
@@ -105,6 +230,9 @@ struct SearchView: View {
                                             .font(.body)
                                             .foregroundStyle(.primary)
                                         Spacer()
+                                        Image(systemName: "arrow.up.left")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(.tertiary)
                                     }
                                     .padding(.vertical, 11)
                                     .contentShape(Rectangle())
@@ -132,8 +260,29 @@ struct SearchView: View {
                                         let g = ($0.genre ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                                         return (g.isEmpty ? "Other" : g) == genre.name
                                     }
-                                    List(genreTracks) { track in
-                                        TrackRowView(track: track, appState: appState, queueContext: genreTracks)
+                                    List {
+                                        if !genreTracks.isEmpty {
+                                            Section {
+                                                AuricPlayShuffleBar(
+                                                    onPlay: {
+                                                        if let first = genreTracks.first {
+                                                            appState.audioEngine.play(track: first, inQueue: genreTracks)
+                                                        }
+                                                    },
+                                                    onShuffle: {
+                                                        appState.audioEngine.playShuffled(tracks: genreTracks)
+                                                    }
+                                                )
+                                                .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+                                                .listRowSeparator(.hidden)
+                                            }
+                                        }
+
+                                        Section {
+                                            ForEach(genreTracks) { track in
+                                                TrackRowView(track: track, appState: appState, queueContext: genreTracks)
+                                            }
+                                        }
                                     }
                                     .listStyle(.plain)
                                     .navigationTitle(genre.name)
@@ -206,7 +355,7 @@ struct SearchView: View {
                     ContentUnavailableView(
                         "Search Your Library",
                         systemImage: "magnifyingglass",
-                        description: Text("Find songs, albums, artists, and playlists in your library.")
+                        description: Text("Find songs, albums, artists, formats, and playlists in your library.")
                     )
                     .padding(.top, 40)
                 }
@@ -296,7 +445,7 @@ struct SearchView: View {
                 }
 
                 if (scope == .all || scope == .songs) && !matchingTracks.isEmpty {
-                    Section("Songs") {
+                    Section("Songs (\(matchingTracks.count))") {
                         ForEach(matchingTracks) { track in
                             TrackRowView(track: track, appState: appState, queueContext: matchingTracks)
                         }
@@ -311,3 +460,4 @@ struct SearchView: View {
         }
     }
 }
+

@@ -4,21 +4,15 @@ struct SignalPathSheetView: View {
     let snapshot: SignalPathSnapshot
     @Environment(\.dismiss) private var dismiss
 
-    private var qualityTitle: String {
-        if snapshot.source.isLossless {
-            let isHiRes = (snapshot.source.bitDepth ?? 16) > 16 || snapshot.source.sampleRate > 48_000
-            return isHiRes ? "Hi-Res Lossless" : "Lossless"
+    private var statusColor: Color {
+        switch snapshot.verification {
+        case .bitPerfect:
+            return AuricTheme.bitPerfectGreen
+        case .losslessDirect:
+            return AuricTheme.hiResGold
+        case .compromised:
+            return AuricTheme.appleMusicRed
         }
-        return snapshot.source.codec
-    }
-
-    private var resolutionSummary: String {
-        var parts: [String] = []
-        if let depth = snapshot.source.bitDepth {
-            parts.append("\(depth)-bit")
-        }
-        parts.append(Formatters.formatSampleRate(snapshot.source.sampleRate))
-        return parts.joined(separator: " / ")
     }
 
     var body: some View {
@@ -27,39 +21,52 @@ struct SignalPathSheetView: View {
                 Section {
                     HStack(spacing: 14) {
                         ZStack {
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .fill(Color(uiColor: .secondarySystemFill))
-                                .frame(width: 48, height: 48)
-                            Image(systemName: "waveform")
+                            Circle()
+                                .fill(statusColor.opacity(0.16))
+                                .frame(width: 46, height: 46)
+                            Image(systemName: snapshot.verification.isBitPerfect ? "checkmark.seal.fill" : "waveform.path.ecg")
                                 .font(.title3.weight(.semibold))
-                                .foregroundStyle(snapshot.source.isLossless ? AuricTheme.appleMusicRed : .secondary)
+                                .foregroundStyle(statusColor)
                         }
 
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(qualityTitle)
+                            Text(snapshot.verification.badgeText)
                                 .font(.headline)
-                            Text("\(snapshot.source.codec) · \(resolutionSummary)")
-                                .font(.subheadline)
+                                .foregroundStyle(.primary)
+                            Text(snapshot.verification.headline)
+                                .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
                     }
                     .padding(.vertical, 4)
                 }
 
-                Section("Playback") {
-                    LabeledContent("Format", value: snapshot.source.codec)
-                    LabeledContent("Resolution", value: resolutionSummary)
+                Section("1. Source File") {
+                    LabeledContent("Codec", value: snapshot.source.codec.uppercased())
+                    LabeledContent("Resolution", value: snapshot.source.resolutionSummary)
                     if let kbps = snapshot.source.bitrateKbps {
                         LabeledContent("Bitrate", value: "\(kbps) kbps")
                     }
-                    LabeledContent("Output", value: snapshot.output.routeName)
-                    if snapshot.verification.isBitPerfect {
-                        LabeledContent("Bit-Perfect", value: "Active")
-                    }
+                    LabeledContent("Encoding", value: snapshot.source.isLossless ? "Lossless PCM" : "Lossy Compressed")
+                }
+
+                Section("2. Auric 64-Bit Audio Engine") {
+                    LabeledContent("Bit-Perfect Bypass", value: snapshot.engine.bitPerfectBypassActive ? "Active" : "Disabled")
+                    LabeledContent("Engine Sample Rate", value: Formatters.formatSampleRate(snapshot.engine.processingSampleRate))
+                    LabeledContent("Mixer Gain", value: snapshot.engine.mixerUnityGain ? "Unity (0.0 dB)" : String(format: "%+.1f dB", snapshot.engine.appliedReplayGainDb))
+                    LabeledContent("6-Band Parametric EQ", value: snapshot.engine.eqActive ? snapshot.engine.eqPresetName : "Bypassed")
+                    LabeledContent("Transition Mode", value: snapshot.engine.crossfadeActive ? "Dual-Deck Crossfade" : (snapshot.engine.gaplessActive ? "Sample-Accurate Gapless" : "Standard"))
+                }
+
+                Section("3. Hardware Output") {
+                    LabeledContent("Output Device", value: snapshot.output.routeName)
+                    LabeledContent("Connection", value: snapshot.output.portTypeDescription)
+                    LabeledContent("Hardware Sample Rate", value: Formatters.formatSampleRate(snapshot.output.hardwareSampleRate))
+                    LabeledContent("Output Latency", value: String(format: "%.1f ms (Buffer: %.0f ms)", snapshot.output.outputLatencyMs, snapshot.output.ioBufferDurationMs))
                 }
             }
             .listStyle(.insetGrouped)
-            .navigationTitle("Audio Quality")
+            .navigationTitle("Signal Path")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -68,7 +75,8 @@ struct SignalPathSheetView: View {
                 }
             }
         }
-        .presentationDetents([.medium])
+        .presentationDetents([.medium, .large])
         .auricSheetPresentation()
     }
 }
+

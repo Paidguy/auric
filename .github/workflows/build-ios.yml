@@ -80,11 +80,12 @@ jobs:
             -scheme Auric \
             -derivedDataPath build/DerivedData
 
-      - name: Archive iOS App (Unsigned)
+      - name: Archive iOS App (Unsigned Build Stage)
         id: archive
         run: |
           cd ios
           set -o pipefail
+          BUILD_NUM="${GITHUB_RUN_NUMBER:-1}"
           if command -v xcbeautify >/dev/null 2>&1; then
             xcodebuild archive \
               -project Auric.xcodeproj \
@@ -94,6 +95,8 @@ jobs:
               -destination 'generic/platform=iOS' \
               -archivePath build/Auric.xcarchive \
               -derivedDataPath build/DerivedData \
+              CURRENT_PROJECT_VERSION="$BUILD_NUM" \
+              CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO \
               CODE_SIGNING_ALLOWED=NO \
               CODE_SIGNING_REQUIRED=NO \
               CODE_SIGN_IDENTITY="" \
@@ -110,6 +113,8 @@ jobs:
               -destination 'generic/platform=iOS' \
               -archivePath build/Auric.xcarchive \
               -derivedDataPath build/DerivedData \
+              CURRENT_PROJECT_VERSION="$BUILD_NUM" \
+              CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO \
               CODE_SIGNING_ALLOWED=NO \
               CODE_SIGNING_REQUIRED=NO \
               CODE_SIGN_IDENTITY="" \
@@ -122,10 +127,10 @@ jobs:
       - name: Cache marmelroy/Zip Verification Harness
         uses: actions/cache@v4
         with:
-          path: /tmp/marmelroy-zip-verifier
-          key: ${{ runner.os }}-marmelroy-zip-2.1.2-${{ hashFiles('ios/scripts/verify_with_marmelroy_zip.sh') }}
+          path: /tmp/marmelroy-zip-verifier-v2
+          key: ${{ runner.os }}-marmelroy-zip-2.1.2-v2-${{ hashFiles('ios/scripts/verify_with_marmelroy_zip.sh') }}
 
-      - name: Package & Verify Clean Unsigned IPA (with live marmelroy/Zip v2.1.2)
+      - name: Package & Verify Clean Install-Ready IPA (with live marmelroy/Zip v2.1.2 & codesign)
         run: |
           cd ios
           chmod +x scripts/package_ipa.sh scripts/build_clean_ipa.py scripts/verify_with_marmelroy_zip.sh

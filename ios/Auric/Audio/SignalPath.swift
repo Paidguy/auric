@@ -8,16 +8,23 @@ struct SignalSourceInfo: Sendable, Equatable {
     var channels: Int
     var isLossless: Bool
     var bitrateKbps: Int?
+    var replayGainTrackDb: Double?
+    var replayGainAlbumDb: Double?
 }
 
 struct SignalEngineInfo: Sendable, Equatable {
     var pcmFormatDescription: String
     var processingSampleRate: Int
     var mixerVolume: Float
+    var preampGainDb: Float
+    var appliedReplayGainDb: Float
+    var stereoBalance: Float
     var bitPerfectModeEnabled: Bool
     var replayGainActive: Bool
     var eqActive: Bool
+    var eqPresetName: String
     var crossfadeActive: Bool
+    var gaplessActive: Bool
 }
 
 struct SignalOutputInfo: Sendable, Equatable {
@@ -26,13 +33,16 @@ struct SignalOutputInfo: Sendable, Equatable {
     var portDisplayName: String
     var sessionSampleRate: Int
     var outputLatencyMs: Double
+    var ioBufferDurationMs: Double
     var isUSBAudio: Bool
     var isBluetooth: Bool
     var isAirPlay: Bool
+    var isWiredHeadphones: Bool
 }
 
 enum BitPerfectVerification: Sendable, Equatable {
     case bitPerfect
+    case losslessDirect
     case compromised(reasons: [String])
 
     var isBitPerfect: Bool {
@@ -40,12 +50,34 @@ enum BitPerfectVerification: Sendable, Equatable {
         return false
     }
 
+    var isLosslessClean: Bool {
+        switch self {
+        case .bitPerfect, .losslessDirect:
+            return true
+        case .compromised:
+            return false
+        }
+    }
+
+    var badgeTitle: String {
+        switch self {
+        case .bitPerfect:
+            return "Bit-Perfect USB DAC"
+        case .losslessDirect:
+            return "Lossless Direct PCM"
+        case .compromised:
+            return "DSP Active"
+        }
+    }
+
     var headline: String {
         switch self {
         case .bitPerfect:
-            return "Bit-Perfect Lossless Signal Path"
+            return "Bit-exact PCM delivered to external digital output with zero resampling or DSP."
+        case .losslessDirect:
+            return "Unity-gain lossless PCM path with all software DSP bypassed."
         case .compromised(let reasons):
-            return reasons.first ?? "Modified Signal Path"
+            return reasons.joined(separator: " · ")
         }
     }
 }
@@ -60,12 +92,18 @@ struct SignalPathSnapshot: Sendable, Equatable {
         track: EffectiveTrack?,
         sessionSampleRate: Double,
         outputLatency: TimeInterval,
+        ioBufferDuration: TimeInterval = 0.030,
         currentRoute: AVAudioSessionRouteDescription,
         mixerVolume: Float,
+        preampGainDb: Float = 0.0,
+        appliedReplayGainDb: Float = 0.0,
+        stereoBalance: Float = 0.0,
         bitPerfectModeEnabled: Bool,
         replayGainEnabled: Bool,
         eqEnabled: Bool,
-        crossfadeEnabled: Bool
+        eqPresetName: String = "Flat",
+        crossfadeEnabled: Bool,
+        gaplessEnabled: Bool = true
     ) -> SignalPathSnapshot {
         let source = SignalSourceInfo(
             codec: track?.codec ?? "PCM",
@@ -73,23 +111,31 @@ struct SignalPathSnapshot: Sendable, Equatable {
             sampleRate: track?.sampleRate ?? Int(sessionSampleRate.rounded()),
             channels: track?.channels ?? 2,
             isLossless: track?.isLossless ?? true,
-            bitrateKbps: track?.bitrateKbps
+            bitrateKbps: track?.bitrateKbps,
+            replayGainTrackDb: track?.replayGainTrackDb,
+            replayGainAlbumDb: track?.replayGainAlbumDb
         )
 
         let engine = SignalEngineInfo(
-            pcmFormatDescription: "32-bit Float PCM (Unity)",
+            pcmFormatDescription: bitPerfectModeEnabled ? "32-bit Float PCM (Unity 0.0 dBFS)" : "64-Bit Biquad DSP / 32-Bit PCM",
             processingSampleRate: source.sampleRate,
             mixerVolume: mixerVolume,
+            preampGainDb: bitPerfectModeEnabled ? 0.0 : preampGainDb,
+            appliedReplayGainDb: (replayGainEnabled && !bitPerfectModeEnabled) ? appliedReplayGainDb : 0.0,
+            stereoBalance: bitPerfectModeEnabled ? 0.0 : stereoBalance,
             bitPerfectModeEnabled: bitPerfectModeEnabled,
             replayGainActive: replayGainEnabled && !bitPerfectModeEnabled,
             eqActive: eqEnabled && !bitPerfectModeEnabled,
-            crossfadeActive: crossfadeEnabled && !bitPerfectModeEnabled
+            eqPresetName: (eqEnabled && !bitPerfectModeEnabled) ? eqPresetName : "Bypassed",
+            crossfadeActive: crossfadeEnabled && !bitPerfectModeEnabled,
+            gaplessActive: gaplessEnabled
         )
 
         let port = currentRoute.outputs.first
         let portType = port?.portType ?? .builtInSpeaker
         let routeName = port?.portName ?? "iPhone Speaker"
         let isUSB = (portType == .usbAudio)
+        let isWired = (portType == .headphones || portType == .lineOut)
         let isBT = (portType == .bluetoothA2DP || portType == .bluetoothLE || portType == .bluetoothHFP)
         let isAirPlay = (portType == .airPlay)
         let actualSessionRate = Int(sessionSampleRate.rounded())
@@ -100,54 +146,60 @@ struct SignalPathSnapshot: Sendable, Equatable {
             portDisplayName: Self.friendlyPortName(for: portType),
             sessionSampleRate: actualSessionRate,
             outputLatencyMs: (outputLatency * 1000.0),
+            ioBufferDurationMs: (ioBufferDuration * 1000.0),
             isUSBAudio: isUSB,
             isBluetooth: isBT,
-            isAirPlay: isAirPlay
+            isAirPlay: isAirPlay,
+            isWiredHeadphones: isWired
         )
 
         var reasons: [String] = []
         if !source.isLossless {
-            reasons.append("Source file is lossy (\(source.codec))")
+            reasons.append("Source is lossy (\(source.codec))")
         }
         if !bitPerfectModeEnabled {
-            reasons.append("Bit-Perfect Mode is turned off in Settings")
+            reasons.append("Bit-Perfect Mode is off")
         }
         if engine.replayGainActive {
-            reasons.append("ReplayGain enabled")
+            reasons.append(String(format: "Sound Check (%+.1f dB)", engine.appliedReplayGainDb))
         }
         if engine.eqActive {
-            reasons.append("Equalizer DSP enabled")
+            reasons.append("6-Band EQ (\(eqPresetName))")
         }
         if engine.crossfadeActive {
-            reasons.append("Crossfade DSP enabled")
+            reasons.append("Dual-Deck Crossfade")
         }
-        if abs(mixerVolume - 1.0) > 0.001 {
-            reasons.append(String(format: "Software gain active (%.0f%%)", mixerVolume * 100))
+        if abs(engine.stereoBalance) > 0.01 {
+            reasons.append("Stereo Balance adjusted")
+        }
+        if abs(mixerVolume - 1.0) > 0.001 && !engine.replayGainActive {
+            reasons.append(String(format: "Software gain (%.0f%%)", mixerVolume * 100))
         }
         if isBT {
-            reasons.append("Bluetooth re-encodes audio")
+            reasons.append("Bluetooth audio encoding")
         } else if isAirPlay {
-            reasons.append("AirPlay resamples or re-encodes audio")
-        } else if !isUSB {
-            reasons.append("Internal \(output.portDisplayName) (\(actualSessionRate / 1000) kHz mixer)")
+            reasons.append("AirPlay wireless stream")
         }
         if abs(actualSessionRate - source.sampleRate) > 1 {
             let khz = Formatters.formatSampleRate(actualSessionRate)
-            reasons.append("Output running at \(khz)")
+            reasons.append("Hardware running at \(khz)")
         }
 
-        let verification: BitPerfectVerification
-        if isUSB &&
-            abs(actualSessionRate - source.sampleRate) <= 1 &&
-            abs(mixerVolume - 1.0) <= 0.001 &&
-            bitPerfectModeEnabled &&
+        let isUnityDSP = bitPerfectModeEnabled &&
             !engine.replayGainActive &&
             !engine.eqActive &&
             !engine.crossfadeActive &&
-            source.isLossless {
+            abs(mixerVolume - 1.0) <= 0.001 &&
+            abs(engine.stereoBalance) <= 0.001 &&
+            source.isLossless
+
+        let verification: BitPerfectVerification
+        if isUnityDSP && (isUSB || isWired) && abs(actualSessionRate - source.sampleRate) <= 1 {
             verification = .bitPerfect
+        } else if isUnityDSP && !isBT && !isAirPlay {
+            verification = .losslessDirect
         } else {
-            verification = .compromised(reasons: reasons.isEmpty ? ["Non-USB output route"] : reasons)
+            verification = .compromised(reasons: reasons.isEmpty ? ["System mixer active"] : reasons)
         }
 
         return SignalPathSnapshot(

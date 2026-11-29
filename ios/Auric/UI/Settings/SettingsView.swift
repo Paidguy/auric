@@ -511,6 +511,7 @@ struct PlaybackSettingsView: View {
 
     var body: some View {
         @Bindable var audioEngine = appState.audioEngine
+        let sp = audioEngine.signalPath
 
         Form {
             Section {
@@ -519,23 +520,31 @@ struct PlaybackSettingsView: View {
             } header: {
                 Text("Signal Path")
             } footer: {
-                Text("Bit-Perfect Output preserves the original sample rate and bit depth of your local files and bypasses volume normalization, Equalizer, and Crossfade.")
+                Text("Bit-Perfect Output preserves the original sample rate and bit depth of your local files and bypasses volume normalization, Equalizer, Stereo Balance, and Crossfade.")
             }
 
             Section {
                 Toggle("Sound Check (ReplayGain)", isOn: $audioEngine.replayGainEnabled)
                     .disabled(audioEngine.bitPerfectMode)
 
+                if !audioEngine.bitPerfectMode && audioEngine.replayGainEnabled {
+                    Picker("ReplayGain Mode", selection: $audioEngine.replayGainMode) {
+                        ForEach(ReplayGainMode.allCases) { mode in
+                            Text(mode.rawValue).tag(mode)
+                        }
+                    }
+                }
+
                 NavigationLink {
                     EqualizerSettingsView(appState: appState)
                 } label: {
                     LabeledContent(
-                        "Equalizer",
+                        "Equalizer & Balance",
                         value: (!audioEngine.bitPerfectMode && audioEngine.eqEnabled) ? audioEngine.eqPreset.rawValue : "Off"
                     )
                 }
 
-                Toggle("Crossfade Songs", isOn: $audioEngine.crossfadeEnabled)
+                Toggle("Dual-Deck Crossfade", isOn: $audioEngine.crossfadeEnabled)
                     .disabled(audioEngine.bitPerfectMode)
 
                 if !audioEngine.bitPerfectMode && audioEngine.crossfadeEnabled {
@@ -554,8 +563,26 @@ struct PlaybackSettingsView: View {
                 Text("Sound Processing")
             } footer: {
                 if audioEngine.bitPerfectMode {
-                    Text("Turn off Lossless Bit-Perfect Output above to enable Sound Check, Equalizer, or Crossfade.")
+                    Text("Turn off Lossless Bit-Perfect Output above to enable Sound Check, Equalizer, Stereo Balance, or Dual-Deck Crossfade.")
+                } else {
+                    Text("Dual-Deck Crossfade overlaps the outgoing and incoming tracks with an equal-power sine/cosine curve.")
                 }
+            }
+
+            Section {
+                Picker("I/O Buffer Size", selection: $audioEngine.preferredBufferMilliseconds) {
+                    Text("Ultra-Low Latency (10 ms)").tag(10.0)
+                    Text("Balanced (30 ms)").tag(30.0)
+                    Text("High Stability (60 ms)").tag(60.0)
+                }
+
+                LabeledContent("Active Output Route", value: sp.output.routeName)
+                LabeledContent("Hardware Sample Rate", value: Formatters.formatSampleRate(sp.output.hardwareSampleRate))
+                LabeledContent("Measured Latency", value: String(format: "%.1f ms", sp.output.outputLatencyMs))
+            } header: {
+                Text("Hardware Output & Buffer")
+            } footer: {
+                Text("Balanced (30 ms) is recommended for daily listening. Choose High Stability (60 ms) when streaming Hi-Res 192 kHz files from external USB drives.")
             }
 
             Section("Queue & Sleep Timer") {
@@ -591,13 +618,125 @@ struct PlaybackSettingsView: View {
     }
 }
 
+// MARK: - Real-Time Parametric EQ Frequency Response Curve View
+
+private struct EQFrequencyResponseCurveView: View {
+    let gainsDb: [Float]
+    let preampDb: Float
+    let isEnabled: Bool
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width
+            let h = geo.size.height
+            let midY = h * 0.5
+            let maxDb: CGFloat = 14.0
+
+            let points: [CGPoint] = (0 ..< max(1, gainsDb.count)).map { idx in
+                let x = w * (CGFloat(idx) / CGFloat(max(1, gainsDb.count - 1)))
+                let effectiveDb = isEnabled ? CGFloat(gainsDb[idx] + preampDb * 0.45) : 0.0
+                let clamped = max(-maxDb, min(maxDb, effectiveDb))
+                let y = midY - (clamped / maxDb) * (midY - 10)
+                return CGPoint(x: x, y: y)
+            }
+
+            ZStack {
+                // Subtle Grid Lines (+6 dB, 0 dB, -6 dB)
+                ForEach([-6.0, 0.0, 6.0], id: \.self) { dbLine in
+                    let y = midY - (CGFloat(dbLine) / maxDb) * (midY - 10)
+                    Path { p in
+                        p.move(to: CGPoint(x: 0, y: y))
+                        p.addLine(to: CGPoint(x: w, y: y))
+                    }
+                    .stroke(
+                        dbLine == 0 ? Color.secondary.opacity(0.32) : Color.secondary.opacity(0.14),
+                        style: StrokeStyle(lineWidth: dbLine == 0 ? 1.0 : 0.7, dash: dbLine == 0 ? [] : [4, 4])
+                    )
+                }
+
+                if points.count >= 2 {
+                    // Area Fill Under Spline
+                    Path { path in
+                        path.move(to: CGPoint(x: points[0].x, y: midY))
+                        path.addLine(to: points[0])
+                        for i in 0 ..< points.count - 1 {
+                            let p0 = points[i]
+                            let p1 = points[i + 1]
+                            let midX = (p0.x + p1.x) * 0.5
+                            path.addCurve(
+                                to: p1,
+                                control1: CGPoint(x: midX, y: p0.y),
+                                control2: CGPoint(x: midX, y: p1.y)
+                            )
+                        }
+                        if let last = points.last {
+                            path.addLine(to: CGPoint(x: last.x, y: midY))
+                        }
+                        path.closeSubpath()
+                    }
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                (isEnabled ? AuricTheme.appleMusicRed : Color.secondary).opacity(0.26),
+                                (isEnabled ? AuricTheme.appleMusicRed : Color.secondary).opacity(0.02)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+
+                    // Smooth Cubic Response Curve
+                    Path { path in
+                        path.move(to: points[0])
+                        for i in 0 ..< points.count - 1 {
+                            let p0 = points[i]
+                            let p1 = points[i + 1]
+                            let midX = (p0.x + p1.x) * 0.5
+                            path.addCurve(
+                                to: p1,
+                                control1: CGPoint(x: midX, y: p0.y),
+                                control2: CGPoint(x: midX, y: p1.y)
+                            )
+                        }
+                    }
+                    .stroke(
+                        isEnabled ? AuricTheme.appleMusicRed : Color.secondary.opacity(0.5),
+                        style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round)
+                    )
+
+                    // Band Node Dots
+                    ForEach(0 ..< points.count, id: \.self) { idx in
+                        Circle()
+                            .fill(isEnabled ? AuricTheme.appleMusicRed : Color.secondary)
+                            .frame(width: 6, height: 6)
+                            .position(points[idx])
+                    }
+                }
+            }
+        }
+        .frame(height: 82)
+        .padding(.vertical, 4)
+    }
+}
+
 // MARK: - Equalizer Settings Subview
 
 struct EqualizerSettingsView: View {
     @Bindable var appState: AppState
 
+    private func balanceLabel(_ value: Float) -> String {
+        if abs(value) < 0.02 {
+            return "Center"
+        } else if value < 0 {
+            return String(format: "Left %.0f%%", abs(value) * 100)
+        } else {
+            return String(format: "Right %.0f%%", value * 100)
+        }
+    }
+
     var body: some View {
         @Bindable var engine = appState.audioEngine
+        let isEQActive = !engine.bitPerfectMode && engine.eqEnabled
 
         Form {
             if engine.bitPerfectMode {
@@ -605,7 +744,7 @@ struct EqualizerSettingsView: View {
                     HStack(spacing: 10) {
                         Image(systemName: "waveform.badge.exclamationmark")
                             .foregroundStyle(AuricTheme.appleMusicRed)
-                        Text("Lossless Bit-Perfect is enabled. Turn it off below to adjust the Equalizer.")
+                        Text("Lossless Bit-Perfect is enabled. Turn it off below to adjust the Equalizer and Stereo Balance.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
@@ -627,11 +766,18 @@ struct EqualizerSettingsView: View {
                         Text(preset.rawValue).tag(preset)
                     }
                 }
-                .disabled(engine.bitPerfectMode || !engine.eqEnabled)
+                .disabled(!isEQActive)
             }
 
-            Section("6-Band Equalizer") {
+            Section("6-Band Parametric Response") {
                 let currentGains = engine.activeEQGainsDb
+
+                EQFrequencyResponseCurveView(
+                    gainsDb: currentGains,
+                    preampDb: engine.preampGainDb,
+                    isEnabled: isEQActive
+                )
+
                 HStack(spacing: 8) {
                     ForEach(0 ..< 6, id: \.self) { idx in
                         let gainVal = idx < currentGains.count ? currentGains[idx] : 0.0
@@ -646,7 +792,7 @@ struct EqualizerSettingsView: View {
                                     set: { newVal in engine.updateEQBand(index: idx, gainDb: newVal) }
                                 ),
                                 accentColor: AuricTheme.appleMusicRed,
-                                isEnabled: !engine.bitPerfectMode && engine.eqEnabled
+                                isEnabled: isEQActive
                             )
                             .frame(height: 150)
 
@@ -659,12 +805,66 @@ struct EqualizerSettingsView: View {
                 }
                 .padding(.vertical, 8)
 
-                Button("Reset to Flat") {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("Preamp Gain")
+                        Spacer()
+                        Text(String(format: "%+.1f dB", engine.preampGainDb))
+                            .font(.subheadline.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                        if abs(engine.preampGainDb) > 0.05 {
+                            Button("0 dB") {
+                                Haptics.selection()
+                                engine.preampGainDb = 0.0
+                            }
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(AuricTheme.appleMusicRed)
+                        }
+                    }
+                    Slider(value: $engine.preampGainDb, in: -12.0 ... 6.0, step: 0.5)
+                        .disabled(!isEQActive)
+                }
+
+                Button("Reset Equalizer to Flat") {
                     Haptics.selection()
                     engine.eqPreset = .flat
                     engine.preampGainDb = 0.0
                 }
-                .disabled(engine.bitPerfectMode || !engine.eqEnabled)
+                .disabled(!isEQActive)
+            }
+
+            Section {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("Stereo Balance")
+                        Spacer()
+                        Text(balanceLabel(engine.stereoBalance))
+                            .font(.subheadline.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                        if abs(engine.stereoBalance) > 0.01 {
+                            Button("Center") {
+                                Haptics.selection()
+                                engine.stereoBalance = 0.0
+                            }
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(AuricTheme.appleMusicRed)
+                        }
+                    }
+                    HStack(spacing: 10) {
+                        Text("L")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(.secondary)
+                        Slider(value: $engine.stereoBalance, in: -1.0 ... 1.0, step: 0.05)
+                            .disabled(engine.bitPerfectMode)
+                        Text("R")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            } header: {
+                Text("Channel Balance")
+            } footer: {
+                Text("Adjusts Left/Right stereo output pan. Automatically bypassed when Lossless Bit-Perfect Output is enabled.")
             }
         }
         .navigationTitle("Equalizer")

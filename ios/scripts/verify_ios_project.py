@@ -176,16 +176,24 @@ def verify_ipa_packaging(repo_root: Path) -> list[str]:
 
     if not packager.exists():
         errors.append(f"Missing IPA packaging script at {packager}")
+    else:
+        pkg_text = packager.read_text(encoding="utf-8")
+        if "codesign --force --sign - --timestamp=none" not in pkg_text:
+            errors.append("package_ipa.sh must apply a clean ad-hoc code signature ('codesign --force --sign - --timestamp=none') for sideloader & installd compatibility")
+        if "*.bundle" not in pkg_text:
+            errors.append("package_ipa.sh must flatten/remove code-less SwiftPM *.bundle directories (e.g. GRDB_GRDB.bundle)")
     if not builder.exists():
         errors.append(f"Missing PKZIP 2.0 IPA builder at {builder}")
+    else:
+        builder_text = builder.read_text(encoding="utf-8")
+        if '"_CodeSignature"' in builder_text:
+            errors.append("build_clean_ipa.py must NOT forbid '_CodeSignature' (required for ad-hoc signed install-ready IPAs)")
     if not marmelroy_verifier.exists():
         errors.append(f"Missing live marmelroy/Zip verifier script at {marmelroy_verifier}")
     if workflow.exists():
         wf_text = workflow.read_text(encoding="utf-8")
         if "--sequesterRsrc" in wf_text:
             errors.append("build-ios.yml must NOT use 'ditto --sequesterRsrc' (injects __MACOSX AppleDouble entries that corrupt IPAs)")
-        if "codesign --force --deep" in wf_text:
-            errors.append("build-ios.yml must NOT run deprecated 'codesign --force --deep' on unsigned IPAs")
         if "continue-on-error: true" in wf_text:
             errors.append("build-ios.yml must NOT set 'continue-on-error: true' (can silently serve stale/corrupted Auric.ipa releases)")
         if "--clobber" not in wf_text:

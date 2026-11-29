@@ -27,7 +27,8 @@ struct NowPlayingView: View {
     @State private var palette: ArtworkPalette = .defaultAuric
     @State private var lyricsDocument: LyricsDocument?
     @State private var isLoadingLyrics: Bool = false
-    @State private var scrubbingTime: TimeInterval?
+    @State private var showFavoriteStarBurst: Bool = false
+    @State private var favoriteBurstIsFavorited: Bool = true
 
     @State private var dismissDragOffset: CGFloat = 0
     @State private var artworkSwipeOffset: CGFloat = 0
@@ -36,14 +37,6 @@ struct NowPlayingView: View {
     private let heroArtworkID = "auricNowPlayingHeroArtwork"
 
     private var engine: AudioPlayerEngine { appState.audioEngine }
-
-    private var activeTime: TimeInterval {
-        scrubbingTime ?? engine.currentTime
-    }
-
-    private var isScrubbing: Bool {
-        scrubbingTime != nil
-    }
 
     private var currentTrack: EffectiveTrack? {
         engine.currentTrack
@@ -70,11 +63,10 @@ struct NowPlayingView: View {
                     .ignoresSafeArea()
 
                 ZStack(alignment: .top) {
-                    DynamicArtworkBackdropView(
+                    NowPlayingReactiveBackdrop(
                         palette: palette,
                         artworkKey: currentTrack?.artworkKey,
-                        isPlaying: engine.isPlaying,
-                        audioLevel: engine.currentAudioLevel
+                        engine: engine
                     )
 
                     if let track = currentTrack {
@@ -133,7 +125,15 @@ struct NowPlayingView: View {
             await loadPaletteAndLyrics()
         }
         .sheet(isPresented: $showQualitySheet) {
-            QualityDetailSheetView(appState: appState)
+            QualityDetailSheetView(
+                appState: appState,
+                onOpenEqualizer: {
+                    showQualitySheet = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) {
+                        showEqualizerSheet = true
+                    }
+                }
+            )
         }
         .sheet(isPresented: $showTrackInfoSheet) {
             if let track = currentTrack {
@@ -320,6 +320,40 @@ struct NowPlayingView: View {
             }
     }
 
+    private func triggerDoubleTapFavorite(for track: EffectiveTrack) {
+        let nextFavoritedState = !track.isFavorite
+        favoriteBurstIsFavorited = nextFavoritedState
+        Haptics.success()
+        appState.toggleFavorite(for: track)
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.66)) {
+            showFavoriteStarBurst = true
+        }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 680_000_000)
+            withAnimation(.easeOut(duration: 0.24)) {
+                showFavoriteStarBurst = false
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var favoriteStarBurstOverlay: some View {
+        if showFavoriteStarBurst {
+            ZStack {
+                Circle()
+                    .fill(.ultraThinMaterial)
+                    .frame(width: 84, height: 84)
+                    .shadow(color: .black.opacity(0.32), radius: 18, x: 0, y: 8)
+
+                Image(systemName: favoriteBurstIsFavorited ? "star.fill" : "star.slash.fill")
+                    .font(.system(size: 36, weight: .bold))
+                    .foregroundStyle(favoriteBurstIsFavorited ? AuricTheme.appleMusicRed : .white.opacity(0.88))
+            }
+            .transition(.scale(scale: 0.55).combined(with: .opacity))
+            .allowsHitTesting(false)
+        }
+    }
+
     // MARK: - Mode 1: Primary Artwork Layout (Supports Immersive Full-Bleed, Floating Studio Card & Minimal Framed Styles)
 
     private func immersiveArtworkPrimaryLayout(
@@ -349,8 +383,12 @@ struct NowPlayingView: View {
                 )
                 .matchedGeometryEffect(id: heroArtworkID, in: artworkMorphNamespace)
                 .frame(width: screenWidth, height: heroHeight)
+                .overlay { favoriteStarBurstOverlay }
                 .offset(x: artworkSwipeOffset)
                 .contentShape(Rectangle())
+                .onTapGesture(count: 2) {
+                    triggerDoubleTapFavorite(for: track)
+                }
                 .gesture(axisLockedArtworkCanvasGesture)
 
             case .floatingCard:
@@ -370,11 +408,15 @@ struct NowPlayingView: View {
                     )
                     .matchedGeometryEffect(id: heroArtworkID, in: artworkMorphNamespace)
                     .frame(width: floatingSize, height: floatingSize)
+                    .overlay { favoriteStarBurstOverlay }
                     Spacer(minLength: 12)
                 }
                 .frame(width: screenWidth, height: heroHeight)
                 .offset(x: artworkSwipeOffset)
                 .contentShape(Rectangle())
+                .onTapGesture(count: 2) {
+                    triggerDoubleTapFavorite(for: track)
+                }
                 .gesture(axisLockedArtworkCanvasGesture)
 
             case .compactFramed:
@@ -403,12 +445,16 @@ struct NowPlayingView: View {
                         )
                         .matchedGeometryEffect(id: heroArtworkID, in: artworkMorphNamespace)
                         .frame(width: framedSize, height: framedSize)
+                        .overlay { favoriteStarBurstOverlay }
                     }
                     Spacer(minLength: 16)
                 }
                 .frame(width: screenWidth, height: heroHeight)
                 .offset(x: artworkSwipeOffset)
                 .contentShape(Rectangle())
+                .onTapGesture(count: 2) {
+                    triggerDoubleTapFavorite(for: track)
+                }
                 .gesture(axisLockedArtworkCanvasGesture)
             }
 
@@ -462,19 +508,16 @@ struct NowPlayingView: View {
         .frame(width: screenWidth, height: totalHeight, alignment: .top)
     }
 
-    // MARK: - Mode 2: Inline Synced Lyrics View
+    // MARK: - Mode 2: Inline Synced Lyrics View (Isolated 30Hz Time Leaf)
 
     private func inlineLyricsSection(track: EffectiveTrack) -> some View {
         VStack(spacing: 14) {
             compactTrackHeader(track: track)
 
-            LyricsView(
+            NowPlayingSyncedLyricsContainer(
+                engine: engine,
                 document: lyricsDocument,
-                currentTime: activeTime,
-                isLoading: isLoadingLyrics,
-                onSeek: { time in
-                    engine.seek(to: time)
-                }
+                isLoading: isLoadingLyrics
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .mask(
@@ -893,7 +936,7 @@ struct NowPlayingView: View {
                     Button {
                         showQualitySheet = true
                     } label: {
-                        Label("Audio Quality", systemImage: "waveform")
+                        Label("Audio Quality & Signal Path", systemImage: "waveform")
                     }
 
                     Button {
@@ -910,6 +953,43 @@ struct NowPlayingView: View {
                                 ? "Sleep Timer"
                                 : "Sleep Timer · \(engine.sleepTimerOption.rawValue)",
                             systemImage: "moon.zzz"
+                        )
+                    }
+
+                    Menu {
+                        Button {
+                            Haptics.selection()
+                            engine.setABLoopStart()
+                        } label: {
+                            Label(
+                                engine.abLoopStart.map { "Loop Start (A): \(Formatters.formatDuration($0))" } ?? "Set Loop Start (A)",
+                                systemImage: "a.circle"
+                            )
+                        }
+
+                        Button {
+                            Haptics.selection()
+                            engine.setABLoopEnd()
+                        } label: {
+                            Label(
+                                engine.abLoopEnd.map { "Loop End (B): \(Formatters.formatDuration($0))" } ?? "Set Loop End (B)",
+                                systemImage: "b.circle"
+                            )
+                        }
+
+                        if engine.abLoopStart != nil || engine.abLoopEnd != nil {
+                            Divider()
+                            Button(role: .destructive) {
+                                Haptics.selection()
+                                engine.clearABLoop()
+                            } label: {
+                                Label("Clear A–B Loop", systemImage: "xmark.circle")
+                            }
+                        }
+                    } label: {
+                        Label(
+                            engine.isABLoopActive ? "A–B Section Loop (Active)" : "A–B Section Loop",
+                            systemImage: engine.isABLoopActive ? "repeat.circle.fill" : "repeat.circle"
                         )
                     }
 
@@ -983,68 +1063,13 @@ struct NowPlayingView: View {
 
     private func pinnedPlaybackFooter(track: EffectiveTrack) -> some View {
         VStack(spacing: 22) {
-            // Sleek Knobless Scrubber + Timestamps + Optional Quality / Timer Badge
-            VStack(spacing: 4) {
-                CustomInteractiveScrubber(
-                    currentTime: engine.currentTime,
-                    duration: max(1, engine.duration),
-                    onSeek: { newTime in
-                        engine.seek(to: newTime)
-                    },
-                    onScrubbingChanged: { previewTime in
-                        scrubbingTime = previewTime
-                    }
-                )
-
-                ZStack {
-                    HStack {
-                        Text(Formatters.formatDuration(activeTime))
-                        Spacer()
-                        Text(Formatters.formatRemainingDuration(activeTime, total: engine.duration))
-                    }
-                    .font(.system(size: 12, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(.white.opacity(isScrubbing ? 0.92 : 0.56))
-
-                    if let remaining = engine.sleepTimerRemainingSeconds, remaining > 0 {
-                        Button {
-                            showSleepTimerSheet = true
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "moon.zzz.fill")
-                                    .font(.system(size: 9))
-                                Text(Formatters.formatDuration(remaining))
-                                    .monospacedDigit()
-                            }
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.84))
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 3)
-                            .background(Color.white.opacity(0.14), in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-                    } else if appState.showQualityBadgeInNowPlaying && (track.isLossless || track.isHiRes) {
-                        Button {
-                            Haptics.lightImpact()
-                            showQualitySheet = true
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "waveform")
-                                    .font(.system(size: 9, weight: .bold))
-                                    .foregroundStyle(track.isHiRes ? AuricTheme.hiResGold : .white.opacity(0.76))
-                                Text(track.isHiRes ? "Hi-Res Lossless" : "Lossless")
-                                    .font(.system(size: 10, weight: .semibold))
-                                    .foregroundStyle(.white.opacity(0.76))
-                            }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 2.5)
-                            .background(Color.white.opacity(0.11), in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .offset(y: isScrubbing ? 3 : 0)
-                .animation(.spring(response: 0.24, dampingFraction: 0.78), value: isScrubbing)
-            }
+            // Isolated 30Hz Scrubber + Timestamps + Quality / A-B Loop / Sleep Timer Badge
+            NowPlayingScrubberSectionView(
+                appState: appState,
+                track: track,
+                onShowQualitySheet: { showQualitySheet = true },
+                onShowSleepTimerSheet: { showSleepTimerSheet = true }
+            )
 
             // Authentic Apple Music Transport Controls with Generous Spacing (58pt) & Long-Press Fast Seek
             HStack(spacing: 58) {
@@ -1242,24 +1267,283 @@ struct NowPlayingView: View {
     }
 }
 
-// MARK: - Quality Detail Sheet
+// MARK: - Isolated 30Hz Leaf Views (Eliminate Full-View Re-Evaluations During Playback)
+
+private struct NowPlayingReactiveBackdrop: View {
+    let palette: ArtworkPalette
+    let artworkKey: String?
+    let engine: AudioPlayerEngine
+
+    var body: some View {
+        DynamicArtworkBackdropView(
+            palette: palette,
+            artworkKey: artworkKey,
+            isPlaying: engine.isPlaying,
+            audioLevel: engine.currentAudioLevel
+        )
+    }
+}
+
+private struct NowPlayingSyncedLyricsContainer: View {
+    let engine: AudioPlayerEngine
+    let document: LyricsDocument?
+    let isLoading: Bool
+
+    var body: some View {
+        LyricsView(
+            document: document,
+            currentTime: engine.currentTime,
+            isLoading: isLoading,
+            onSeek: { time in
+                engine.seek(to: time)
+            }
+        )
+    }
+}
+
+private struct NowPlayingScrubberSectionView: View {
+    let appState: AppState
+    let track: EffectiveTrack
+    let onShowQualitySheet: () -> Void
+    let onShowSleepTimerSheet: () -> Void
+
+    @State private var scrubbingTime: TimeInterval?
+    @State private var scrubRateLabel: String?
+
+    private var engine: AudioPlayerEngine { appState.audioEngine }
+
+    private var activeTime: TimeInterval {
+        scrubbingTime ?? engine.currentTime
+    }
+
+    private var isScrubbing: Bool {
+        scrubbingTime != nil
+    }
+
+    private var qualityBadgeTitle: String {
+        if track.isHiRes {
+            return "Hi-Res Lossless"
+        } else if track.isLossless {
+            return "Lossless"
+        } else {
+            return track.codec.uppercased()
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 4) {
+            CustomInteractiveScrubber(
+                currentTime: engine.currentTime,
+                duration: max(1, engine.duration),
+                loopStart: engine.abLoopStart,
+                loopEnd: engine.abLoopEnd,
+                onSeek: { newTime in
+                    engine.seek(to: newTime)
+                },
+                onScrubbingChanged: { previewTime in
+                    scrubbingTime = previewTime
+                },
+                onScrubRateChanged: { rate in
+                    scrubRateLabel = rate
+                }
+            )
+
+            ZStack {
+                HStack {
+                    Text(Formatters.formatDuration(activeTime))
+                    Spacer()
+                    Text(Formatters.formatRemainingDuration(activeTime, total: engine.duration))
+                }
+                .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                .foregroundStyle(.white.opacity(isScrubbing ? 0.92 : 0.56))
+
+                if let scrubRateLabel, isScrubbing {
+                    Text(scrubRateLabel)
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.92))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 2.5)
+                        .background(Color.white.opacity(0.18), in: Capsule())
+                        .transition(.opacity)
+                } else if engine.abLoopStart != nil {
+                    Button {
+                        Haptics.selection()
+                        if engine.abLoopEnd == nil {
+                            engine.setABLoopEnd()
+                        } else {
+                            engine.clearABLoop()
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "repeat.circle.fill")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(AuricTheme.hiResGold)
+                            Text(engine.abLoopEnd == nil ? "A Set · Tap for B" : "A–B Loop")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.88))
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3)
+                        .background(Color.white.opacity(0.15), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                } else if let remaining = engine.sleepTimerRemainingSeconds, remaining > 0 {
+                    Button {
+                        onShowSleepTimerSheet()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "moon.zzz.fill")
+                                .font(.system(size: 9))
+                            Text(Formatters.formatDuration(remaining))
+                                .monospacedDigit()
+                        }
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.84))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3)
+                        .background(Color.white.opacity(0.14), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                } else if appState.showQualityBadgeInNowPlaying {
+                    Button {
+                        Haptics.lightImpact()
+                        onShowQualitySheet()
+                    } label: {
+                        HStack(spacing: 5) {
+                            if engine.signalPath.verification.isBitPerfect {
+                                Circle()
+                                    .fill(AuricTheme.bitPerfectGreen)
+                                    .frame(width: 5.5, height: 5.5)
+                            } else {
+                                Image(systemName: "waveform")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundStyle(track.isHiRes ? AuricTheme.hiResGold : .white.opacity(0.76))
+                            }
+                            Text(qualityBadgeTitle)
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.80))
+
+                            if !engine.bitPerfectMode && engine.eqEnabled {
+                                Text("· EQ")
+                                    .font(.system(size: 9.5, weight: .bold))
+                                    .foregroundStyle(AuricTheme.hiResGold)
+                            }
+                        }
+                        .padding(.horizontal, 8.5)
+                        .padding(.vertical, 2.5)
+                        .background(Color.white.opacity(0.11), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .offset(y: isScrubbing ? 3 : 0)
+            .animation(.spring(response: 0.24, dampingFraction: 0.78), value: isScrubbing)
+        }
+    }
+}
+
+// MARK: - Live Stereo L/R Level & Peak Meter Component
+
+private struct LiveStereoLevelMeterView: View {
+    let engine: AudioPlayerEngine
+
+    private func dbText(for linear: Float) -> String {
+        guard linear > 0.0005 else { return "-∞ dB" }
+        let db = 20.0 * log10(Double(min(1.0, linear)))
+        return String(format: "%+.1f dB", max(-60.0, db))
+    }
+
+    var body: some View {
+        VStack(spacing: 10) {
+            channelBar(label: "L", level: engine.currentLeftLevel, peak: engine.currentPeakLevel)
+            channelBar(label: "R", level: engine.currentRightLevel, peak: engine.currentPeakLevel)
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func channelBar(label: String, level: Float, peak: Float) -> some View {
+        HStack(spacing: 10) {
+            Text(label)
+                .font(.caption.weight(.bold).monospaced())
+                .foregroundStyle(.secondary)
+                .frame(width: 14, alignment: .leading)
+
+            GeometryReader { geo in
+                let w = geo.size.width
+                let fillW = w * CGFloat(min(1.0, max(0.0, level)))
+                let peakX = w * CGFloat(min(1.0, max(0.0, peak)))
+
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(Color.primary.opacity(0.10))
+                        .frame(height: 7)
+
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    AuricTheme.bitPerfectGreen,
+                                    AuricTheme.hiResGold,
+                                    AuricTheme.appleMusicRed
+                                ],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .frame(width: max(0, fillW), height: 7)
+
+                    if peak > 0.02 {
+                        Capsule()
+                            .fill(Color.primary.opacity(0.75))
+                            .frame(width: 2, height: 9)
+                            .offset(x: min(w - 2, max(0, peakX)))
+                    }
+                }
+                .frame(height: 12)
+            }
+            .frame(height: 12)
+
+            Text(dbText(for: level))
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .frame(width: 54, alignment: .trailing)
+        }
+    }
+}
+
+// MARK: - 3-Stage Audio Quality & Signal Path Inspector Sheet
 
 struct QualityDetailSheetView: View {
     @Bindable var appState: AppState
+    var onOpenEqualizer: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
 
     private var engine: AudioPlayerEngine { appState.audioEngine }
 
+    private func verificationTint(_ verification: BitPerfectVerification) -> Color {
+        switch verification {
+        case .bitPerfect:
+            return AuricTheme.bitPerfectGreen
+        case .losslessDirect:
+            return AuricTheme.hiResGold
+        case .compromised:
+            return AuricTheme.appleMusicRed
+        }
+    }
+
     var body: some View {
         let sp = engine.signalPath
+        let statusTint = verificationTint(sp.verification)
+
         NavigationStack {
             List {
                 if let track = engine.currentTrack {
+                    // Header Card: Track + Verification Status
                     Section {
                         HStack(spacing: 14) {
                             ArtworkImageView(artworkKey: track.artworkKey, cornerRadius: 10)
-                                .frame(width: 56, height: 56)
-                            VStack(alignment: .leading, spacing: 3) {
+                                .frame(width: 58, height: 58)
+                            VStack(alignment: .leading, spacing: 4) {
                                 Text(track.title)
                                     .font(.headline)
                                     .lineLimit(1)
@@ -1267,15 +1551,29 @@ struct QualityDetailSheetView: View {
                                     .font(.subheadline)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
-                                Text(track.qualityBadge)
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(track.isHiRes ? AuricTheme.hiResGold : AuricTheme.appleMusicRed)
+
+                                HStack(spacing: 6) {
+                                    Circle()
+                                        .fill(statusTint)
+                                        .frame(width: 7, height: 7)
+                                    Text(sp.verification.badgeText)
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(statusTint)
+                                }
                             }
                         }
                         .padding(.vertical, 4)
+                    } footer: {
+                        Text(sp.verification.headline)
                     }
 
-                    Section("Audio Quality") {
+                    // Live Stereo Level & Peak Telemetry
+                    Section("Live Stereo Output Level") {
+                        LiveStereoLevelMeterView(engine: engine)
+                    }
+
+                    // Stage 1: Source File
+                    Section("1. Source File") {
                         LabeledContent("Format", value: sp.source.codec.uppercased())
                         LabeledContent("Sample Rate", value: Formatters.formatSampleRate(sp.source.sampleRate))
                         if let depth = sp.source.bitDepth {
@@ -1284,21 +1582,51 @@ struct QualityDetailSheetView: View {
                         if let bitrate = sp.source.bitrateKbps {
                             LabeledContent("Bitrate", value: "\(bitrate) kbps")
                         }
-                        LabeledContent("Output Route", value: sp.output.routeName)
+                        LabeledContent("Channels", value: sp.source.channels == 1 ? "Mono (1 ch)" : "Stereo (\(sp.source.channels) ch)")
                     }
 
-                    Section {
-                        LabeledContent("Playback Path") {
-                            Text(sp.verification.isBitPerfect ? "Bit-Perfect" : "Processed")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(sp.verification.isBitPerfect ? AuricTheme.bitPerfectGreen : .secondary)
+                    // Stage 2: Auric 64-Bit Audio Engine
+                    Section("2. Auric 64-Bit Audio Engine") {
+                        Toggle(isOn: $appState.audioEngine.bitPerfectMode) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Bit-Perfect Direct Mode")
+                                Text("Bypasses EQ, Sound Check, Balance & Crossfade")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
                         }
-                    } footer: {
-                        Text(sp.verification.headline)
+                        .tint(AuricTheme.bitPerfectGreen)
+
+                        LabeledContent("Processing Rate", value: Formatters.formatSampleRate(sp.engine.processingSampleRate))
+                        LabeledContent("Mixer Gain", value: sp.engine.mixerUnityGain ? "Unity (0.0 dB)" : String(format: "%+.1f dB", sp.engine.appliedReplayGainDb))
+                        LabeledContent("Parametric EQ", value: sp.engine.eqActive ? sp.engine.eqPresetName : "Bypassed")
+                        if abs(sp.engine.stereoBalance) > 0.005 {
+                            LabeledContent("Stereo Balance", value: String(format: "%+.0f%%", sp.engine.stereoBalance * 100))
+                        }
+                        LabeledContent("Track Transition", value: sp.engine.crossfadeActive ? "Dual-Deck Crossfade" : (sp.engine.gaplessActive ? "Zero-Gap Pre-Schedule" : "Standard"))
+
+                        if let onOpenEqualizer {
+                            Button {
+                                Haptics.selection()
+                                onOpenEqualizer()
+                            } label: {
+                                Label("Open 6-Band Parametric Equalizer", systemImage: "slider.vertical.3")
+                                    .foregroundStyle(AuricTheme.appleMusicRed)
+                            }
+                        }
+                    }
+
+                    // Stage 3: Hardware Output Route
+                    Section("3. Hardware Output Route") {
+                        LabeledContent("Output Device", value: sp.output.routeName)
+                        LabeledContent("Interface", value: sp.output.portTypeDescription)
+                        LabeledContent("DAC Sample Rate", value: Formatters.formatSampleRate(sp.output.hardwareSampleRate))
+                        LabeledContent("Hardware Latency", value: String(format: "%.1f ms", sp.output.outputLatencyMs))
+                        LabeledContent("I/O Buffer Size", value: String(format: "%.0f ms", sp.output.ioBufferDurationMs))
                     }
                 }
             }
-            .navigationTitle("Audio Quality")
+            .navigationTitle("Signal Path")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -1307,7 +1635,7 @@ struct QualityDetailSheetView: View {
                 }
             }
         }
-        .presentationDetents([.medium])
+        .presentationDetents([.medium, .large])
         .auricSheetPresentation()
     }
 }

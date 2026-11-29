@@ -1,11 +1,7 @@
 #!/usr/bin/env bash
 # Compiles and runs the ACTUAL `marmelroy/Zip` (v2.1.2) Swift library + bundled `minizip`
-# C engine against a built .ipa file on macOS.
-#
-# Why: iOS sideloaders (Feather, KSign, etc.) use `marmelroy/Zip` and throw
-# `Zip.ZipError error 1` (`ZipError.unzipFail`) if anything in the .ipa headers,
-# directories, permissions, compression, or EOCD upsets `minizip` or `Zip.swift`.
-# Running the exact library in CI mathematically proves `Auric.ipa` extracts cleanly.
+# C engine against a built .ipa file on macOS, then verifies the extracted app bundle's
+# Mach-O ad-hoc signature (`codesign --verify --deep --strict`) and bundle structure.
 
 set -euo pipefail
 
@@ -28,7 +24,8 @@ if ! command -v swift >/dev/null 2>&1; then
   exit 0
 fi
 
-CACHE_DIR="${MARMELROY_ZIP_CACHE_DIR:-/tmp/marmelroy-zip-verifier}"
+# Bump cache dir version to v2 so the updated harness with codesign + nested-bundle checks compiles fresh
+CACHE_DIR="${MARMELROY_ZIP_CACHE_DIR:-/tmp/marmelroy-zip-verifier-v2}"
 BIN_PATH="$CACHE_DIR/.build/release/MarmelroyZipCheck"
 
 if [ ! -x "$BIN_PATH" ]; then
@@ -38,7 +35,6 @@ if [ ! -x "$BIN_PATH" ]; then
 
   git clone --depth 1 --branch 2.1.2 https://github.com/marmelroy/Zip.git "$CACHE_DIR/vendor/Zip"
 
-  # Copy exact unmodified marmelroy/Zip minizip C sources (preserving include/*.h) and Swift sources
   cp -R "$CACHE_DIR/vendor/Zip/Zip/minizip/." "$CACHE_DIR/Sources/Minizip/"
   rm -rf "$CACHE_DIR/Sources/Minizip/module" "$CACHE_DIR/Sources/Minizip/iowin32."*
   cp "$CACHE_DIR/vendor/Zip/Zip/"*.swift "$CACHE_DIR/Sources/Zip/"
@@ -110,7 +106,7 @@ func runExtractTest(sourceURL: URL, label: String) throws {
     })
 
     let appDir = destDir.appendingPathComponent("Payload").appendingPathComponent(appName)
-    let required = ["Info.plist", execName, "Assets.car"]
+    let required = ["Info.plist", execName, "Assets.car", "_CodeSignature/CodeResources"]
     for rel in required {
         let p = appDir.appendingPathComponent(rel)
         guard fm.fileExists(atPath: p.path),
@@ -122,13 +118,32 @@ func runExtractTest(sourceURL: URL, label: String) throws {
         }
     }
 
+    // Ensure no nested .bundle directories remain inside Payload/App.app
+    if let items = try? fm.contentsOfDirectory(atPath: appDir.path) {
+        for item in items where item.hasSuffix(".bundle") {
+            fputs("❌ marmelroy/Zip (\(label)) found forbidden nested resource bundle: Payload/\(appName)/\(item)\n", stderr)
+            exit(1)
+        }
+    }
+
     let execPath = appDir.appendingPathComponent(execName).path
     guard fm.isExecutableFile(atPath: execPath) else {
         fputs("❌ marmelroy/Zip (\(label)) did not preserve executable bit on Payload/\(appName)/\(execName)\n", stderr)
         exit(1)
     }
 
-    print("✓ marmelroy/Zip (\(label)) extracted cleanly (progress=\(String(format: "%.0f%%", lastProgress * 100)))")
+    // Verify with macOS codesign that the extracted bundle seal & Mach-O signature are 100% intact
+    let proc = Process()
+    proc.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+    proc.arguments = ["--verify", "--deep", "--strict", appDir.path]
+    try proc.run()
+    proc.waitUntilExit()
+    guard proc.terminationStatus == 0 else {
+        fputs("❌ marmelroy/Zip (\(label)) extracted app failed codesign --verify --deep --strict (status \(proc.terminationStatus))\n", stderr)
+        exit(1)
+    }
+
+    print("✓ marmelroy/Zip (\(label)) extracted cleanly & passed codesign verification (progress=\(String(format: "%.0f%%", lastProgress * 100)))")
 }
 
 do {
@@ -136,7 +151,6 @@ do {
     let directURL = URL(fileURLWithPath: ipaPath)
     try runExtractTest(sourceURL: directURL, label: "direct")
 
-    // Also test extracting a copy with spaces in the filename (e.g. Safari's "Auric 2.ipa")
     let spacedCopy = workDir.appendingPathComponent("Auric 2.ipa")
     try fm.copyItem(at: directURL, to: spacedCopy)
     try runExtractTest(sourceURL: spacedCopy, label: "spaced-filename")
@@ -152,5 +166,5 @@ EOF
   (cd "$CACHE_DIR" && swift build -c release)
 fi
 
-echo "Running live marmelroy/Zip v2.1.2 extraction test on $IPA_PATH..."
+echo "Running live marmelroy/Zip v2.1.2 extraction & codesign verification on $IPA_PATH..."
 "$BIN_PATH" "$IPA_PATH" "$APP_NAME" "$EXEC_NAME"

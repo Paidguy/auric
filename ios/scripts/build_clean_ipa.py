@@ -11,6 +11,9 @@ Why this exists alongside native Info-ZIP `zip -qr -X -6`:
     * Non-standard Info-ZIP extra fields (`UX`/`UT`) or raw symlink entries
     * Trailing bytes after End of Central Directory (EOCD)
     * Missing parent directory entries, invalid POSIX mode bits, or duplicate paths
+- iOS `installd` and sideloader signers (`zsign`, `AltSign`, `Sideloadly`) fail installation if:
+    * Nested code-less SwiftPM `.bundle` directories (such as `GRDB_GRDB.bundle`) remain inside `Payload/App.app/`
+    * `_CodeSignature/CodeResources` or `LC_CODE_SIGNATURE` is missing or broken
 
 Modes:
   Build + Audit:
@@ -30,7 +33,7 @@ import zipfile
 import zlib
 from pathlib import Path
 
-FORBIDDEN_NAMES = {".DS_Store", "__MACOSX", "_CodeSignature", "embedded.mobileprovision", "SC_Info"}
+FORBIDDEN_NAMES = {".DS_Store", "__MACOSX", "embedded.mobileprovision", "SC_Info"}
 FIXED_DOS_TIME = (2026, 1, 1, 0, 0, 0)
 
 
@@ -52,8 +55,6 @@ def build_pkzip20_ipa(app_dir: Path, output_ipa: Path, executable_name: str) -> 
     if output_ipa.exists():
         output_ipa.unlink()
 
-    # Collect directories and regular files deterministically, safely dereferencing
-    # symlinks with cycle detection so minizip / marmelroy/Zip never fails on symlinks.
     dir_entries: set[str] = {"Payload/", f"Payload/{app_name}/"}
     file_entries: list[tuple[str, Path, bool]] = []
     visited_real_dirs: set[Path] = set()
@@ -95,8 +96,6 @@ def build_pkzip20_ipa(app_dir: Path, output_ipa: Path, executable_name: str) -> 
             is_exec = (rel_posix == executable_name) or bool(mode & stat.S_IXUSR)
             file_entries.append((arcname, full_file, is_exec))
 
-    # Write strict PKZIP 2.0 archive: parent directories first (version 10 STORED),
-    # then sorted files (version 10 STORED for 0-byte files, version 20 DEFLATED otherwise).
     with zipfile.ZipFile(
         output_ipa,
         mode="w",
@@ -139,8 +138,6 @@ def audit_pkzip20_ipa(output_ipa: Path, app_name: str, executable_name: str) -> 
     if len(raw) < 64 or raw[:4] != b"PK\x03\x04":
         raise SystemExit(f"❌ Invalid ZIP magic header in {output_ipa}")
 
-    # 1. Verify exact End of Central Directory (EOCD) right at EOF with 0-byte comment
-    #    and zero trailing garbage bytes (minizip / Zip.swift strictly scans from EOF).
     if len(raw) < 22 or raw[-22:-18] != b"PK\x05\x06":
         raise SystemExit(
             f"❌ EOCD signature PK\\x05\\x06 not at exact end of {output_ipa} "
@@ -181,9 +178,13 @@ def audit_pkzip20_ipa(output_ipa: Path, app_name: str, executable_name: str) -> 
                 raise SystemExit(f"❌ Illegal ZIP path outside Payload/: {name}")
 
             if any(part in FORBIDDEN_NAMES or part.startswith("._") for part in name.split("/")):
-                raise SystemExit(f"❌ Forbidden metadata/signature entry found: {name}")
+                raise SystemExit(f"❌ Forbidden metadata entry found: {name}")
 
-            # Verify flags & PKZIP 2.0 compatibility for marmelroy/Zip (minizip 1.x)
+            if any(part.endswith(".bundle") for part in name.split("/")):
+                raise SystemExit(
+                    f"❌ Nested SwiftPM resource .bundle directory found inside IPA (causes zsign/AltSign/installd failure): {name}"
+                )
+
             if info.flag_bits & 0x01:
                 raise SystemExit(f"❌ Encrypted entry flag set on: {name}")
             if info.flag_bits & 0x08:
@@ -197,7 +198,6 @@ def audit_pkzip20_ipa(output_ipa: Path, app_name: str, executable_name: str) -> 
             if info.date_time[0] < 1980:
                 raise SystemExit(f"❌ Invalid DOS timestamp {info.date_time} on: {name}")
 
-            # Reject symlinks (S_IFLNK = 0o120000) and validate POSIX mode bits
             unix_mode = info.external_attr >> 16
             if unix_mode != 0:
                 if stat.S_ISLNK(unix_mode):
@@ -208,7 +208,6 @@ def audit_pkzip20_ipa(output_ipa: Path, app_name: str, executable_name: str) -> 
                 if name == f"Payload/{app_name}/{executable_name}" and not (perms & 0o100):
                     raise SystemExit(f"❌ Main executable missing owner execute bit ({oct(perms)}): {name}")
 
-            # Byte-level check of each Local File Header at info.header_offset
             off = info.header_offset
             sig, ver, flags, method, _mtime, _mdate, crc, csize, usize, nlen, elen = struct.unpack_from(
                 "<4sHHHHHIIIHH", raw, off
@@ -226,7 +225,6 @@ def audit_pkzip20_ipa(output_ipa: Path, app_name: str, executable_name: str) -> 
             if crc != info.CRC or csize != info.compress_size or usize != info.file_size:
                 raise SystemExit(f"❌ Local vs Central Directory header mismatch for {name}")
 
-            # Raw minizip-equivalent stream decompression test (raw DEFLATE wbits=-15 + CRC32)
             data_start = off + 30 + nlen + elen
             data_end = data_start + csize
             if data_end > cd_offset:
@@ -246,7 +244,6 @@ def audit_pkzip20_ipa(output_ipa: Path, app_name: str, executable_name: str) -> 
             if calc_crc != crc:
                 raise SystemExit(f"❌ Inflated CRC32 0x{calc_crc:08x} != header 0x{crc:08x} for {name}")
 
-        # Full extraction test into a temporary directory
         with tempfile.TemporaryDirectory(prefix="auric-ipa-extract-audit-") as tmpdir:
             tmp_path = Path(tmpdir)
             zf.extractall(tmp_path)
@@ -269,7 +266,7 @@ def audit_pkzip20_ipa(output_ipa: Path, app_name: str, executable_name: str) -> 
 
     print(
         f"✓ Verified strict PKZIP 2.0 IPA ({len(seen_names)} entries, {len(raw)} bytes, "
-        f"exact EOCD, raw DEFLATE -15 + CRC32 passed, full extraction passed, minizip/Zip.swift safe)"
+        f"zero nested .bundle dirs, exact EOCD, raw DEFLATE -15 + CRC32 passed, minizip/Zip.swift safe)"
     )
 
 

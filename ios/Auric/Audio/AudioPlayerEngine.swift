@@ -48,6 +48,14 @@ enum SleepTimerOption: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+enum ReplayGainMode: String, CaseIterable, Identifiable, Codable, Sendable {
+    case smart = "Smart (Auto)"
+    case track = "Track Gain"
+    case album = "Album Gain"
+
+    var id: String { rawValue }
+}
+
 enum EQPreset: String, CaseIterable, Identifiable, Codable, Sendable {
     case flat = "Flat"
     case referenceMonitor = "Studio Reference"
@@ -63,6 +71,7 @@ enum EQPreset: String, CaseIterable, Identifiable, Codable, Sendable {
     var id: String { rawValue }
 
     static let bandFrequenciesLabels = ["60 Hz", "230 Hz", "910 Hz", "3.6 kHz", "10 kHz", "16 kHz"]
+    static let bandFrequenciesHz: [Float] = [60, 230, 910, 3600, 10000, 16000]
 
     /// 6-band gains in dB: [60Hz, 230Hz, 910Hz, 3.6kHz, 10kHz, 16kHz]
     var gainsDb: [Float] {
@@ -104,6 +113,20 @@ final class AudioPlayerEngine {
     var outputLatency: TimeInterval = 0
     var currentAudioLevel: Float = 0.0
     var currentPeakLevel: Float = 0.0
+    var currentLeftLevel: Float = 0.0
+    var currentRightLevel: Float = 0.0
+    var appliedReplayGainDb: Float = 0.0
+
+    // MARK: - A–B Section Loop State
+    var abLoopStart: TimeInterval?
+    var abLoopEnd: TimeInterval?
+
+    var isABLoopActive: Bool {
+        if let start = abLoopStart, let end = abLoopEnd, end > start + 0.4 {
+            return true
+        }
+        return false
+    }
 
     var isShuffleEnabled: Bool = false {
         didSet {
@@ -133,17 +156,27 @@ final class AudioPlayerEngine {
     var bitPerfectMode: Bool = true {
         didSet {
             UserDefaults.standard.set(bitPerfectMode, forKey: "auric.bitPerfectMode")
+            if bitPerfectMode && isDualDeckCrossfading {
+                cancelDualDeckCrossfade()
+            }
             applyDSPAndRefreshSignalPath()
         }
     }
     var gaplessEnabled: Bool = true {
         didSet {
             UserDefaults.standard.set(gaplessEnabled, forKey: "auric.gaplessEnabled")
+            refreshSignalPath()
         }
     }
     var replayGainEnabled: Bool = false {
         didSet {
             UserDefaults.standard.set(replayGainEnabled, forKey: "auric.replayGainEnabled")
+            applyDSPAndRefreshSignalPath()
+        }
+    }
+    var replayGainMode: ReplayGainMode = .smart {
+        didSet {
+            UserDefaults.standard.set(replayGainMode.rawValue, forKey: "auric.replayGainMode")
             applyDSPAndRefreshSignalPath()
         }
     }
@@ -174,6 +207,17 @@ final class AudioPlayerEngine {
             applyDSPAndRefreshSignalPath()
         }
     }
+    var stereoBalance: Float = 0.0 {
+        didSet {
+            let clamped = max(-1.0, min(1.0, stereoBalance))
+            if stereoBalance != clamped {
+                stereoBalance = clamped
+                return
+            }
+            UserDefaults.standard.set(Double(stereoBalance), forKey: "auric.stereoBalance")
+            applyDSPAndRefreshSignalPath()
+        }
+    }
     var activeEQGainsDb: [Float] {
         eqPreset == .custom ? customEQGainsDb : eqPreset.gainsDb
     }
@@ -190,6 +234,9 @@ final class AudioPlayerEngine {
     var crossfadeEnabled: Bool = false {
         didSet {
             UserDefaults.standard.set(crossfadeEnabled, forKey: "auric.crossfadeEnabled")
+            if !crossfadeEnabled && isDualDeckCrossfading {
+                cancelDualDeckCrossfade()
+            }
             applyDSPAndRefreshSignalPath()
         }
     }
@@ -201,6 +248,8 @@ final class AudioPlayerEngine {
     var preferredBufferMilliseconds: Double = 30.0 {
         didSet {
             UserDefaults.standard.set(preferredBufferMilliseconds, forKey: "auric.preferredBufferMs")
+            try? AVAudioSession.sharedInstance().setPreferredIOBufferDuration(preferredBufferMilliseconds / 1000.0)
+            refreshSignalPath()
         }
     }
 
@@ -218,14 +267,32 @@ final class AudioPlayerEngine {
 
     var playbackErrorBanner: String?
 
-    // MARK: - Private Audio Graph & Decoder State
+    // MARK: - Private Dual-Deck Audio Graph & Decoder State
     private let engine = AVAudioEngine()
-    private let playerNode = AVAudioPlayerNode()
+    private let primaryPlayerNode = AVAudioPlayerNode()
+    private let secondaryPlayerNode = AVAudioPlayerNode()
+    private let deckMixerNode = AVAudioMixerNode()
     private let eqNode = AVAudioUnitEQ(numberOfBands: 6)
 
+    private var isPrimaryDeckActive: Bool = true
+    private var activePlayerNode: AVAudioPlayerNode {
+        isPrimaryDeckActive ? primaryPlayerNode : secondaryPlayerNode
+    }
+    private var inactivePlayerNode: AVAudioPlayerNode {
+        isPrimaryDeckActive ? secondaryPlayerNode : primaryPlayerNode
+    }
+
+    private var currentGraphFormat: AVAudioFormat?
     private var activeDecoder: AudioDecoder?
     private var nextGaplessDecoder: AudioDecoder?
     private var isNextTrackPreScheduled = false
+
+    // Dual-deck overlap crossfade state
+    private var isDualDeckCrossfading = false
+    private var crossfadeNextDecoder: AudioDecoder?
+    private var crossfadeNextIndex: Int?
+    private var crossfadeScheduledChunkCount: Int = 0
+
     private var unshuffledQueue: [EffectiveTrack] = []
 
     private var baseSeekFrame: AVAudioFramePosition = 0
@@ -238,6 +305,7 @@ final class AudioPlayerEngine {
     private var crossfadeTriggerLock: Bool = false
     private var trackStartFadeRemaining: Double = 0.0
 
+    private let initialMicroChunkSeconds: Double = 0.22
     private let chunkDurationSeconds: Double = 1.2
     private let maxScheduledChunks: Int = 6
     private static let persistedQueueKey = "auric.persistedQueue.v1"
@@ -256,6 +324,10 @@ final class AudioPlayerEngine {
             self.gaplessEnabled = defaults.bool(forKey: "auric.gaplessEnabled")
         }
         self.replayGainEnabled = defaults.bool(forKey: "auric.replayGainEnabled")
+        if let rgModeRaw = defaults.string(forKey: "auric.replayGainMode"),
+           let rgMode = ReplayGainMode(rawValue: rgModeRaw) {
+            self.replayGainMode = rgMode
+        }
         self.eqEnabled = defaults.bool(forKey: "auric.eqEnabled")
         if let savedBands = defaults.array(forKey: "auric.customEQGainsDb") as? [Double], savedBands.count == 6 {
             self.customEQGainsDb = savedBands.map { Float($0) }
@@ -270,6 +342,9 @@ final class AudioPlayerEngine {
         if defaults.object(forKey: "auric.preampGainDb") != nil {
             self.preampGainDb = Float(max(-12.0, min(6.0, defaults.double(forKey: "auric.preampGainDb"))))
         }
+        if defaults.object(forKey: "auric.stereoBalance") != nil {
+            self.stereoBalance = Float(max(-1.0, min(1.0, defaults.double(forKey: "auric.stereoBalance"))))
+        }
         self.crossfadeEnabled = defaults.bool(forKey: "auric.crossfadeEnabled")
         if defaults.object(forKey: "auric.crossfadeSeconds") != nil {
             self.crossfadeSeconds = max(1.0, min(12.0, defaults.double(forKey: "auric.crossfadeSeconds")))
@@ -278,7 +353,9 @@ final class AudioPlayerEngine {
             self.preferredBufferMilliseconds = max(10.0, min(100.0, defaults.double(forKey: "auric.preferredBufferMs")))
         }
 
-        engine.attach(playerNode)
+        engine.attach(primaryPlayerNode)
+        engine.attach(secondaryPlayerNode)
+        engine.attach(deckMixerNode)
         engine.attach(eqNode)
         configureEQBands()
         setupNotifications()
@@ -288,7 +365,7 @@ final class AudioPlayerEngine {
     }
 
     private func configureEQBands() {
-        let frequencies: [Float] = [60, 230, 910, 3600, 10000, 16000]
+        let frequencies = EQPreset.bandFrequenciesHz
         let bandwidths: [Float] = [1.1, 1.0, 1.0, 1.0, 1.0, 1.1]
         for (index, band) in eqNode.bands.enumerated() where index < frequencies.count {
             if index == 0 {
@@ -304,6 +381,40 @@ final class AudioPlayerEngine {
             band.bypass = true
         }
         eqNode.bypass = true
+    }
+
+    // MARK: - A–B Loop Controls
+
+    func setABLoopStart(_ time: TimeInterval? = nil) {
+        let point = max(0, min(duration, time ?? currentTime))
+        abLoopStart = point
+        if let end = abLoopEnd, end <= point + 0.4 {
+            abLoopEnd = nil
+        }
+        onQueueToast?("Loop Start A Set (\(Formatters.duration(point)))", "repeat.1.circle.fill")
+    }
+
+    func setABLoopEnd(_ time: TimeInterval? = nil) {
+        let point = max(0, min(duration, time ?? currentTime))
+        if abLoopStart == nil {
+            abLoopStart = max(0, point - 5.0)
+        }
+        guard let start = abLoopStart else { return }
+        if point > start + 0.4 {
+            abLoopEnd = point
+            onQueueToast?("A–B Loop Active (\(Formatters.duration(start)) – \(Formatters.duration(point)))", "repeat.circle.fill")
+        } else {
+            onQueueToast?("Loop End B must be after Start A", "exclamationmark.circle")
+        }
+    }
+
+    func clearABLoop(silent: Bool = false) {
+        let wasSet = (abLoopStart != nil || abLoopEnd != nil)
+        abLoopStart = nil
+        abLoopEnd = nil
+        if wasSet && !silent {
+            onQueueToast?("A–B Loop Cleared", "repeat.circle")
+        }
     }
 
     // MARK: - Queue Persistence & Restoration
@@ -407,7 +518,7 @@ final class AudioPlayerEngine {
         } else {
             let insertIdx = min(queue.count, max(0, currentIndex + 1))
             queue.insert(track, at: insertIdx)
-            isNextTrackPreScheduled = false
+            invalidatePreScheduledNextTrack()
             saveQueueState()
             onQueueToast?("Playing Next", "text.line.first.and.arrowtriangle.forward")
         }
@@ -443,7 +554,7 @@ final class AudioPlayerEngine {
         if let currentId, let newIdx = queue.firstIndex(where: { $0.id == currentId }) {
             currentIndex = newIdx
         }
-        isNextTrackPreScheduled = false
+        invalidatePreScheduledNextTrack()
         saveQueueState()
     }
 
@@ -465,7 +576,7 @@ final class AudioPlayerEngine {
                   let newIdx = queue.firstIndex(where: { $0.id == currentId }) {
             currentIndex = newIdx
         }
-        isNextTrackPreScheduled = false
+        invalidatePreScheduledNextTrack()
         saveQueueState()
     }
 
@@ -478,9 +589,28 @@ final class AudioPlayerEngine {
         }
         queue = [current]
         currentIndex = 0
-        isNextTrackPreScheduled = false
+        invalidatePreScheduledNextTrack()
         saveQueueState()
         onQueueToast?("Queue Cleared", "text.badge.minus")
+    }
+
+    private func invalidatePreScheduledNextTrack() {
+        isNextTrackPreScheduled = false
+        nextGaplessDecoder = nil
+        if isDualDeckCrossfading {
+            cancelDualDeckCrossfade()
+        }
+    }
+
+    private func cancelDualDeckCrossfade() {
+        inactivePlayerNode.stop()
+        inactivePlayerNode.volume = 0.0
+        activePlayerNode.volume = 1.0
+        isDualDeckCrossfading = false
+        crossfadeNextDecoder = nil
+        crossfadeNextIndex = nil
+        crossfadeScheduledChunkCount = 0
+        crossfadeTriggerLock = false
     }
 
     // MARK: - Transport Controls
@@ -495,7 +625,10 @@ final class AudioPlayerEngine {
 
     func pause() {
         guard isPlaying else { return }
-        playerNode.pause()
+        activePlayerNode.pause()
+        if isDualDeckCrossfading {
+            inactivePlayerNode.pause()
+        }
         isPlaying = false
         updateNowPlayingInfo()
         saveQueueState()
@@ -517,12 +650,20 @@ final class AudioPlayerEngine {
                 }
                 try session.setPreferredIOBufferDuration(preferredBufferMilliseconds / 1000.0)
                 try session.setActive(true)
+                if let decoder = activeDecoder {
+                    ensureGraphConnected(for: decoder.processingFormat)
+                }
                 try engine.start()
                 if scheduledChunkCount == 0 {
-                    scheduleChunksIfNeeded(token: generationToken)
+                    scheduleChunksIfNeeded(token: generationToken, fastStart: true)
                 }
+            } else if scheduledChunkCount == 0 {
+                scheduleChunksIfNeeded(token: generationToken, fastStart: true)
             }
-            playerNode.play()
+            activePlayerNode.play()
+            if isDualDeckCrossfading {
+                inactivePlayerNode.play()
+            }
             isPlaying = true
             playbackErrorBanner = nil
             refreshSignalPath()
@@ -568,7 +709,11 @@ final class AudioPlayerEngine {
         let currentToken = generationToken
         let wasPlaying = isPlaying
 
-        playerNode.stop()
+        if isDualDeckCrossfading {
+            cancelDualDeckCrossfade()
+        }
+        activePlayerNode.stop()
+        activePlayerNode.volume = 1.0
         scheduledChunkCount = 0
         isNextTrackPreScheduled = false
         nextGaplessDecoder = nil
@@ -579,13 +724,14 @@ final class AudioPlayerEngine {
             baseSeekFrame = targetFrame
             currentTime = clampedSeconds
             if wasPlaying || engine.isRunning {
-                scheduleChunksIfNeeded(token: currentToken)
+                scheduleChunksIfNeeded(token: currentToken, fastStart: true)
             }
             if wasPlaying {
                 if !engine.isRunning {
+                    ensureGraphConnected(for: decoder.processingFormat)
                     try engine.start()
                 }
-                playerNode.play()
+                activePlayerNode.play()
                 isPlaying = true
             }
             updateNowPlayingInfo()
@@ -635,8 +781,7 @@ final class AudioPlayerEngine {
             queue = [current] + remaining
             currentIndex = 0
         }
-        isNextTrackPreScheduled = false
-        nextGaplessDecoder = nil
+        invalidatePreScheduledNextTrack()
         saveQueueState()
     }
 
@@ -649,7 +794,31 @@ final class AudioPlayerEngine {
         onQueueToast?(repeatMode.label == "Off" ? "Repeat Off" : repeatMode.label, repeatMode.systemImage)
     }
 
-    // MARK: - Core Bit-Perfect Session & Engine Configuration
+    // MARK: - Core Bit-Perfect Session & Zero-Restart Dual-Deck Graph Management
+
+    private func formatsMatch(_ lhs: AVAudioFormat?, _ rhs: AVAudioFormat) -> Bool {
+        guard let lhs else { return false }
+        return abs(lhs.sampleRate - rhs.sampleRate) < 0.5 && lhs.channelCount == rhs.channelCount
+    }
+
+    private func ensureGraphConnected(for format: AVAudioFormat) {
+        guard !formatsMatch(currentGraphFormat, format) else { return }
+
+        if engine.isRunning {
+            engine.stop()
+        }
+        engine.disconnectNodeOutput(primaryPlayerNode)
+        engine.disconnectNodeOutput(secondaryPlayerNode)
+        engine.disconnectNodeOutput(deckMixerNode)
+        engine.disconnectNodeOutput(eqNode)
+
+        engine.connect(primaryPlayerNode, to: deckMixerNode, fromBus: 0, toBus: 0, format: format)
+        engine.connect(secondaryPlayerNode, to: deckMixerNode, fromBus: 0, toBus: 1, format: format)
+        engine.connect(deckMixerNode, to: eqNode, format: format)
+        engine.connect(eqNode, to: engine.mainMixerNode, format: format)
+        deckMixerNode.outputVolume = 1.0
+        currentGraphFormat = format
+    }
 
     private func startTrack(at index: Int, startPaused: Bool) {
         guard index >= 0 && index < queue.count else { return }
@@ -673,31 +842,37 @@ final class AudioPlayerEngine {
             }
         }
 
+        clearABLoop(silent: true)
+
         do {
             let decoder = try AVAudioFileDecoder(fileURL: fileURL)
             generationToken &+= 1
             let token = generationToken
 
-            playerNode.stop()
-            engine.stop()
+            // Stop active/inactive player nodes without tearing down AVAudioEngine if sample rate & channels match
+            if isDualDeckCrossfading {
+                cancelDualDeckCrossfade()
+            }
+            primaryPlayerNode.stop()
+            secondaryPlayerNode.stop()
+            isPrimaryDeckActive = true
+            primaryPlayerNode.volume = 1.0
+            secondaryPlayerNode.volume = 0.0
+
+            let format = decoder.processingFormat
+            let needsFormatReconfiguration = !formatsMatch(currentGraphFormat, format)
 
             let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playback, mode: .default, policy: .longFormAudio, options: [])
-            try session.setPreferredSampleRate(decoder.sampleRate)
-            try session.setPreferredIOBufferDuration(preferredBufferMilliseconds / 1000.0)
-            if !startPaused {
+            if needsFormatReconfiguration || !engine.isRunning {
+                try session.setCategory(.playback, mode: .default, policy: .longFormAudio, options: [])
+                try session.setPreferredSampleRate(decoder.sampleRate)
+                try session.setPreferredIOBufferDuration(preferredBufferMilliseconds / 1000.0)
+            }
+            if !startPaused && !engine.isRunning {
                 try session.setActive(true)
             }
 
-            let format = decoder.processingFormat
-            engine.disconnectNodeOutput(playerNode)
-            engine.disconnectNodeOutput(eqNode)
-
-            // Keep eqNode connected in graph; when bitPerfectMode is ON or eqEnabled is OFF,
-            // eqNode.bypass = true passes PCM buffers through untouched while allowing instant
-            // zero-glitch live toggling of EQ and Bit-Perfect mode during playback.
-            engine.connect(playerNode, to: eqNode, format: format)
-            engine.connect(eqNode, to: engine.mainMixerNode, format: format)
+            ensureGraphConnected(for: format)
 
             self.activeDecoder = decoder
             self.nextGaplessDecoder = nil
@@ -710,22 +885,18 @@ final class AudioPlayerEngine {
             self.duration = decoder.durationSeconds
             self.scheduledChunkCount = 0
             self.playbackErrorBanner = nil
+            self.trackStartFadeRemaining = 0.0
 
             applyDSPAndRefreshSignalPath()
-
-            if !bitPerfectMode && crossfadeEnabled && !startPaused {
-                self.trackStartFadeRemaining = min(2.2, max(0.6, crossfadeSeconds * 0.5))
-                engine.mainMixerNode.outputVolume = nominalMixerVolume * 0.15
-            } else {
-                self.trackStartFadeRemaining = 0.0
-            }
-
             onTrackChanged?(track)
 
             if !startPaused {
-                try engine.start()
-                scheduleChunksIfNeeded(token: token)
-                playerNode.play()
+                if !engine.isRunning {
+                    try session.setActive(true)
+                    try engine.start()
+                }
+                scheduleChunksIfNeeded(token: token, fastStart: true)
+                activePlayerNode.play()
                 isPlaying = true
             } else {
                 // Keep AVAudioSession inactive on silent launch restoration so we never
@@ -747,19 +918,22 @@ final class AudioPlayerEngine {
         }
     }
 
-    private func scheduleChunksIfNeeded(token: UInt64) {
+    private func scheduleChunksIfNeeded(token: UInt64, fastStart: Bool = false) {
         guard token == generationToken, let decoder = activeDecoder else { return }
-        let chunkFrames = AVAudioFrameCount(max(4096, Int(decoder.sampleRate * chunkDurationSeconds)))
+        let standardChunkFrames = AVAudioFrameCount(max(4096, Int(decoder.sampleRate * chunkDurationSeconds)))
+        let fastChunkFrames = AVAudioFrameCount(max(2048, Int(decoder.sampleRate * initialMicroChunkSeconds)))
+        let targetNode = activePlayerNode
 
         while scheduledChunkCount < maxScheduledChunks {
             do {
-                if let buffer = try decoder.readChunk(frameCount: chunkFrames) {
+                let framesToRead = (fastStart && scheduledChunkCount == 0) ? fastChunkFrames : standardChunkFrames
+                if let buffer = try decoder.readChunk(frameCount: framesToRead) {
                     scheduledChunkCount += 1
-                    playerNode.scheduleBuffer(buffer) { [weak self] in
+                    targetNode.scheduleBuffer(buffer) { [weak self] in
                         Task { @MainActor [weak self] in
                             guard let self, self.generationToken == token else { return }
                             self.scheduledChunkCount = max(0, self.scheduledChunkCount - 1)
-                            self.scheduleChunksIfNeeded(token: token)
+                            self.scheduleChunksIfNeeded(token: token, fastStart: false)
                             self.checkEndOfTrackIfNeeded(token: token)
                         }
                     }
@@ -776,6 +950,139 @@ final class AudioPlayerEngine {
         }
     }
 
+    // MARK: - Dual-Deck Overlap Crossfade Scheduling
+
+    private func beginDualDeckCrossfadeIfPossible() {
+        guard !isDualDeckCrossfading,
+              !bitPerfectMode,
+              crossfadeEnabled,
+              repeatMode != .one,
+              sleepTimerOption != .endOfTrack,
+              let nextIdx = nextTrackIndex(),
+              let currentDecoder = activeDecoder else {
+            return
+        }
+
+        let nextTrack = queue[nextIdx]
+        guard nextTrack.isSupported,
+              let nextURL = onResolveTrackURL?(nextTrack.raw) ?? fallbackURL(for: nextTrack.raw),
+              let nextDecoder = try? AVAudioFileDecoder(fileURL: nextURL),
+              formatsMatch(currentDecoder.processingFormat, nextDecoder.processingFormat) else {
+            return
+        }
+
+        isDualDeckCrossfading = true
+        crossfadeNextDecoder = nextDecoder
+        crossfadeNextIndex = nextIdx
+        crossfadeScheduledChunkCount = 0
+
+        let incomingDeck = inactivePlayerNode
+        incomingDeck.stop()
+        incomingDeck.volume = 0.0
+        incomingDeck.pan = bitPerfectMode ? 0.0 : stereoBalance
+
+        scheduleCrossfadeIncomingChunksIfNeeded(token: generationToken, fastStart: true)
+        if engine.isRunning && isPlaying {
+            incomingDeck.play()
+        }
+    }
+
+    private func scheduleCrossfadeIncomingChunksIfNeeded(token: UInt64, fastStart: Bool = false) {
+        guard token == generationToken,
+              isDualDeckCrossfading,
+              let nextDecoder = crossfadeNextDecoder else { return }
+
+        let standardChunkFrames = AVAudioFrameCount(max(4096, Int(nextDecoder.sampleRate * chunkDurationSeconds)))
+        let fastChunkFrames = AVAudioFrameCount(max(2048, Int(nextDecoder.sampleRate * initialMicroChunkSeconds)))
+        let incomingDeck = inactivePlayerNode
+
+        while crossfadeScheduledChunkCount < maxScheduledChunks {
+            do {
+                let framesToRead = (fastStart && crossfadeScheduledChunkCount == 0) ? fastChunkFrames : standardChunkFrames
+                if let buffer = try nextDecoder.readChunk(frameCount: framesToRead) {
+                    crossfadeScheduledChunkCount += 1
+                    incomingDeck.scheduleBuffer(buffer) { [weak self] in
+                        Task { @MainActor [weak self] in
+                            guard let self, self.generationToken == token else { return }
+                            if self.isDualDeckCrossfading {
+                                self.crossfadeScheduledChunkCount = max(0, self.crossfadeScheduledChunkCount - 1)
+                                self.scheduleCrossfadeIncomingChunksIfNeeded(token: token, fastStart: false)
+                            } else {
+                                // Incoming deck has already been promoted to activePlayerNode
+                                self.scheduledChunkCount = max(0, self.scheduledChunkCount - 1)
+                                self.scheduleChunksIfNeeded(token: token, fastStart: false)
+                                self.checkEndOfTrackIfNeeded(token: token)
+                            }
+                        }
+                    }
+                } else {
+                    break
+                }
+            } catch {
+                break
+            }
+        }
+    }
+
+    private func completeDualDeckCrossfadeTransition() {
+        guard isDualDeckCrossfading,
+              let promotedDecoder = crossfadeNextDecoder,
+              let nextIdx = crossfadeNextIndex,
+              nextIdx < queue.count else {
+            return
+        }
+
+        if let finished = currentTrack, let tid = finished.raw.id {
+            onTrackFinishedListening?(tid, duration, signalPath.verification.isBitPerfect)
+            history.insert(finished, at: 0)
+            if history.count > 100 { history.removeLast() }
+        }
+
+        let outgoingDeck = activePlayerNode
+        outgoingDeck.stop()
+        outgoingDeck.volume = 0.0
+
+        // Swap active deck pointer to the already-playing incoming deck
+        isPrimaryDeckActive.toggle()
+        activePlayerNode.volume = 1.0
+
+        let nextTrack = queue[nextIdx]
+        activeDecoder = promotedDecoder
+        scheduledChunkCount = crossfadeScheduledChunkCount
+        baseSeekFrame = 0
+
+        isDualDeckCrossfading = false
+        crossfadeNextDecoder = nil
+        crossfadeNextIndex = nil
+        crossfadeScheduledChunkCount = 0
+        crossfadeTriggerLock = false
+        isNextTrackPreScheduled = false
+        nextGaplessDecoder = nil
+
+        currentTrack = nextTrack
+        currentIndex = nextIdx
+        duration = promotedDecoder.durationSeconds
+
+        if let nodeTime = activePlayerNode.lastRenderTime,
+           let playerTime = activePlayerNode.playerTime(forNodeTime: nodeTime) {
+            currentTime = min(duration, max(0, Double(playerTime.sampleTime) / promotedDecoder.sampleRate))
+        } else {
+            currentTime = 0
+        }
+
+        clearABLoop(silent: true)
+        applyDSPAndRefreshSignalPath()
+        scheduleChunksIfNeeded(token: generationToken, fastStart: false)
+        saveQueueState()
+        onTrackChanged?(nextTrack)
+
+        Task {
+            self.currentArtworkImage = await ArtworkCache.shared.image(forKey: nextTrack.artworkKey, fullResolution: true)
+            self.updateNowPlayingInfo()
+        }
+        updateNowPlayingInfo()
+    }
+
     private func prepareGaplessNextIfPossible(token: UInt64) {
         guard let nextIdx = nextTrackIndex(),
               let currentDecoder = activeDecoder else { return }
@@ -786,17 +1093,17 @@ final class AudioPlayerEngine {
             return
         }
 
-        guard abs(nextDecoder.sampleRate - currentDecoder.sampleRate) < 1.0 &&
-              nextDecoder.channelCount == currentDecoder.channelCount else {
+        guard formatsMatch(currentDecoder.processingFormat, nextDecoder.processingFormat) else {
             return
         }
 
         isNextTrackPreScheduled = true
         nextGaplessDecoder = nextDecoder
         let chunkFrames = AVAudioFrameCount(max(4096, Int(nextDecoder.sampleRate * chunkDurationSeconds)))
+        let targetNode = activePlayerNode
         if let firstNextBuffer = try? nextDecoder.readChunk(frameCount: chunkFrames) {
             scheduledChunkCount += 1
-            playerNode.scheduleBuffer(firstNextBuffer) { [weak self] in
+            targetNode.scheduleBuffer(firstNextBuffer) { [weak self] in
                 Task { @MainActor [weak self] in
                     guard let self, self.generationToken == token else { return }
                     self.scheduledChunkCount = max(0, self.scheduledChunkCount - 1)
@@ -818,6 +1125,11 @@ final class AudioPlayerEngine {
     }
 
     private func handleTrackCompletion() {
+        if isDualDeckCrossfading {
+            completeDualDeckCrossfadeTransition()
+            return
+        }
+
         if let finished = currentTrack, let tid = finished.raw.id {
             onTrackFinishedListening?(tid, duration, signalPath.verification.isBitPerfect)
             history.insert(finished, at: 0)
@@ -842,6 +1154,8 @@ final class AudioPlayerEngine {
             currentTime = duration
             currentAudioLevel = 0
             currentPeakLevel = 0
+            currentLeftLevel = 0
+            currentRightLevel = 0
             updateNowPlayingInfo()
             return
         }
@@ -856,13 +1170,14 @@ final class AudioPlayerEngine {
             crossfadeTriggerLock = false
             currentTrack = nextTrack
             currentIndex = nextIdx
-            // playerNode.sampleTime continues monotonically across gapless buffers; subtracting the
+            // activePlayerNode.sampleTime continues monotonically across gapless buffers; subtracting the
             // finished track's totalFrames aligns (baseSeekFrame + playerTime.sampleTime) == 0 at frame 0 of the next track.
             baseSeekFrame -= previousTotalFrames
             currentTime = 0
             duration = promotedDecoder.durationSeconds
+            clearABLoop(silent: true)
             applyDSPAndRefreshSignalPath()
-            scheduleChunksIfNeeded(token: generationToken)
+            scheduleChunksIfNeeded(token: generationToken, fastStart: false)
             saveQueueState()
             onTrackChanged?(nextTrack)
             Task {
@@ -885,10 +1200,37 @@ final class AudioPlayerEngine {
         return nil
     }
 
+    private func resolveReplayGainDb(for track: EffectiveTrack?) -> Double? {
+        guard let track else { return nil }
+        switch replayGainMode {
+        case .track:
+            return track.replayGainTrackDb ?? track.replayGainAlbumDb
+        case .album:
+            return track.replayGainAlbumDb ?? track.replayGainTrackDb
+        case .smart:
+            // Use Album Gain when playing consecutive tracks from the same album
+            if let nextIdx = nextTrackIndex(),
+               nextIdx != currentIndex,
+               nextIdx < queue.count,
+               queue[nextIdx].album == track.album {
+                return track.replayGainAlbumDb ?? track.replayGainTrackDb
+            }
+            if currentIndex > 0,
+               currentIndex - 1 < queue.count,
+               queue[currentIndex - 1].album == track.album {
+                return track.replayGainAlbumDb ?? track.replayGainTrackDb
+            }
+            return track.replayGainTrackDb ?? track.replayGainAlbumDb
+        }
+    }
+
     private func applyDSPAndRefreshSignalPath() {
         if bitPerfectMode {
             nominalMixerVolume = 1.0
+            appliedReplayGainDb = 0.0
             engine.mainMixerNode.outputVolume = 1.0
+            primaryPlayerNode.pan = 0.0
+            secondaryPlayerNode.pan = 0.0
             for band in eqNode.bands {
                 band.gain = 0.0
                 band.bypass = true
@@ -896,13 +1238,17 @@ final class AudioPlayerEngine {
             eqNode.globalGain = 0.0
             eqNode.bypass = true
         } else {
-            if replayGainEnabled, let rgDb = currentTrack?.replayGainTrackDb ?? currentTrack?.replayGainAlbumDb {
+            if replayGainEnabled, let rgDb = resolveReplayGainDb(for: currentTrack) {
+                appliedReplayGainDb = Float(rgDb)
                 let linear = pow(10.0, Float(rgDb) / 20.0)
                 nominalMixerVolume = min(1.0, max(0.1, linear))
             } else {
+                appliedReplayGainDb = 0.0
                 nominalMixerVolume = 1.0
             }
             engine.mainMixerNode.outputVolume = nominalMixerVolume
+            primaryPlayerNode.pan = stereoBalance
+            secondaryPlayerNode.pan = stereoBalance
 
             let gains = activeEQGainsDb
             var maxPositiveBoost: Float = 0.0
@@ -931,16 +1277,22 @@ final class AudioPlayerEngine {
             track: currentTrack,
             sessionSampleRate: session.sampleRate,
             outputLatency: session.outputLatency,
+            ioBufferDuration: session.ioBufferDuration,
             currentRoute: session.currentRoute,
             mixerVolume: nominalMixerVolume,
             bitPerfectModeEnabled: bitPerfectMode,
             replayGainEnabled: replayGainEnabled,
+            appliedReplayGainDb: appliedReplayGainDb,
             eqEnabled: eqEnabled,
-            crossfadeEnabled: crossfadeEnabled
+            eqPresetName: eqPreset.rawValue,
+            preampGainDb: preampGainDb,
+            stereoBalance: bitPerfectMode ? 0.0 : stereoBalance,
+            crossfadeEnabled: crossfadeEnabled,
+            gaplessEnabled: gaplessEnabled
         )
     }
 
-    // MARK: - 30Hz Sample-Accurate Position Polling, Smooth Crossfade & Sleep Timer Tick
+    // MARK: - 30Hz Sample-Accurate Position Polling, Dual-Deck Crossfade & Sleep Timer Tick
 
     private func startPositionTimer() {
         positionTimer?.invalidate()
@@ -974,24 +1326,33 @@ final class AudioPlayerEngine {
             }
         }
 
+        let currentNode = activePlayerNode
         guard isPlaying,
               let decoder = activeDecoder,
-              let nodeTime = playerNode.lastRenderTime,
-              let playerTime = playerNode.playerTime(forNodeTime: nodeTime) else {
+              let nodeTime = currentNode.lastRenderTime,
+              let playerTime = currentNode.playerTime(forNodeTime: nodeTime) else {
             if !isPlaying && (currentAudioLevel > 0.001 || currentPeakLevel > 0.001) {
-                currentAudioLevel *= 0.75
-                currentPeakLevel *= 0.75
+                currentAudioLevel = currentAudioLevel > 0.005 ? currentAudioLevel * 0.72 : 0.0
+                currentPeakLevel = currentPeakLevel > 0.005 ? currentPeakLevel * 0.72 : 0.0
+                currentLeftLevel = currentLeftLevel > 0.005 ? currentLeftLevel * 0.72 : 0.0
+                currentRightLevel = currentRightLevel > 0.005 ? currentRightLevel * 0.72 : 0.0
             }
             return
         }
 
-        // 2. Smooth audio level metering
-        let targetRMS = decoder.lastChunkRMSLevel
-        let targetPeak = decoder.lastChunkPeakLevel
-        currentAudioLevel = currentAudioLevel * 0.80 + targetRMS * 0.20
-        currentPeakLevel = currentPeakLevel * 0.78 + targetPeak * 0.22
+        // 2. Smooth stereo & master audio level metering with deadband to avoid redundant UI invalidations
+        let activeMeterDecoder = isDualDeckCrossfading ? (crossfadeNextDecoder ?? decoder) : decoder
+        let nextRMS = currentAudioLevel * 0.78 + activeMeterDecoder.lastChunkRMSLevel * 0.22
+        let nextPeak = currentPeakLevel * 0.76 + activeMeterDecoder.lastChunkPeakLevel * 0.24
+        let nextLeft = currentLeftLevel * 0.78 + activeMeterDecoder.lastChunkLeftRMS * 0.22
+        let nextRight = currentRightLevel * 0.78 + activeMeterDecoder.lastChunkRightRMS * 0.22
 
-        // 3. Track-start crossfade fade-in envelope
+        if abs(nextRMS - currentAudioLevel) > 0.003 { currentAudioLevel = nextRMS }
+        if abs(nextPeak - currentPeakLevel) > 0.003 { currentPeakLevel = nextPeak }
+        if abs(nextLeft - currentLeftLevel) > 0.003 { currentLeftLevel = nextLeft }
+        if abs(nextRight - currentRightLevel) > 0.003 { currentRightLevel = nextRight }
+
+        // 3. Track-start fallback crossfade fade-in envelope (only when sample rates differed across tracks)
         if trackStartFadeRemaining > 0 && !bitPerfectMode {
             trackStartFadeRemaining = max(0, trackStartFadeRemaining - dt)
             let totalFadeIn = max(0.5, min(2.2, crossfadeSeconds * 0.5))
@@ -999,27 +1360,53 @@ final class AudioPlayerEngine {
             engine.mainMixerNode.outputVolume = nominalMixerVolume * min(1.0, max(0.15, progress))
         }
 
-        // 4. Sample-accurate timestamp update
+        // 4. Sample-accurate timestamp update & A–B section loop check
         let currentSample = baseSeekFrame + playerTime.sampleTime
         let seconds = Double(max(0, currentSample)) / decoder.sampleRate
         if seconds.isFinite {
-            currentTime = min(duration, max(0, seconds))
-            let secInt = Int(currentTime)
+            let clampedTime = min(duration, max(0, seconds))
+            if abs(clampedTime - currentTime) >= 0.015 {
+                currentTime = clampedTime
+            }
+
+            if let loopStart = abLoopStart,
+               let loopEnd = abLoopEnd,
+               loopEnd > loopStart + 0.4,
+               clampedTime >= loopEnd {
+                seek(to: loopStart)
+                return
+            }
+
+            let secInt = Int(clampedTime)
             if secInt != lastSavedSecond && secInt % 5 == 0 {
                 lastSavedSecond = secInt
                 saveQueueState()
             }
 
-            // 5. Outgoing track crossfade envelope & transition
-            if !bitPerfectMode && crossfadeEnabled && duration > crossfadeSeconds * 2.2 {
-                let remaining = duration - currentTime
-                if remaining <= crossfadeSeconds && remaining > 0.12 {
-                    let fadeOutRatio = Float(max(0.08, remaining / crossfadeSeconds))
-                    engine.mainMixerNode.outputVolume = nominalMixerVolume * fadeOutRatio
-                } else if remaining <= 0.12 && !crossfadeTriggerLock && nextTrackIndex() != nil {
+            // 5. True Dual-Deck Equal-Power Overlap Crossfade (or fallback fade when sample rates differ)
+            if !bitPerfectMode && crossfadeEnabled && duration > crossfadeSeconds * 2.0 {
+                let remaining = duration - clampedTime
+                if remaining <= crossfadeSeconds && remaining > 0.06 {
+                    if !isDualDeckCrossfading && !crossfadeTriggerLock {
+                        beginDualDeckCrossfadeIfPossible()
+                    }
+                    let progress = Float(max(0.0, min(1.0, 1.0 - (remaining / crossfadeSeconds))))
+                    if isDualDeckCrossfading {
+                        // Equal-power sine/cosine overlap curve between outgoing and incoming decks
+                        activePlayerNode.volume = cos(progress * .pi * 0.5)
+                        inactivePlayerNode.volume = sin(progress * .pi * 0.5)
+                    } else {
+                        let fadeOutRatio = Float(max(0.08, remaining / crossfadeSeconds))
+                        engine.mainMixerNode.outputVolume = nominalMixerVolume * fadeOutRatio
+                    }
+                } else if remaining <= 0.06 && !crossfadeTriggerLock && nextTrackIndex() != nil {
                     crossfadeTriggerLock = true
-                    engine.mainMixerNode.outputVolume = nominalMixerVolume
-                    handleTrackCompletion()
+                    if isDualDeckCrossfading {
+                        completeDualDeckCrossfadeTransition()
+                    } else {
+                        engine.mainMixerNode.outputVolume = nominalMixerVolume
+                        handleTrackCompletion()
+                    }
                 }
             }
         }
@@ -1130,7 +1517,7 @@ final class AudioPlayerEngine {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 
-    // MARK: - Audio Session Notifications
+    // MARK: - Audio Session & Hardware DAC Hot-Plug Notifications
 
     private func setupNotifications() {
         let nc = NotificationCenter.default
@@ -1154,6 +1541,26 @@ final class AudioPlayerEngine {
             let reasonVal = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
             Task { @MainActor [weak self] in
                 self?.handleRouteChange(reasonValue: reasonVal)
+            }
+        }
+
+        nc.addObserver(
+            forName: AVAudioSession.mediaServicesWereResetNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.handleMediaServicesReset()
+            }
+        }
+
+        nc.addObserver(
+            forName: .AVAudioEngineConfigurationChange,
+            object: engine,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.handleEngineConfigurationChange()
             }
         }
     }
@@ -1183,9 +1590,40 @@ final class AudioPlayerEngine {
                 pause()
             } else if reason == .newDeviceAvailable, let sr = activeDecoder?.sampleRate {
                 try? AVAudioSession.sharedInstance().setPreferredSampleRate(sr)
+                try? AVAudioSession.sharedInstance().setPreferredIOBufferDuration(preferredBufferMilliseconds / 1000.0)
             }
         }
         refreshSignalPath()
+    }
+
+    private func handleEngineConfigurationChange() {
+        // Triggered when an external USB-C DAC or Lightning audio interface changes hardware format
+        currentGraphFormat = nil
+        if let decoder = activeDecoder {
+            if let sr = activeDecoder?.sampleRate {
+                try? AVAudioSession.sharedInstance().setPreferredSampleRate(sr)
+            }
+            ensureGraphConnected(for: decoder.processingFormat)
+            if isPlaying {
+                let resumeTime = currentTime
+                seek(to: resumeTime)
+            }
+        }
+        refreshSignalPath()
+    }
+
+    private func handleMediaServicesReset() {
+        currentGraphFormat = nil
+        configureEQBands()
+        applyDSPAndRefreshSignalPath()
+        if currentIndex >= 0 && currentIndex < queue.count {
+            let savedTime = currentTime
+            let wasPlaying = isPlaying
+            startTrack(at: currentIndex, startPaused: !wasPlaying)
+            if savedTime > 0.5 {
+                seek(to: savedTime)
+            }
+        }
     }
 
     private func fallbackURL(for track: TrackRecord) -> URL? {
@@ -1193,3 +1631,4 @@ final class AudioPlayerEngine {
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 }
+

@@ -13,6 +13,8 @@ protocol AudioDecoder: AnyObject {
     var durationSeconds: TimeInterval { get }
     var lastChunkRMSLevel: Float { get }
     var lastChunkPeakLevel: Float { get }
+    var lastChunkLeftRMS: Float { get }
+    var lastChunkRightRMS: Float { get }
 
     func seek(toFrame frame: AVAudioFramePosition) throws
     func readChunk(frameCount: AVAudioFrameCount) throws -> AVAudioPCMBuffer?
@@ -29,6 +31,8 @@ final class AVAudioFileDecoder: AudioDecoder {
 
     private(set) var lastChunkRMSLevel: Float = 0.0
     private(set) var lastChunkPeakLevel: Float = 0.0
+    private(set) var lastChunkLeftRMS: Float = 0.0
+    private(set) var lastChunkRightRMS: Float = 0.0
 
     var currentFrame: AVAudioFramePosition {
         lock.lock()
@@ -65,6 +69,8 @@ final class AVAudioFileDecoder: AudioDecoder {
         guard remaining > 0 else {
             lastChunkRMSLevel = 0
             lastChunkPeakLevel = 0
+            lastChunkLeftRMS = 0
+            lastChunkRightRMS = 0
             return nil
         }
         let framesToRead = AVAudioFrameCount(min(Int64(frameCount), remaining))
@@ -75,18 +81,32 @@ final class AVAudioFileDecoder: AudioDecoder {
         if buffer.frameLength == 0 {
             lastChunkRMSLevel = 0
             lastChunkPeakLevel = 0
+            lastChunkLeftRMS = 0
+            lastChunkRightRMS = 0
             return nil
         }
 
-        // Fast SIMD vDSP RMS & Peak metering on channel 0
-        if let ch0 = buffer.floatChannelData?[0] {
+        // Fast SIMD vDSP stereo RMS & Peak metering across Left and Right channels
+        if let channels = buffer.floatChannelData {
             let count = vDSP_Length(min(buffer.frameLength, 4096))
-            var rms: Float = 0
-            var peak: Float = 0
-            vDSP_rmsqv(ch0, 1, &rms, count)
-            vDSP_maxmgv(ch0, 1, &peak, count)
-            lastChunkRMSLevel = min(1.0, max(0.0, rms))
-            lastChunkPeakLevel = min(1.0, max(0.0, peak))
+            var rmsL: Float = 0
+            var peakL: Float = 0
+            vDSP_rmsqv(channels[0], 1, &rmsL, count)
+            vDSP_maxmgv(channels[0], 1, &peakL, count)
+
+            var rmsR: Float = rmsL
+            var peakR: Float = peakL
+            if channelCount > 1 {
+                vDSP_rmsqv(channels[1], 1, &rmsR, count)
+                vDSP_maxmgv(channels[1], 1, &peakR, count)
+            }
+
+            let clampedL = min(1.0, max(0.0, rmsL))
+            let clampedR = min(1.0, max(0.0, rmsR))
+            lastChunkLeftRMS = clampedL
+            lastChunkRightRMS = clampedR
+            lastChunkRMSLevel = (clampedL + clampedR) * 0.5
+            lastChunkPeakLevel = min(1.0, max(0.0, max(peakL, peakR)))
         }
 
         return buffer
