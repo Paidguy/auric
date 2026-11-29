@@ -391,7 +391,7 @@ final class AudioPlayerEngine {
         if let end = abLoopEnd, end <= point + 0.4 {
             abLoopEnd = nil
         }
-        onQueueToast?("Loop Start A Set (\(Formatters.duration(point)))", "repeat.1.circle.fill")
+        onQueueToast?("Loop Start A Set (\(Formatters.formatDuration(point)))", "repeat.1.circle.fill")
     }
 
     func setABLoopEnd(_ time: TimeInterval? = nil) {
@@ -402,7 +402,7 @@ final class AudioPlayerEngine {
         guard let start = abLoopStart else { return }
         if point > start + 0.4 {
             abLoopEnd = point
-            onQueueToast?("A–B Loop Active (\(Formatters.duration(start)) – \(Formatters.duration(point)))", "repeat.circle.fill")
+            onQueueToast?("A–B Loop Active (\(Formatters.formatDuration(start)) – \(Formatters.formatDuration(point)))", "repeat.circle.fill")
         } else {
             onQueueToast?("Loop End B must be after Start A", "exclamationmark.circle")
         }
@@ -1280,13 +1280,13 @@ final class AudioPlayerEngine {
             ioBufferDuration: session.ioBufferDuration,
             currentRoute: session.currentRoute,
             mixerVolume: nominalMixerVolume,
+            preampGainDb: preampGainDb,
+            appliedReplayGainDb: appliedReplayGainDb,
+            stereoBalance: bitPerfectMode ? 0.0 : stereoBalance,
             bitPerfectModeEnabled: bitPerfectMode,
             replayGainEnabled: replayGainEnabled,
-            appliedReplayGainDb: appliedReplayGainDb,
             eqEnabled: eqEnabled,
             eqPresetName: eqPreset.rawValue,
-            preampGainDb: preampGainDb,
-            stereoBalance: bitPerfectMode ? 0.0 : stereoBalance,
             crossfadeEnabled: crossfadeEnabled,
             gaplessEnabled: gaplessEnabled
         )

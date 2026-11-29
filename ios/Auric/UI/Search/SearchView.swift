@@ -114,9 +114,14 @@ struct SearchView: View {
         case .favorites:
             return appState.favoriteTracks
         case .recentlyAdded:
-            return Array(appState.tracks.sorted { $0.raw.addedAt > $1.raw.addedAt }.prefix(50))
+            return Array(appState.recentlyAddedTracks.prefix(50))
         case .mostPlayed:
-            return appState.mostPlayedTracks
+            return Array(
+                appState.tracks
+                    .filter { $0.raw.playCount > 0 }
+                    .sorted { $0.raw.playCount > $1.raw.playCount }
+                    .prefix(50)
+            )
         }
     }
 

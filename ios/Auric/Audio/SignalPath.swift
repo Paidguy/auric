@@ -10,6 +10,15 @@ struct SignalSourceInfo: Sendable, Equatable {
     var bitrateKbps: Int?
     var replayGainTrackDb: Double?
     var replayGainAlbumDb: Double?
+
+    var resolutionSummary: String {
+        var parts: [String] = []
+        if let depth = bitDepth {
+            parts.append("\(depth)-bit")
+        }
+        parts.append(Formatters.formatSampleRate(sampleRate))
+        return parts.joined(separator: " / ")
+    }
 }
 
 struct SignalEngineInfo: Sendable, Equatable {
@@ -25,6 +34,14 @@ struct SignalEngineInfo: Sendable, Equatable {
     var eqPresetName: String
     var crossfadeActive: Bool
     var gaplessActive: Bool
+
+    var bitPerfectBypassActive: Bool {
+        bitPerfectModeEnabled
+    }
+
+    var mixerUnityGain: Bool {
+        abs(mixerVolume - 1.0) <= 0.001
+    }
 }
 
 struct SignalOutputInfo: Sendable, Equatable {
@@ -38,6 +55,14 @@ struct SignalOutputInfo: Sendable, Equatable {
     var isBluetooth: Bool
     var isAirPlay: Bool
     var isWiredHeadphones: Bool
+
+    var portTypeDescription: String {
+        portDisplayName
+    }
+
+    var hardwareSampleRate: Int {
+        sessionSampleRate
+    }
 }
 
 enum BitPerfectVerification: Sendable, Equatable {
@@ -68,6 +93,10 @@ enum BitPerfectVerification: Sendable, Equatable {
         case .compromised:
             return "DSP Active"
         }
+    }
+
+    var badgeText: String {
+        badgeTitle
     }
 
     var headline: String {
