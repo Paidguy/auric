@@ -440,7 +440,23 @@ final class AudioPlayerEngine {
         }
     }
 
-    func saveQueueState() {
+    private var pendingSaveQueueTask: Task<Void, Never>?
+
+    func saveQueueState(immediate: Bool = false) {
+        if immediate {
+            pendingSaveQueueTask?.cancel()
+            performQueueSave()
+            return
+        }
+        pendingSaveQueueTask?.cancel()
+        pendingSaveQueueTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            guard !Task.isCancelled, let self else { return }
+            self.performQueueSave()
+        }
+    }
+
+    private func performQueueSave() {
         let ids = queue.map { $0.id }
         let state = PersistedQueueState(
             trackIds: ids,
@@ -666,8 +682,13 @@ final class AudioPlayerEngine {
             }
             isPlaying = true
             playbackErrorBanner = nil
-            refreshSignalPath()
             updateNowPlayingInfo()
+            let token = generationToken
+            Task { @MainActor [weak self] in
+                guard let self, self.generationToken == token else { return }
+                self.scheduleChunksIfNeeded(token: token, fastStart: false)
+                self.refreshSignalPath()
+            }
         } catch {
             AppLogger.audio.error("Failed to resume engine: \(error.localizedDescription, privacy: .public)")
             playbackErrorBanner = "Audio engine could not start: \(error.localizedDescription)"
@@ -736,6 +757,12 @@ final class AudioPlayerEngine {
             }
             updateNowPlayingInfo()
             saveQueueState()
+            if wasPlaying || engine.isRunning {
+                Task { @MainActor [weak self] in
+                    guard let self, self.generationToken == currentToken else { return }
+                    self.scheduleChunksIfNeeded(token: currentToken, fastStart: false)
+                }
+            }
         } catch {
             AppLogger.audio.error("Seek failed: \(error.localizedDescription, privacy: .public)")
         }
@@ -886,15 +913,15 @@ final class AudioPlayerEngine {
             self.scheduledChunkCount = 0
             self.playbackErrorBanner = nil
             self.trackStartFadeRemaining = 0.0
-
-            applyDSPAndRefreshSignalPath()
-            onTrackChanged?(track)
+            self.currentArtworkImage = ArtworkCache.shared.cachedImage(forKey: track.artworkKey, fullResolution: true)
+                ?? ArtworkCache.shared.cachedImage(forKey: track.artworkKey, fullResolution: false)
 
             if !startPaused {
                 if !engine.isRunning {
                     try session.setActive(true)
                     try engine.start()
                 }
+                // Decode & schedule ONLY 1 micro-chunk synchronously so audio and UI respond in <2ms
                 scheduleChunksIfNeeded(token: token, fastStart: true)
                 activePlayerNode.play()
                 isPlaying = true
@@ -904,13 +931,32 @@ final class AudioPlayerEngine {
                 isPlaying = false
             }
 
+            onTrackChanged?(track)
             saveQueueState()
 
-            Task {
-                self.currentArtworkImage = await ArtworkCache.shared.image(forKey: track.artworkKey, fullResolution: true)
+            let upcomingArtworkKey: String? = {
+                if let nextIdx = nextTrackIndex(), nextIdx < queue.count {
+                    return queue[nextIdx].artworkKey
+                }
+                return nil
+            }()
+
+            Task { @MainActor [weak self] in
+                guard let self, self.generationToken == token else { return }
+                if !startPaused {
+                    self.scheduleChunksIfNeeded(token: token, fastStart: false)
+                }
+                self.applyDSPAndRefreshSignalPath()
                 self.updateNowPlayingInfo()
+                let fullArt = await ArtworkCache.shared.image(forKey: track.artworkKey, fullResolution: true)
+                if self.generationToken == token {
+                    self.currentArtworkImage = fullArt
+                    self.updateNowPlayingInfo()
+                }
+                if let upcomingArtworkKey {
+                    _ = await ArtworkCache.shared.image(forKey: upcomingArtworkKey, fullResolution: true)
+                }
             }
-            updateNowPlayingInfo()
         } catch {
             AppLogger.audio.error("Failed to open/play \(fileURL.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
             playbackErrorBanner = "Cannot play \"\(track.title)\": \(error.localizedDescription)"
@@ -921,10 +967,12 @@ final class AudioPlayerEngine {
     private func scheduleChunksIfNeeded(token: UInt64, fastStart: Bool = false) {
         guard token == generationToken, let decoder = activeDecoder else { return }
         let standardChunkFrames = AVAudioFrameCount(max(4096, Int(decoder.sampleRate * chunkDurationSeconds)))
-        let fastChunkFrames = AVAudioFrameCount(max(2048, Int(decoder.sampleRate * initialMicroChunkSeconds)))
+        let fastChunkFrames = AVAudioFrameCount(max(1024, Int(decoder.sampleRate * 0.12)))
         let targetNode = activePlayerNode
+        // When fastStart is true, decode & schedule at most 1 micro-chunk (0.12s) synchronously on the tap path
+        let targetChunkLimit = fastStart ? min(maxScheduledChunks, scheduledChunkCount + 1) : maxScheduledChunks
 
-        while scheduledChunkCount < maxScheduledChunks {
+        while scheduledChunkCount < targetChunkLimit {
             do {
                 let framesToRead = (fastStart && scheduledChunkCount == 0) ? fastChunkFrames : standardChunkFrames
                 if let buffer = try decoder.readChunk(frameCount: framesToRead) {

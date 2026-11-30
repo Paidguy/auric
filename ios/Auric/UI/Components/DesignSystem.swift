@@ -1255,14 +1255,13 @@ struct DynamicArtworkBackdropView: View {
     }
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 20.0, paused: !shouldAnimate)) { timeline in
-            let t = shouldAnimate ? timeline.date.timeIntervalSinceReferenceDate : 0
-            let energy = Double(min(0.35, max(0, audioLevel)))
-            let dx = Float(sin(t * 0.24) * (0.10 + energy * 0.14))
-            let dy = Float(cos(t * 0.19) * (0.10 + energy * 0.14))
+        ZStack {
+            palette.backgroundBottom
 
-            ZStack {
-                palette.backgroundBottom
+            TimelineView(.animation(minimumInterval: 1.0 / 12.0, paused: !shouldAnimate)) { timeline in
+                let t = shouldAnimate ? timeline.date.timeIntervalSinceReferenceDate : 0
+                let dx = Float(sin(t * 0.22) * 0.14)
+                let dy = Float(cos(t * 0.17) * 0.14)
 
                 if #available(iOS 18.0, *) {
                     MeshGradient(
@@ -1290,27 +1289,29 @@ struct DynamicArtworkBackdropView: View {
                         endPoint: .bottom
                     )
                 }
-
-                if let artworkKey {
-                    ArtworkImageView(artworkKey: artworkKey, cornerRadius: 0)
-                        .blur(radius: 72)
-                        .scaleEffect(1.38 + CGFloat(energy * 0.05))
-                        .opacity(0.54)
-                        .saturation(1.22)
-                }
-
-                // Subtle deep atmospheric gradient in the lower control deck for crisp white contrast without grey muddiness
-                LinearGradient(
-                    stops: [
-                        .init(color: Color.black.opacity(0.06), location: 0.0),
-                        .init(color: Color.black.opacity(0.14), location: 0.48),
-                        .init(color: palette.backgroundBottom.opacity(0.78), location: 0.72),
-                        .init(color: Color.black.opacity(0.32), location: 1.0)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
             }
+
+            // Static GPU-cached blurred artwork layer (never re-rasterized on animation ticks)
+            if let artworkKey {
+                ArtworkImageView(artworkKey: artworkKey, cornerRadius: 0)
+                    .blur(radius: 68)
+                    .scaleEffect(1.38)
+                    .opacity(0.54)
+                    .saturation(1.22)
+                    .drawingGroup()
+            }
+
+            // Subtle deep atmospheric gradient in the lower control deck for crisp white contrast without grey muddiness
+            LinearGradient(
+                stops: [
+                    .init(color: Color.black.opacity(0.06), location: 0.0),
+                    .init(color: Color.black.opacity(0.14), location: 0.48),
+                    .init(color: palette.backgroundBottom.opacity(0.78), location: 0.72),
+                    .init(color: Color.black.opacity(0.32), location: 1.0)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
         }
         .ignoresSafeArea()
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.75), value: palette)

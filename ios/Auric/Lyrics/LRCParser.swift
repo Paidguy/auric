@@ -99,7 +99,7 @@ enum LRCParser {
                 let nextStart = (idx + 1 < merged.count)
                     ? merged[idx + 1].startTime
                     : max(item.startTime + 4.0, totalDuration)
-                let naturalVocalWindow = max(1.4, min(7.5, Double(max(6, item.text.count)) * 0.072))
+                let naturalVocalWindow = estimateNaturalVocalWindow(for: item.text)
                 let lineEnd = max(item.startTime + 0.4, min(nextStart, item.startTime + naturalVocalWindow))
 
                 let (mainText, bgText, isRightDuet) = extractBackgroundAndDuetHints(from: item.text)
@@ -137,7 +137,7 @@ enum LRCParser {
             return LyricsDocument(
                 source: source,
                 isTimeSynced: true,
-                isWordSynced: foundAnyWordTags,
+                isWordSynced: true,
                 isEstimatedTiming: !foundAnyWordTags,
                 lines: finalLines
             )
@@ -238,18 +238,28 @@ enum LRCParser {
         return nil
     }
 
-    /// Parses Enhanced LRC word tags like `<00:14.20>Hello <00:14.65>world`
+    /// Parses Enhanced LRC word tags like `<00:14.20>Hello <00:14.65>world` or mid-line `[00:14.20]Hello [00:14.65]world`
     private static func parseEnhancedWords(
         in line: String,
         offsetSeconds: TimeInterval
     ) -> (String, [LyricsWordSpan]) {
-        guard line.contains("<") && line.contains(">") else {
+        // Normalize any inline mid-line [mm:ss.xx] tags into <mm:ss.xx> so both formats parse identically
+        var workingLine = line
+        if workingLine.contains("[") && workingLine.contains("]") {
+            let pattern = #"\[(\d{1,2}:\d{2}(?:[.:,]\d{1,3})?)\]"#
+            if let regex = try? NSRegularExpression(pattern: pattern) {
+                let nsRange = NSRange(workingLine.startIndex..<workingLine.endIndex, in: workingLine)
+                workingLine = regex.stringByReplacingMatches(in: workingLine, options: [], range: nsRange, withTemplate: "<$1>")
+            }
+        }
+
+        guard workingLine.contains("<") && workingLine.contains(">") else {
             return (line, [])
         }
 
         var words: [LyricsWordSpan] = []
         var plainBuilder = ""
-        var scanner = line[...]
+        var scanner = workingLine[...]
 
         while let openIdx = scanner.firstIndex(of: "<") {
             let prefixText = String(scanner[..<openIdx])
@@ -289,12 +299,33 @@ enum LRCParser {
             }
         }
 
-        let validWords = words.filter { !$0.text.isEmpty }
+        // Expand any multi-word tagged chunk (e.g. `<00:12.00>in the <00:12.80>dark`) into individual word spans
+        let validChunks = words.filter { !$0.text.isEmpty }
+        var expandedWords: [LyricsWordSpan] = []
+        for (idx, chunk) in validChunks.enumerated() {
+            let nextStart = (idx + 1 < validChunks.count) ? validChunks[idx + 1].startTime : (chunk.startTime + 0.65)
+            let subTokens = chunk.text.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+            if subTokens.count <= 1 {
+                expandedWords.append(LyricsWordSpan(
+                    text: chunk.text,
+                    startTime: chunk.startTime,
+                    endTime: max(chunk.startTime + 0.08, nextStart)
+                ))
+            } else {
+                let subSpans = interpolateWordsByCharacterCount(
+                    text: chunk.text,
+                    startTime: chunk.startTime,
+                    endTime: max(chunk.startTime + 0.15, nextStart)
+                )
+                expandedWords.append(contentsOf: subSpans)
+            }
+        }
+
         let cleaned = plainBuilder
             .components(separatedBy: .whitespaces)
             .filter { !$0.isEmpty }
             .joined(separator: " ")
-        return (cleaned, validWords)
+        return (cleaned, expandedWords)
     }
 
     private static func finalizeWordEndTimes(
@@ -313,6 +344,54 @@ enum LRCParser {
         return result
     }
 
+    private static let fastFunctionWords: Set<String> = [
+        "a", "an", "the", "to", "in", "on", "of", "at", "by", "for", "and", "or",
+        "but", "is", "it", "as", "be", "so", "if", "my", "me", "we", "up", "im", "i'm"
+    ]
+
+    private static func estimateSyllableCount(for word: String) -> Int {
+        let lower = word.lowercased().filter { $0.isLetter }
+        guard !lower.isEmpty else { return 1 }
+        if lower.count <= 3 { return 1 }
+
+        let vowels: Set<Character> = ["a", "e", "i", "o", "u", "y"]
+        var count = 0
+        var prevWasVowel = false
+
+        for ch in lower {
+            let isVowel = vowels.contains(ch)
+            if isVowel && !prevWasVowel {
+                count += 1
+            }
+            prevWasVowel = isVowel
+        }
+
+        // Silent trailing 'e'
+        if lower.hasSuffix("e") && !lower.hasSuffix("le") && count > 1 {
+            count -= 1
+        }
+        return max(1, count)
+    }
+
+    private static func estimateNaturalVocalWindow(for text: String) -> TimeInterval {
+        let tokens = text.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        guard !tokens.isEmpty else { return 2.0 }
+        var totalSyllables = 0
+        var punctuationPause: TimeInterval = 0
+        for token in tokens {
+            totalSyllables += estimateSyllableCount(for: token)
+            if token.hasSuffix(",") || token.hasSuffix(";") || token.hasSuffix("—") {
+                punctuationPause += 0.22
+            } else if token.hasSuffix(".") || token.hasSuffix("!") || token.hasSuffix("?") {
+                punctuationPause += 0.28
+            }
+        }
+        // Average sung syllable is ~0.27s plus a held final note (~0.55s)
+        let estimated = Double(max(2, totalSyllables)) * 0.27 + punctuationPause + 0.58
+        return max(1.35, min(7.2, estimated))
+    }
+
+    /// Phonetic syllable-, function-word-, and punctuation-aware vocal cadence interpolator.
     static func interpolateWordsByCharacterCount(
         text: String,
         startTime: TimeInterval,
@@ -321,21 +400,71 @@ enum LRCParser {
         let tokens = text.split(whereSeparator: { $0.isWhitespace }).map(String.init)
         guard !tokens.isEmpty else { return [] }
 
-        let totalDuration = max(0.25, endTime - startTime)
-        let totalWeight = max(1, tokens.reduce(0) { $0 + max(1, $1.count) })
-        var cursor = startTime
-        var spans: [LyricsWordSpan] = []
+        let availableWindow = max(0.28, endTime - startTime)
+        // Reserve a brief tail breath if the line window is roomy so the final word finishes crisply on the vocal phrase
+        let activeSingSpan = availableWindow > 2.4 ? min(availableWindow * 0.93, availableWindow - 0.14) : availableWindow
+
+        struct WordMetric {
+            let token: String
+            let vocalWeight: Double
+            let pauseAfter: Double
+        }
+
+        var metrics: [WordMetric] = []
+        metrics.reserveCapacity(tokens.count)
 
         for (idx, token) in tokens.enumerated() {
-            let weight = Double(max(1, token.count)) / Double(totalWeight)
-            let wordDur = totalDuration * weight
-            let wordEnd = (idx + 1 == tokens.count) ? endTime : (cursor + wordDur)
+            let cleanedAlpha = token.lowercased().filter { $0.isLetter || $0 == "'" }
+            let syllables = Double(estimateSyllableCount(for: cleanedAlpha))
+            let charFactor = Double(max(1, min(11, cleanedAlpha.count))) * 0.14
+
+            var weight = syllables * 0.72 + charFactor
+            if fastFunctionWords.contains(cleanedAlpha) {
+                weight *= 0.62
+            }
+            // Sustained vowel / melisma hint (e.g., "oooh", "yeahhh", "all", "love", "night")
+            if cleanedAlpha.count >= 4 && (cleanedAlpha.contains("oo") || cleanedAlpha.contains("ea") || cleanedAlpha.contains("ai") || cleanedAlpha.contains("ou") || cleanedAlpha.contains("igh")) {
+                weight *= 1.14
+            }
+            // Phrase-final words in vocals are held longer
+            if idx + 1 == tokens.count {
+                weight *= 1.32
+            } else if token.hasSuffix(",") || token.hasSuffix(";") || token.hasSuffix("—") {
+                weight *= 1.16
+            }
+
+            var pauseWeight = 0.0
+            if idx + 1 < tokens.count {
+                if token.hasSuffix(",") || token.hasSuffix(";") || token.hasSuffix(":") || token.hasSuffix("—") {
+                    pauseWeight = 0.36
+                } else if token.hasSuffix(".") || token.hasSuffix("!") || token.hasSuffix("?") {
+                    pauseWeight = 0.48
+                } else if token.hasSuffix(")") || token.hasSuffix("\"") {
+                    pauseWeight = 0.22
+                }
+            }
+
+            metrics.append(WordMetric(token: token, vocalWeight: max(0.25, weight), pauseAfter: pauseWeight))
+        }
+
+        let totalUnits = max(0.1, metrics.reduce(0.0) { $0 + $1.vocalWeight + $1.pauseAfter })
+        var cursor = startTime
+        var spans: [LyricsWordSpan] = []
+        spans.reserveCapacity(tokens.count)
+
+        for (idx, metric) in metrics.enumerated() {
+            let wordDur = activeSingSpan * (metric.vocalWeight / totalUnits)
+            let pauseDur = activeSingSpan * (metric.pauseAfter / totalUnits)
+            let wordEnd = (idx + 1 == metrics.count)
+                ? (startTime + activeSingSpan)
+                : min(endTime, cursor + wordDur)
+
             spans.append(LyricsWordSpan(
-                text: token,
+                text: metric.token,
                 startTime: cursor,
                 endTime: max(cursor + 0.05, wordEnd)
             ))
-            cursor = wordEnd
+            cursor = min(endTime, wordEnd + pauseDur)
         }
 
         return spans

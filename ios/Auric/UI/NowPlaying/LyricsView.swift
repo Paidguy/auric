@@ -3,6 +3,7 @@ import SwiftUI
 struct LyricsView: View {
     let document: LyricsDocument?
     let currentTime: TimeInterval
+    var isPlaying: Bool = true
     var outputLatency: TimeInterval = 0
     var syncOffset: TimeInterval = 0
     let isLoading: Bool
@@ -11,6 +12,7 @@ struct LyricsView: View {
     var onReloadLyrics: (() -> Void)? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("auric.wordByWordLyricsEnabled") private var wordByWordEnabled: Bool = true
     @State private var userIsScrollingManually = false
     @State private var showSyncControls = false
     @State private var manualScrollResetTask: Task<Void, Never>?
@@ -81,13 +83,14 @@ struct LyricsView: View {
             syncOffset: syncOffset,
             outputLatency: outputLatency
         )
-        let effectiveWordsTime = currentTime - min(0.45, max(0, outputLatency)) + syncOffset + 0.04
+        let effectiveWordsTime = currentTime - min(0.45, max(0, outputLatency)) + syncOffset + 0.045
+        let useWordSync = document.isWordSynced && wordByWordEnabled
 
         return ScrollViewReader { proxy in
             ZStack(alignment: .bottom) {
                 ScrollView(.vertical, showsIndicators: false) {
                     LazyVStack(alignment: .leading, spacing: 22) {
-                        // Top metadata & timing sync bar
+                        // Top metadata, word-sync toggle & timing sync bar
                         lyricsToolbarRow(document: document)
                             .padding(.top, 8)
 
@@ -110,8 +113,9 @@ struct LyricsView: View {
                                 isActive: isActive,
                                 isPast: isPast,
                                 distanceBand: distance,
-                                isWordSyncedDocument: document.isWordSynced,
-                                activeWordTime: (isActive && document.isWordSynced) ? effectiveWordsTime : -1,
+                                isWordSyncedDocument: useWordSync,
+                                isPlaying: isPlaying,
+                                activeWordTime: (isActive && useWordSync) ? effectiveWordsTime : -1,
                                 reduceMotion: reduceMotion,
                                 onTapLine: {
                                     Haptics.selection()
@@ -214,7 +218,7 @@ struct LyricsView: View {
         if !animated || reduceMotion {
             proxy.scrollTo(targetId, anchor: anchor)
         } else {
-            withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
+            withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) {
                 proxy.scrollTo(targetId, anchor: anchor)
             }
         }
@@ -222,17 +226,49 @@ struct LyricsView: View {
 
     @ViewBuilder
     private func lyricsToolbarRow(document: LyricsDocument) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                HStack(spacing: 5) {
-                    Image(systemName: document.isWordSynced ? "waveform.badge.mic" : "clock.badge.checkmark")
-                        .font(.system(size: 10, weight: .bold))
-                    Text(document.isWordSynced ? "Word-Synced · \(document.source.rawValue)" : "Time-Synced · \(document.source.rawValue)")
-                        .font(.system(size: 11, weight: .semibold))
-                }
-                .foregroundStyle(.white.opacity(0.56))
+        let modeBadgeLabel: String = {
+            if !wordByWordEnabled {
+                return "Line Sync · \(document.source.rawValue)"
+            }
+            if document.isEstimatedTiming {
+                return "Word Sync (Cadence) · \(document.source.rawValue)"
+            }
+            return "Word-Synced · \(document.source.rawValue)"
+        }()
 
-                Spacer()
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                HStack(spacing: 5) {
+                    Image(systemName: wordByWordEnabled ? "waveform.badge.mic" : "text.quote")
+                        .font(.system(size: 10, weight: .bold))
+                    Text(modeBadgeLabel)
+                        .font(.system(size: 11, weight: .semibold))
+                        .lineLimit(1)
+                }
+                .foregroundStyle(.white.opacity(0.58))
+
+                Spacer(minLength: 4)
+
+                // Word-by-Word vs Line-by-Line Karaoke Mode Toggle
+                Button {
+                    Haptics.selection()
+                    withAnimation(.snappy(duration: 0.22)) {
+                        wordByWordEnabled.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: wordByWordEnabled ? "character.cursor.ibeam" : "text.alignleft")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text(wordByWordEnabled ? "Word" : "Line")
+                            .font(.system(size: 11, weight: .bold))
+                    }
+                    .foregroundStyle(wordByWordEnabled ? .white : .white.opacity(0.70))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Color.white.opacity(wordByWordEnabled ? 0.22 : 0.11), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(wordByWordEnabled ? "Word-by-Word Sync Enabled" : "Line Sync Enabled")
 
                 if onAdjustSyncOffset != nil {
                     Button {
@@ -366,7 +402,7 @@ struct LyricsView: View {
     }
 }
 
-// MARK: - Equatable Lyric Line Row (Eliminates 30Hz Re-Renders on Inactive Lines)
+// MARK: - Equatable Lyric Line Row (Eliminates Re-Renders on Inactive Lines & Runs 60fps Sweep on Active Line)
 
 private struct SyncedLyricLineRow: View, Equatable {
     let line: LyricsLine
@@ -374,6 +410,7 @@ private struct SyncedLyricLineRow: View, Equatable {
     let isPast: Bool
     let distanceBand: Int
     let isWordSyncedDocument: Bool
+    let isPlaying: Bool
     let activeWordTime: TimeInterval
     let reduceMotion: Bool
     let onTapLine: () -> Void
@@ -384,21 +421,22 @@ private struct SyncedLyricLineRow: View, Equatable {
               lhs.isPast == rhs.isPast,
               lhs.distanceBand == rhs.distanceBand,
               lhs.isWordSyncedDocument == rhs.isWordSyncedDocument,
+              lhs.isPlaying == rhs.isPlaying,
               lhs.reduceMotion == rhs.reduceMotion else {
             return false
         }
-        // Only re-render at 30Hz if this specific line is currently active AND word-synced
+        // Only update the single active word-synced row when playback time progresses
         if lhs.isActive && lhs.isWordSyncedDocument && !lhs.line.words.isEmpty {
-            return abs(lhs.activeWordTime - rhs.activeWordTime) < 0.025
+            return abs(lhs.activeWordTime - rhs.activeWordTime) < 0.015
         }
         return true
     }
 
     private var inactiveOpacity: Double {
         if isPast {
-            return distanceBand == 1 ? 0.36 : 0.24
+            return distanceBand == 1 ? 0.35 : 0.22
         } else {
-            return distanceBand == 1 ? 0.54 : 0.38
+            return distanceBand == 1 ? 0.52 : 0.36
         }
     }
 
@@ -411,7 +449,12 @@ private struct SyncedLyricLineRow: View, Equatable {
             VStack(alignment: horizontalAlignment, spacing: 5) {
                 Group {
                     if isActive && isWordSyncedDocument && !line.words.isEmpty {
-                        wordHighlightedText(line: line, time: activeWordTime)
+                        ActiveWordSyncedLineTextView(
+                            line: line,
+                            anchorWordTime: activeWordTime,
+                            isPlaying: isPlaying,
+                            reduceMotion: reduceMotion
+                        )
                     } else {
                         Text(line.text)
                             .foregroundStyle(isActive ? Color.white : Color.white.opacity(inactiveOpacity))
@@ -419,7 +462,7 @@ private struct SyncedLyricLineRow: View, Equatable {
                 }
                 .font(.system(size: line.isBackgroundVocal ? 20 : 27, weight: .bold))
                 .tracking(-0.3)
-                .lineSpacing(3)
+                .lineSpacing(4)
 
                 if let translation = line.translationText, !translation.isEmpty {
                     Text(translation)
@@ -434,28 +477,113 @@ private struct SyncedLyricLineRow: View, Equatable {
                 }
             }
             .scaleEffect(isActive ? 1.0 : 0.96, anchor: line.isRightAlignedDuet ? .trailing : .leading)
-            .blur(radius: (!reduceMotion && !isActive && distanceBand >= 2) ? 0.8 : 0)
             .multilineTextAlignment(textAlignment)
             .frame(maxWidth: .infinity, alignment: frameAlignment)
             .padding(.vertical, 2)
             .contentShape(Rectangle())
             .animation(
-                reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.84),
+                reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.85),
                 value: isActive
             )
         }
         .buttonStyle(.plain)
     }
+}
 
-    private func wordHighlightedText(line: LyricsLine, time: TimeInterval) -> Text {
+// MARK: - 60fps Sub-Word Progressive Karaoke Line Renderer (Isolated to Single Active Row)
+
+private struct ActiveWordSyncedLineTextView: View {
+    let line: LyricsLine
+    let anchorWordTime: TimeInterval
+    let isPlaying: Bool
+    let reduceMotion: Bool
+
+    @State private var anchorHostDate: Date = Date()
+    @State private var baseWordTime: TimeInterval = 0
+
+    var body: some View {
+        Group {
+            if isPlaying && !reduceMotion {
+                TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !isPlaying)) { context in
+                    let elapsed = max(0, min(0.12, context.date.timeIntervalSince(anchorHostDate)))
+                    let smoothTime = baseWordTime + elapsed
+                    progressiveWordHighlightedText(line: line, time: smoothTime)
+                        .shadow(color: Color.white.opacity(0.22), radius: 8, x: 0, y: 0)
+                }
+            } else {
+                progressiveWordHighlightedText(line: line, time: anchorWordTime)
+            }
+        }
+        .onAppear {
+            baseWordTime = anchorWordTime
+            anchorHostDate = Date()
+        }
+        .onChange(of: anchorWordTime) { _, newValue in
+            baseWordTime = newValue
+            anchorHostDate = Date()
+        }
+    }
+
+    /// Renders progressive character-level / sub-word fill across each word in the active line.
+    private func progressiveWordHighlightedText(line: LyricsLine, time: TimeInterval) -> Text {
         var combined = Text("")
+        let wordCount = line.words.count
+
         for (idx, word) in line.words.enumerated() {
-            let isSung = time >= word.startTime
-            let isCurrentWord = time >= word.startTime && time <= word.endTime + 0.08
-            let opacity: Double = isCurrentWord ? 1.0 : (isSung ? 0.92 : 0.42)
-            let piece = Text(word.text + (idx + 1 < line.words.count ? " " : ""))
-                .foregroundStyle(Color.white.opacity(opacity))
-            combined = combined + piece
+            let suffix = (idx + 1 < wordCount) ? " " : ""
+            let span = max(0.05, word.endTime - word.startTime)
+
+            if time <= word.startTime {
+                // Unsung word ahead of the current vocal position
+                let preGlow = time >= word.startTime - 0.07 ? 0.50 : 0.36
+                combined = combined + Text(word.text + suffix)
+                    .foregroundStyle(Color.white.opacity(preGlow))
+            } else if time >= word.endTime {
+                // Already sung word
+                let postGlow = time <= word.endTime + 0.14 ? 0.99 : 0.92
+                combined = combined + Text(word.text + suffix)
+                    .foregroundStyle(Color.white.opacity(postGlow))
+            } else {
+                // Currently sung word: progressive character-by-character luminance sweep
+                let rawProgress = min(1.0, max(0.0, (time - word.startTime) / span))
+                // Smooth ease-out curve so the vocal attack pops immediately
+                let progress = 1.0 - pow(1.0 - rawProgress, 1.45)
+                let chars = Array(word.text)
+                let count = chars.count
+
+                if count <= 1 {
+                    let opacity = 0.55 + 0.45 * progress
+                    combined = combined + Text(word.text + suffix)
+                        .foregroundStyle(Color.white.opacity(opacity))
+                } else {
+                    let exactCharPos = progress * Double(count)
+                    let fullLitCount = min(count, max(0, Int(floor(exactCharPos))))
+                    let partialFraction = exactCharPos - Double(fullLitCount)
+
+                    if fullLitCount > 0 {
+                        let litPart = String(chars[0 ..< fullLitCount])
+                        combined = combined + Text(litPart)
+                            .foregroundStyle(Color.white)
+                    }
+                    if fullLitCount < count {
+                        let currentGlyph = String(chars[fullLitCount])
+                        let glyphOpacity = 0.46 + 0.54 * partialFraction
+                        combined = combined + Text(currentGlyph)
+                            .foregroundStyle(Color.white.opacity(glyphOpacity))
+
+                        if fullLitCount + 1 < count {
+                            let remainingPart = String(chars[(fullLitCount + 1) ..< count])
+                            combined = combined + Text(remainingPart)
+                                .foregroundStyle(Color.white.opacity(0.42))
+                        }
+                    }
+                    if !suffix.isEmpty {
+                        let spaceOpacity = progress > 0.85 ? 0.92 : 0.42
+                        combined = combined + Text(suffix)
+                            .foregroundStyle(Color.white.opacity(spaceOpacity))
+                    }
+                }
+            }
         }
         return combined
     }

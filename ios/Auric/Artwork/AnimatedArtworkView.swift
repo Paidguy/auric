@@ -151,8 +151,16 @@ struct AppleMusicImmersiveHeroArtworkView: View {
     @State private var loadedImage: UIImage?
     @State private var discoveredAsset: AnimatedArtworkAsset?
 
+    private var displayImage: UIImage? {
+        if let loadedImage {
+            return loadedImage
+        }
+        return ArtworkCache.shared.cachedImage(forKey: artworkKey, fullResolution: true)
+            ?? ArtworkCache.shared.cachedImage(forKey: artworkKey, fullResolution: false)
+    }
+
     private var isTallArtwork: Bool {
-        guard let img = loadedImage, img.size.width > 0 else { return false }
+        guard let img = displayImage, img.size.width > 0 else { return false }
         return (img.size.height / img.size.width) >= 1.14
     }
 
@@ -162,7 +170,7 @@ struct AppleMusicImmersiveHeroArtworkView: View {
         let topExtension = isTallArtwork ? 0 : max(0, min(64, safeH - safeW))
 
         ZStack(alignment: .top) {
-            if let image = loadedImage {
+            if let image = displayImage {
                 // 1. Progressive optical depth-of-field blur continuation layer extending into metadata zone
                 Image(uiImage: image)
                     .resizable()

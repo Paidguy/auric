@@ -1216,8 +1216,6 @@ struct NowPlayingView: View {
             }
             .padding(.horizontal, 18)
         }
-        .contentShape(Rectangle())
-        .simultaneousGesture(verticalDismissGesture)
     }
 
     // MARK: - Empty State
@@ -1290,7 +1288,7 @@ struct NowPlayingView: View {
     }
 }
 
-// MARK: - Isolated 30Hz Leaf Views (Eliminate Full-View Re-Evaluations During Playback)
+// MARK: - Isolated Leaf Views (Eliminate Full-View Re-Evaluations During Playback)
 
 private struct NowPlayingReactiveBackdrop: View {
     let palette: ArtworkPalette
@@ -1301,8 +1299,7 @@ private struct NowPlayingReactiveBackdrop: View {
         DynamicArtworkBackdropView(
             palette: palette,
             artworkKey: artworkKey,
-            isPlaying: engine.isPlaying,
-            audioLevel: engine.currentAudioLevel
+            isPlaying: engine.isPlaying
         )
     }
 }
@@ -1319,6 +1316,7 @@ private struct NowPlayingSyncedLyricsContainer: View {
         LyricsView(
             document: document,
             currentTime: engine.currentTime,
+            isPlaying: engine.isPlaying,
             outputLatency: engine.outputLatency,
             syncOffset: syncOffset,
             isLoading: isLoading,
