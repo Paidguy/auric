@@ -24,12 +24,15 @@ struct PlaylistWithTracks: Identifiable, Hashable, Sendable {
     }
 
     var artworkKeys: [String] {
+        if let customKey = playlist.customArtworkKey, !customKey.isEmpty {
+            return [customKey]
+        }
+        return trackMosaicArtworkKeys
+    }
+
+    var trackMosaicArtworkKeys: [String] {
         var seen = Set<String>()
         var result: [String] = []
-        if let customKey = playlist.customArtworkKey, !customKey.isEmpty {
-            seen.insert(customKey)
-            result.append(customKey)
-        }
         for t in tracks {
             if let key = t.artworkKey, !key.isEmpty, !seen.contains(key) {
                 seen.insert(key)
@@ -560,17 +563,24 @@ final class AppDatabase: Sendable {
     }
 
     @discardableResult
-    func createSmartPlaylist(name: String, details: String?, rules: SmartPlaylistRules) throws -> PlaylistRecord {
+    func createSmartPlaylist(
+        name: String,
+        details: String?,
+        customArtworkKey: String? = nil,
+        rules: SmartPlaylistRules
+    ) throws -> PlaylistRecord {
         try dbWriter.write { db in
             let now = Date()
             let nextSortOrder = (try Int.fetchOne(db, sql: "SELECT COALESCE(MAX(sortOrder), -1) + 1 FROM playlists")) ?? 0
+            let trimmedDetails = details?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let resolvedDetails = (trimmedDetails?.isEmpty == false) ? trimmedDetails : rules.summaryDescription
             var pl = PlaylistRecord(
                 id: nil,
                 name: name.trimmingCharacters(in: .whitespacesAndNewlines),
-                details: details ?? rules.summaryDescription,
+                details: resolvedDetails,
                 isSmart: true,
                 smartRulesJSON: rules.encodeToJSON(),
-                customArtworkKey: nil,
+                customArtworkKey: customArtworkKey,
                 sortOrder: nextSortOrder,
                 createdAt: now,
                 updatedAt: now
@@ -591,11 +601,19 @@ final class AppDatabase: Sendable {
         }
     }
 
-    func updateSmartPlaylist(id: Int64, name: String, details: String?, rules: SmartPlaylistRules) throws {
+    func updateSmartPlaylist(
+        id: Int64,
+        name: String,
+        details: String?,
+        customArtworkKey: String? = nil,
+        rules: SmartPlaylistRules
+    ) throws {
         try dbWriter.write { db in
+            let trimmedDetails = details?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let resolvedDetails = (trimmedDetails?.isEmpty == false) ? trimmedDetails : rules.summaryDescription
             try db.execute(
-                sql: "UPDATE playlists SET name = ?, details = ?, smartRulesJSON = ?, updatedAt = ? WHERE id = ?",
-                arguments: [name, details ?? rules.summaryDescription, rules.encodeToJSON(), Date(), id]
+                sql: "UPDATE playlists SET name = ?, details = ?, customArtworkKey = ?, smartRulesJSON = ?, updatedAt = ? WHERE id = ?",
+                arguments: [name, resolvedDetails, customArtworkKey, rules.encodeToJSON(), Date(), id]
             )
         }
     }
@@ -665,6 +683,14 @@ final class AppDatabase: Sendable {
 
     func replacePlaylistTracks(playlistId: Int64, orderedTrackIds: [Int64]) throws {
         try dbWriter.write { db in
+            let existingItems = try PlaylistItemRecord
+                .filter(Column("playlistId") == playlistId)
+                .fetchAll(db)
+            var existingAddedAt: [Int64: Date] = [:]
+            for item in existingItems where existingAddedAt[item.trackId] == nil {
+                existingAddedAt[item.trackId] = item.addedAt
+            }
+
             try db.execute(sql: "DELETE FROM playlist_items WHERE playlistId = ?", arguments: [playlistId])
             let now = Date()
             for (idx, tid) in orderedTrackIds.enumerated() {
@@ -673,7 +699,7 @@ final class AppDatabase: Sendable {
                     playlistId: playlistId,
                     trackId: tid,
                     position: idx,
-                    addedAt: now
+                    addedAt: existingAddedAt[tid] ?? now
                 )
                 try item.insert(db)
             }

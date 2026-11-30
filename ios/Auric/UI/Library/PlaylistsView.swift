@@ -9,14 +9,14 @@ struct PlaylistsListView: View {
     @State private var newName = ""
     @State private var newDetails = ""
     @State private var newArtworkKey: String?
-    @State private var selectedPhotoItem: PhotosPickerItem?
     @State private var playlistPendingDeletion: PlaylistWithTracks?
     @State private var playlistBeingEdited: PlaylistWithTracks?
+    @State private var smartPlaylistBeingEdited: PlaylistWithTracks?
     @State private var editedName = ""
     @State private var editedDetails = ""
     @State private var editedArtworkKey: String?
-    @State private var editPhotoItem: PhotosPickerItem?
     @State private var filterText = ""
+    @State private var isReorderingPlaylists = false
 
     private var sortOrder: PlaylistListSortOrder {
         appState.defaultPlaylistListSortOrder
@@ -24,6 +24,10 @@ struct PlaylistsListView: View {
 
     private var sortAscending: Bool {
         appState.defaultPlaylistListSortAscending
+    }
+
+    private var isSearchActive: Bool {
+        !filterText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private var displayedPlaylists: [PlaylistWithTracks] {
@@ -59,13 +63,15 @@ struct PlaylistsListView: View {
                         ? (a.playlist.updatedAt < b.playlist.updatedAt)
                         : (a.playlist.updatedAt > b.playlist.updatedAt)
                 }
+            case .trackCount:
+                if a.tracks.count != b.tracks.count {
+                    return sortAscending
+                        ? (a.tracks.count < b.tracks.count)
+                        : (a.tracks.count > b.tracks.count)
+                }
             }
             return a.playlist.name.localizedCaseInsensitiveCompare(b.playlist.name) == .orderedAscending
         }
-    }
-
-    private var canManuallyReorderPlaylists: Bool {
-        sortOrder == .customOrder && sortAscending && filterText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var body: some View {
@@ -103,14 +109,22 @@ struct PlaylistsListView: View {
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.secondary)
                         Spacer()
-                        Text("\(sortOrder.rawValue) · \(sortOrder.directionLabel(ascending: sortAscending))")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.secondary)
+                        Menu {
+                            playlistListSortMenuContent
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "arrow.up.arrow.down")
+                                    .font(.system(size: 10, weight: .bold))
+                                Text("\(sortOrder.rawValue) · \(sortOrder.directionLabel(ascending: sortAscending))")
+                                    .font(.caption.weight(.semibold))
+                            }
+                            .foregroundStyle(AuricTheme.appleMusicRed)
+                        }
                     }
                     .listRowSeparator(.hidden)
                 }
 
-                if canManuallyReorderPlaylists {
+                if !isSearchActive {
                     ForEach(displayedPlaylists) { pl in
                         playlistRow(pl)
                     }
@@ -122,6 +136,8 @@ struct PlaylistsListView: View {
                         }
                         let dest = min(ids.count, max(0, destination - source.filter { $0 < destination }.count))
                         ids.insert(contentsOf: moving, at: dest)
+                        appState.defaultPlaylistListSortOrder = .customOrder
+                        appState.defaultPlaylistListSortAscending = true
                         appState.reorderPlaylists(orderedPlaylistIds: ids)
                     }
                 } else {
@@ -132,6 +148,7 @@ struct PlaylistsListView: View {
             }
         }
         .listStyle(.plain)
+        .environment(\.editMode, .constant(isReorderingPlaylists ? .active : .inactive))
         .navigationTitle("Playlists")
         .searchable(text: $filterText, prompt: "Find in Playlists")
         .confirmationDialog(
@@ -157,57 +174,25 @@ struct PlaylistsListView: View {
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if !appState.playlists.isEmpty {
-                    if canManuallyReorderPlaylists && appState.playlists.count > 1 {
-                        EditButton()
+                    if appState.playlists.count > 1 && !isSearchActive {
+                        Button(isReorderingPlaylists ? "Done" : "Reorder") {
+                            Haptics.selection()
+                            withAnimation(.snappy(duration: 0.22)) {
+                                if !isReorderingPlaylists && (sortOrder != .customOrder || !sortAscending) {
+                                    let currentIds = displayedPlaylists.map(\.id)
+                                    appState.reorderPlaylists(orderedPlaylistIds: currentIds)
+                                    appState.defaultPlaylistListSortOrder = .customOrder
+                                    appState.defaultPlaylistListSortAscending = true
+                                }
+                                isReorderingPlaylists.toggle()
+                            }
+                        }
+                        .font(.subheadline.weight(isReorderingPlaylists ? .semibold : .medium))
+                        .foregroundStyle(AuricTheme.appleMusicRed)
                     }
 
                     Menu {
-                        Section("Sort Playlists By") {
-                            ForEach(PlaylistListSortOrder.allCases) { order in
-                                Button {
-                                    Haptics.selection()
-                                    if appState.defaultPlaylistListSortOrder == order {
-                                        appState.defaultPlaylistListSortAscending.toggle()
-                                    } else {
-                                        appState.defaultPlaylistListSortOrder = order
-                                        appState.defaultPlaylistListSortAscending = order.defaultAscending
-                                    }
-                                } label: {
-                                    HStack {
-                                        Text(order.rawValue)
-                                        if appState.defaultPlaylistListSortOrder == order {
-                                            Image(systemName: appState.defaultPlaylistListSortAscending ? "chevron.up" : "chevron.down")
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        Section("Order") {
-                            Button {
-                                Haptics.selection()
-                                appState.defaultPlaylistListSortAscending = true
-                            } label: {
-                                HStack {
-                                    Text(sortOrder.directionLabel(ascending: true))
-                                    if sortAscending {
-                                        Image(systemName: "checkmark")
-                                    }
-                                }
-                            }
-
-                            Button {
-                                Haptics.selection()
-                                appState.defaultPlaylistListSortAscending = false
-                            } label: {
-                                HStack {
-                                    Text(sortOrder.directionLabel(ascending: false))
-                                    if !sortAscending {
-                                        Image(systemName: "checkmark")
-                                    }
-                                }
-                            }
-                        }
+                        playlistListSortMenuContent
                     } label: {
                         Image(systemName: "arrow.up.arrow.down")
                             .fontWeight(.semibold)
@@ -249,33 +234,19 @@ struct PlaylistsListView: View {
         .sheet(isPresented: $showCreateSheet) {
             NavigationStack {
                 Form {
-                    Section {
-                        HStack(spacing: 14) {
-                            PlaylistMosaicCoverView(
-                                artworkKeys: newArtworkKey.map { [$0] } ?? [],
-                                cornerRadius: 12,
-                                isSmartPlaylist: false
-                            )
-                            .frame(width: 68, height: 68)
+                    Section("Cover Art") {
+                        PlaylistCoverEditorSection(
+                            customArtworkKey: $newArtworkKey,
+                            fallbackMosaicKeys: [],
+                            playlistTitle: newName,
+                            isSmartPlaylist: false
+                        )
+                    }
 
-                            VStack(alignment: .leading, spacing: 6) {
-                                PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
-                                    Label("Choose Cover Image...", systemImage: "photo.on.rectangle")
-                                        .font(.subheadline.weight(.medium))
-                                }
-
-                                if newArtworkKey != nil {
-                                    Button("Remove Image", role: .destructive) {
-                                        newArtworkKey = nil
-                                    }
-                                    .font(.caption)
-                                }
-                            }
-                        }
-                        .padding(.vertical, 4)
-
+                    Section("Playlist Info") {
                         TextField("Playlist Title", text: $newName)
-                        TextField("Description (optional)", text: $newDetails)
+                        TextField("Description (optional)", text: $newDetails, axis: .vertical)
+                            .lineLimit(1 ... 4)
                     }
                 }
                 .navigationTitle("New Playlist")
@@ -290,7 +261,7 @@ struct PlaylistsListView: View {
                             guard !trimmed.isEmpty else { return }
                             _ = appState.createPlaylist(
                                 name: trimmed,
-                                details: newDetails.isEmpty ? nil : newDetails,
+                                details: newDetails.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : newDetails,
                                 customArtworkKey: newArtworkKey
                             )
                             showCreateSheet = false
@@ -299,52 +270,26 @@ struct PlaylistsListView: View {
                         .disabled(newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 }
-                .onChange(of: selectedPhotoItem) { _, newItem in
-                    guard let newItem else { return }
-                    Task {
-                        if let data = try? await newItem.loadTransferable(type: Data.self),
-                           let key = await ArtworkCache.shared.storeArtworkData(data) {
-                            await MainActor.run {
-                                newArtworkKey = key
-                                Haptics.success()
-                            }
-                        }
-                    }
-                }
             }
-            .presentationDetents([.medium])
+            .presentationDetents([.medium, .large])
             .auricSheetPresentation()
         }
         .sheet(item: $playlistBeingEdited) { pl in
             NavigationStack {
                 Form {
-                    Section("Cover & Title") {
-                        HStack(spacing: 14) {
-                            PlaylistMosaicCoverView(
-                                artworkKeys: editedArtworkKey.map { [$0] } ?? pl.artworkKeys,
-                                cornerRadius: 12,
-                                isSmartPlaylist: false
-                            )
-                            .frame(width: 72, height: 72)
+                    Section("Cover Art") {
+                        PlaylistCoverEditorSection(
+                            customArtworkKey: $editedArtworkKey,
+                            fallbackMosaicKeys: pl.trackMosaicArtworkKeys,
+                            playlistTitle: editedName,
+                            isSmartPlaylist: pl.playlist.isSmart
+                        )
+                    }
 
-                            VStack(alignment: .leading, spacing: 6) {
-                                PhotosPicker(selection: $editPhotoItem, matching: .images) {
-                                    Label("Choose Cover Image...", systemImage: "photo.on.rectangle")
-                                        .font(.subheadline.weight(.medium))
-                                }
-
-                                if editedArtworkKey != nil {
-                                    Button("Use Automatic Mosaic Cover", role: .destructive) {
-                                        editedArtworkKey = nil
-                                    }
-                                    .font(.caption)
-                                }
-                            }
-                        }
-                        .padding(.vertical, 4)
-
+                    Section("Playlist Info") {
                         TextField("Playlist Title", text: $editedName)
-                        TextField("Description (optional)", text: $editedDetails)
+                        TextField("Description (optional)", text: $editedDetails, axis: .vertical)
+                            .lineLimit(1 ... 4)
                     }
                 }
                 .navigationTitle("Edit Playlist")
@@ -357,33 +302,35 @@ struct PlaylistsListView: View {
                         Button("Save") {
                             let trimmed = editedName.trimmingCharacters(in: .whitespacesAndNewlines)
                             guard !trimmed.isEmpty else { return }
-                            appState.updatePlaylist(
-                                id: pl.id,
-                                name: trimmed,
-                                details: editedDetails.isEmpty ? nil : editedDetails,
-                                customArtworkKey: editedArtworkKey
-                            )
+                            let cleanedDetails = editedDetails.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if pl.playlist.isSmart, let rules = pl.smartRules {
+                                appState.updateSmartPlaylist(
+                                    id: pl.id,
+                                    name: trimmed,
+                                    details: cleanedDetails.isEmpty ? nil : cleanedDetails,
+                                    customArtworkKey: editedArtworkKey,
+                                    rules: rules
+                                )
+                            } else {
+                                appState.updatePlaylist(
+                                    id: pl.id,
+                                    name: trimmed,
+                                    details: cleanedDetails.isEmpty ? nil : cleanedDetails,
+                                    customArtworkKey: editedArtworkKey
+                                )
+                            }
                             playlistBeingEdited = nil
                         }
                         .fontWeight(.semibold)
                         .disabled(editedName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 }
-                .onChange(of: editPhotoItem) { _, newItem in
-                    guard let newItem else { return }
-                    Task {
-                        if let data = try? await newItem.loadTransferable(type: Data.self),
-                           let key = await ArtworkCache.shared.storeArtworkData(data) {
-                            await MainActor.run {
-                                editedArtworkKey = key
-                                Haptics.success()
-                            }
-                        }
-                    }
-                }
             }
-            .presentationDetents([.medium])
+            .presentationDetents([.medium, .large])
             .auricSheetPresentation()
+        }
+        .sheet(item: $smartPlaylistBeingEdited) { pl in
+            SmartPlaylistEditorSheet(appState: appState, existingPlaylist: pl)
         }
         .sheet(isPresented: $showCreateSmartSheet) {
             SmartPlaylistEditorSheet(appState: appState, existingPlaylist: nil)
@@ -393,6 +340,63 @@ struct PlaylistsListView: View {
                 appState.importM3UPlaylist(from: url)
             }
         }
+    }
+
+    @ViewBuilder
+    private var playlistListSortMenuContent: some View {
+        Section("Sort Playlists By") {
+            ForEach(PlaylistListSortOrder.allCases) { order in
+                Button {
+                    Haptics.selection()
+                    if appState.defaultPlaylistListSortOrder == order {
+                        appState.defaultPlaylistListSortAscending.toggle()
+                    } else {
+                        appState.defaultPlaylistListSortOrder = order
+                        appState.defaultPlaylistListSortAscending = order.defaultAscending
+                    }
+                } label: {
+                    HStack {
+                        Text(order.rawValue)
+                        if appState.defaultPlaylistListSortOrder == order {
+                            Image(systemName: appState.defaultPlaylistListSortAscending ? "chevron.up" : "chevron.down")
+                        }
+                    }
+                }
+            }
+        }
+
+        Section("Order") {
+            Button {
+                Haptics.selection()
+                appState.defaultPlaylistListSortAscending = true
+            } label: {
+                HStack {
+                    Text(sortOrder.directionLabel(ascending: true))
+                    if sortAscending {
+                        Image(systemName: "checkmark")
+                    }
+                }
+            }
+
+            Button {
+                Haptics.selection()
+                appState.defaultPlaylistListSortAscending = false
+            } label: {
+                HStack {
+                    Text(sortOrder.directionLabel(ascending: false))
+                    if !sortAscending {
+                        Image(systemName: "checkmark")
+                    }
+                }
+            }
+        }
+    }
+
+    private func beginEditingPlaylist(_ pl: PlaylistWithTracks) {
+        editedName = pl.playlist.name
+        editedDetails = pl.playlist.details ?? ""
+        editedArtworkKey = pl.playlist.customArtworkKey
+        playlistBeingEdited = pl
     }
 
     private func playlistRow(_ pl: PlaylistWithTracks) -> some View {
@@ -447,16 +451,30 @@ struct PlaylistsListView: View {
                 Divider()
             }
 
-            if !pl.playlist.isSmart {
+            Button {
+                beginEditingPlaylist(pl)
+            } label: {
+                Label("Rename & Crop Cover...", systemImage: "crop")
+            }
+
+            if pl.playlist.isSmart {
                 Button {
-                    editedName = pl.playlist.name
-                    editedDetails = pl.playlist.details ?? ""
-                    editedArtworkKey = pl.playlist.customArtworkKey
-                    playlistBeingEdited = pl
+                    smartPlaylistBeingEdited = pl
                 } label: {
-                    Label("Rename & Edit Cover...", systemImage: "pencil")
+                    Label("Edit Smart Rules...", systemImage: "sparkles")
                 }
             }
+
+            Button {
+                _ = appState.duplicatePlaylist(id: pl.id)
+            } label: {
+                Label(
+                    pl.playlist.isSmart ? "Save Snapshot as Standard Playlist" : "Duplicate Playlist",
+                    systemImage: "plus.square.on.square"
+                )
+            }
+
+            Divider()
 
             Button(role: .destructive) {
                 playlistPendingDeletion = pl
@@ -471,17 +489,12 @@ struct PlaylistsListView: View {
                 Label("Delete", systemImage: "trash")
             }
 
-            if !pl.playlist.isSmart {
-                Button {
-                    editedName = pl.playlist.name
-                    editedDetails = pl.playlist.details ?? ""
-                    editedArtworkKey = pl.playlist.customArtworkKey
-                    playlistBeingEdited = pl
-                } label: {
-                    Label("Edit", systemImage: "pencil")
-                }
-                .tint(.indigo)
+            Button {
+                beginEditingPlaylist(pl)
+            } label: {
+                Label("Edit", systemImage: "pencil")
             }
+            .tint(.indigo)
         }
     }
 }
@@ -492,27 +505,55 @@ struct SmartPlaylistEditorSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var name: String
+    @State private var details: String
+    @State private var customArtworkKey: String?
     @State private var rules: SmartPlaylistRules
 
     init(appState: AppState, existingPlaylist: PlaylistWithTracks?) {
         self.appState = appState
         self.existingPlaylist = existingPlaylist
         _name = State(initialValue: existingPlaylist?.playlist.name ?? "Favorites Mix")
+        _details = State(initialValue: existingPlaylist?.playlist.details ?? "")
+        _customArtworkKey = State(initialValue: existingPlaylist?.playlist.customArtworkKey)
         _rules = State(initialValue: existingPlaylist?.smartRules ?? SmartPlaylistRules(favoritesOnly: true))
     }
 
-    private var previewCount: Int {
-        SmartPlaylistEvaluator.evaluate(rules: rules, against: appState.tracks).count
+    private var previewTracks: [EffectiveTrack] {
+        SmartPlaylistEvaluator.evaluate(rules: rules, against: appState.tracks)
+    }
+
+    private var previewMosaicKeys: [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        for t in previewTracks {
+            if let key = t.artworkKey, !key.isEmpty, !seen.contains(key) {
+                seen.insert(key)
+                result.append(key)
+                if result.count == 4 { break }
+            }
+        }
+        return result
     }
 
     var body: some View {
         NavigationStack {
             Form {
-                Section("Playlist Name") {
-                    TextField("Name", text: $name)
+                Section("Cover Art") {
+                    PlaylistCoverEditorSection(
+                        customArtworkKey: $customArtworkKey,
+                        fallbackMosaicKeys: previewMosaicKeys,
+                        playlistTitle: name,
+                        isSmartPlaylist: true
+                    )
                 }
 
-                Section("Rules") {
+                Section("Playlist Info") {
+                    TextField("Name", text: $name)
+                    TextField("Description (optional)", text: $details, axis: .vertical)
+                        .lineLimit(1 ... 3)
+                }
+
+                Section("Smart Rules") {
                     Toggle("Favorites Only", isOn: $rules.favoritesOnly)
                     Toggle("Lossless Only", isOn: $rules.losslessOnly)
                     Toggle("Hi-Res Lossless Only", isOn: $rules.hiResOnly)
@@ -538,12 +579,12 @@ struct SmartPlaylistEditorSheet: View {
                 }
 
                 Section {
-                    Text("\(previewCount) matching songs")
+                    Text("\(previewTracks.count) matching songs")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
             }
-            .navigationTitle(existingPlaylist == nil ? "New Smart Playlist" : "Edit Rules")
+            .navigationTitle(existingPlaylist == nil ? "New Smart Playlist" : "Edit Smart Playlist")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -553,10 +594,22 @@ struct SmartPlaylistEditorSheet: View {
                     Button("Save") {
                         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !trimmed.isEmpty else { return }
+                        let cleanedDetails = details.trimmingCharacters(in: .whitespacesAndNewlines)
                         if let existing = existingPlaylist {
-                            appState.updateSmartPlaylist(id: existing.id, name: trimmed, rules: rules)
+                            appState.updateSmartPlaylist(
+                                id: existing.id,
+                                name: trimmed,
+                                details: cleanedDetails.isEmpty ? nil : cleanedDetails,
+                                customArtworkKey: customArtworkKey,
+                                rules: rules
+                            )
                         } else {
-                            appState.createSmartPlaylist(name: trimmed, rules: rules)
+                            appState.createSmartPlaylist(
+                                name: trimmed,
+                                details: cleanedDetails.isEmpty ? nil : cleanedDetails,
+                                customArtworkKey: customArtworkKey,
+                                rules: rules
+                            )
                         }
                         dismiss()
                     }
@@ -581,8 +634,8 @@ struct PlaylistDetailView: View {
     @State private var editedName = ""
     @State private var editedDetails = ""
     @State private var editedArtworkKey: String?
-    @State private var selectedPhotoItem: PhotosPickerItem?
     @State private var filterText = ""
+    @State private var isReorderingTracks = false
 
     private var currentPlaylist: PlaylistWithTracks? {
         appState.playlists.first(where: { $0.id == playlistId })
@@ -600,8 +653,8 @@ struct PlaylistDetailView: View {
         )
     }
 
-    private var isManualCustomOrderActive: Bool {
-        sortPref.order == .customOrder && sortPref.ascending && filterText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    private var isSearchActive: Bool {
+        !filterText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private func sortedAndFilteredTracks(for pl: PlaylistWithTracks) -> [EffectiveTrack] {
@@ -620,10 +673,17 @@ struct PlaylistDetailView: View {
             return ascending ? base : Array(base.reversed())
         }
 
+        var originalIndexById: [Int64: Int] = [:]
+        for (idx, t) in pl.tracks.enumerated() where originalIndexById[t.id] == nil {
+            originalIndexById[t.id] = idx
+        }
+
         return base.sorted { a, b in
             switch order {
             case .customOrder:
-                return true
+                let idxA = originalIndexById[a.id] ?? 0
+                let idxB = originalIndexById[b.id] ?? 0
+                return ascending ? (idxA < idxB) : (idxA > idxB)
             case .title:
                 let cmp = Formatters.canonicalSortName(a.title)
                     .localizedCaseInsensitiveCompare(Formatters.canonicalSortName(b.title))
@@ -642,6 +702,11 @@ struct PlaylistDetailView: View {
                 if cmp != .orderedSame {
                     return ascending ? (cmp == .orderedAscending) : (cmp == .orderedDescending)
                 }
+                let discA = a.discNumber ?? 1
+                let discB = b.discNumber ?? 1
+                if discA != discB {
+                    return ascending ? (discA < discB) : (discA > discB)
+                }
                 let trkA = a.trackNumber ?? Int.max
                 let trkB = b.trackNumber ?? Int.max
                 if trkA != trkB {
@@ -657,11 +722,32 @@ struct PlaylistDetailView: View {
                 if dA != dB {
                     return ascending ? (dA < dB) : (dA > dB)
                 }
+                if a.raw.dateAdded != b.raw.dateAdded {
+                    return ascending ? (a.raw.dateAdded < b.raw.dateAdded) : (a.raw.dateAdded > b.raw.dateAdded)
+                }
+                let idxA = originalIndexById[a.id] ?? 0
+                let idxB = originalIndexById[b.id] ?? 0
+                if idxA != idxB {
+                    return ascending ? (idxA < idxB) : (idxA > idxB)
+                }
             case .trackNumber:
                 switch (a.trackNumber, b.trackNumber) {
                 case let (tA?, tB?):
                     if tA != tB {
                         return ascending ? (tA < tB) : (tA > tB)
+                    }
+                case (_?, nil):
+                    return true
+                case (nil, _?):
+                    return false
+                case (nil, nil):
+                    break
+                }
+            case .year:
+                switch (a.year, b.year) {
+                case let (yA?, yB?):
+                    if yA != yB {
+                        return ascending ? (yA < yB) : (yA > yB)
                     }
                 case (_?, nil):
                     return true
@@ -676,6 +762,14 @@ struct PlaylistDetailView: View {
         }
     }
 
+    private func openCoverAndHeaderEditor(for pl: PlaylistWithTracks) {
+        Haptics.lightImpact()
+        editedName = pl.playlist.name
+        editedDetails = pl.playlist.details ?? ""
+        editedArtworkKey = pl.playlist.customArtworkKey
+        showEditHeaderSheet = true
+    }
+
     var body: some View {
         List {
             if let pl = currentPlaylist {
@@ -684,22 +778,27 @@ struct PlaylistDetailView: View {
                 Section {
                     VStack(spacing: 18) {
                         Button {
-                            guard !pl.playlist.isSmart else { return }
-                            Haptics.lightImpact()
-                            editedName = pl.playlist.name
-                            editedDetails = pl.playlist.details ?? ""
-                            editedArtworkKey = pl.playlist.customArtworkKey
-                            showEditHeaderSheet = true
+                            openCoverAndHeaderEditor(for: pl)
                         } label: {
-                            PlaylistMosaicCoverView(
-                                artworkKeys: pl.artworkKeys,
-                                cornerRadius: 14,
-                                isSmartPlaylist: pl.playlist.isSmart
-                            )
-                            .frame(width: 244, height: 244)
-                            .shadow(color: .black.opacity(0.28), radius: 22, x: 0, y: 12)
+                            ZStack(alignment: .bottomTrailing) {
+                                PlaylistMosaicCoverView(
+                                    artworkKeys: pl.artworkKeys,
+                                    cornerRadius: 14,
+                                    isSmartPlaylist: pl.playlist.isSmart
+                                )
+                                .frame(width: 244, height: 244)
+                                .shadow(color: .black.opacity(0.28), radius: 22, x: 0, y: 12)
+
+                                Image(systemName: "crop")
+                                    .font(.system(size: 12, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .padding(8)
+                                    .background(.ultraThinMaterial, in: Circle())
+                                    .padding(10)
+                            }
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel("Edit playlist cover and title")
 
                         VStack(spacing: 6) {
                             Text(pl.playlist.name)
@@ -758,7 +857,7 @@ struct PlaylistDetailView: View {
                         }
 
                         if !pl.tracks.isEmpty {
-                            HStack {
+                            HStack(spacing: 10) {
                                 playlistSortMenu(for: pl, displayedTracks: displayedTracks)
 
                                 Spacer()
@@ -794,7 +893,7 @@ struct PlaylistDetailView: View {
                         ForEach(displayedTracks) { track in
                             TrackRowView(track: track, appState: appState, queueContext: displayedTracks)
                         }
-                    } else if isManualCustomOrderActive {
+                    } else if !isSearchActive {
                         ForEach(displayedTracks) { track in
                             TrackRowView(
                                 track: track,
@@ -804,9 +903,16 @@ struct PlaylistDetailView: View {
                                     appState.removeTrack(track.id, fromPlaylist: pl.id)
                                 }
                             )
+                            .swipeActions(edge: .trailing) {
+                                Button(role: .destructive) {
+                                    appState.removeTrack(track.id, fromPlaylist: pl.id)
+                                } label: {
+                                    Label("Remove", systemImage: "minus.circle")
+                                }
+                            }
                         }
                         .onMove { source, destination in
-                            var ids = pl.tracks.map { $0.id }
+                            var ids = displayedTracks.map(\.id)
                             let moving = source.map { ids[$0] }
                             for i in source.sorted(by: >) {
                                 ids.remove(at: i)
@@ -814,6 +920,7 @@ struct PlaylistDetailView: View {
                             let dest = min(ids.count, max(0, destination - source.filter { $0 < destination }.count))
                             ids.insert(contentsOf: moving, at: dest)
                             Haptics.selection()
+                            updateSortPreference(order: .customOrder, ascending: true)
                             appState.replacePlaylistTracks(
                                 playlistId: pl.id,
                                 orderedTrackIds: ids,
@@ -821,11 +928,12 @@ struct PlaylistDetailView: View {
                             )
                         }
                         .onDelete { offsets in
-                            var ids = pl.tracks.map { $0.id }
+                            var ids = displayedTracks.map(\.id)
                             for i in offsets.sorted(by: >) where i < ids.count {
                                 ids.remove(at: i)
                             }
                             Haptics.selection()
+                            updateSortPreference(order: .customOrder, ascending: true)
                             appState.replacePlaylistTracks(
                                 playlistId: pl.id,
                                 orderedTrackIds: ids,
@@ -833,7 +941,6 @@ struct PlaylistDetailView: View {
                             )
                         }
                     } else {
-                        // Non-custom sort or active search: display sorted tracks without overwriting manual order
                         ForEach(displayedTracks) { track in
                             TrackRowView(
                                 track: track,
@@ -856,6 +963,7 @@ struct PlaylistDetailView: View {
             }
         }
         .listStyle(.plain)
+        .environment(\.editMode, .constant(isReorderingTracks ? .active : .inactive))
         .scrollContentBackground(.hidden)
         .searchable(text: $filterText, prompt: "Find in Playlist")
         .background(alignment: .top) {
@@ -892,11 +1000,40 @@ struct PlaylistDetailView: View {
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if let pl = currentPlaylist {
-                    if !pl.playlist.isSmart {
-                        if !pl.tracks.isEmpty && isManualCustomOrderActive {
-                            EditButton()
+                    if !pl.playlist.isSmart && pl.tracks.count > 1 && !isSearchActive {
+                        Button(isReorderingTracks ? "Done" : "Reorder") {
+                            Haptics.selection()
+                            withAnimation(.snappy(duration: 0.22)) {
+                                if !isReorderingTracks && (sortPref.order != .customOrder || !sortPref.ascending) {
+                                    let sortedIds = sortedAndFilteredTracks(for: pl).map(\.id)
+                                    if sortedIds.count == pl.tracks.count {
+                                        appState.replacePlaylistTracks(
+                                            playlistId: pl.id,
+                                            orderedTrackIds: sortedIds,
+                                            toastMessage: nil
+                                        )
+                                        updateSortPreference(order: .customOrder, ascending: true)
+                                    }
+                                }
+                                isReorderingTracks.toggle()
+                            }
                         }
+                        .font(.subheadline.weight(isReorderingTracks ? .semibold : .medium))
+                        .foregroundStyle(AuricTheme.appleMusicRed)
+                    }
 
+                    if !pl.tracks.isEmpty {
+                        Menu {
+                            playlistSortMenuContent(for: pl, displayedTracks: sortedAndFilteredTracks(for: pl))
+                        } label: {
+                            Image(systemName: "arrow.up.arrow.down")
+                                .fontWeight(.semibold)
+                                .foregroundStyle(AuricTheme.appleMusicRed)
+                        }
+                        .accessibilityLabel("Sort Playlist Songs")
+                    }
+
+                    if !pl.playlist.isSmart {
                         Button {
                             showAddTracksSheet = true
                         } label: {
@@ -907,26 +1044,36 @@ struct PlaylistDetailView: View {
                     }
 
                     Menu {
+                        Button {
+                            openCoverAndHeaderEditor(for: pl)
+                        } label: {
+                            Label("Rename & Crop Cover...", systemImage: "crop")
+                        }
+
                         if pl.playlist.isSmart {
                             Button {
                                 showEditSmartSheet = true
                             } label: {
-                                Label("Edit Smart Rules", systemImage: "sparkles")
+                                Label("Edit Smart Rules...", systemImage: "sparkles")
                             }
                         } else {
-                            Button {
-                                editedName = pl.playlist.name
-                                editedDetails = pl.playlist.details ?? ""
-                                editedArtworkKey = pl.playlist.customArtworkKey
-                                showEditHeaderSheet = true
-                            } label: {
-                                Label("Rename & Edit Cover...", systemImage: "pencil")
-                            }
-
                             Button {
                                 showAddTracksSheet = true
                             } label: {
                                 Label("Add Songs...", systemImage: "plus")
+                            }
+
+                            if pl.tracks.count > 1 && !isSearchActive {
+                                Button {
+                                    withAnimation(.snappy(duration: 0.22)) {
+                                        isReorderingTracks.toggle()
+                                    }
+                                } label: {
+                                    Label(
+                                        isReorderingTracks ? "Finish Reordering" : "Reorder Songs",
+                                        systemImage: "arrow.up.arrow.down"
+                                    )
+                                }
                             }
 
                             if sortPref.order != .customOrder || !sortPref.ascending {
@@ -940,9 +1087,19 @@ struct PlaylistDetailView: View {
                                     )
                                     updateSortPreference(order: .customOrder, ascending: true)
                                 } label: {
-                                    Label("Save Current Sort as Custom Order", systemImage: "arrow.up.arrow.down.circle")
+                                    Label("Save Current Sort as Custom Order", systemImage: "checkmark.circle")
                                 }
                             }
+                        }
+
+                        Button {
+                            let displayedIds = sortedAndFilteredTracks(for: pl).map(\.id)
+                            _ = appState.duplicatePlaylist(id: pl.id, orderedTrackIds: displayedIds)
+                        } label: {
+                            Label(
+                                pl.playlist.isSmart ? "Save Snapshot as Standard Playlist" : "Duplicate Playlist",
+                                systemImage: "plus.square.on.square"
+                            )
                         }
 
                         if !pl.tracks.isEmpty {
@@ -980,33 +1137,19 @@ struct PlaylistDetailView: View {
         .sheet(isPresented: $showEditHeaderSheet) {
             NavigationStack {
                 Form {
-                    Section("Cover & Title") {
-                        HStack(spacing: 14) {
-                            PlaylistMosaicCoverView(
-                                artworkKeys: editedArtworkKey.map { [$0] } ?? (currentPlaylist?.artworkKeys ?? []),
-                                cornerRadius: 12,
-                                isSmartPlaylist: false
-                            )
-                            .frame(width: 72, height: 72)
+                    Section("Cover Art") {
+                        PlaylistCoverEditorSection(
+                            customArtworkKey: $editedArtworkKey,
+                            fallbackMosaicKeys: currentPlaylist?.trackMosaicArtworkKeys ?? [],
+                            playlistTitle: editedName,
+                            isSmartPlaylist: currentPlaylist?.playlist.isSmart ?? false
+                        )
+                    }
 
-                            VStack(alignment: .leading, spacing: 6) {
-                                PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
-                                    Label("Choose Cover Image...", systemImage: "photo.on.rectangle")
-                                        .font(.subheadline.weight(.medium))
-                                }
-
-                                if editedArtworkKey != nil {
-                                    Button("Use Automatic Mosaic Cover", role: .destructive) {
-                                        editedArtworkKey = nil
-                                    }
-                                    .font(.caption)
-                                }
-                            }
-                        }
-                        .padding(.vertical, 4)
-
+                    Section("Playlist Info") {
                         TextField("Playlist Title", text: $editedName)
-                        TextField("Description (optional)", text: $editedDetails)
+                        TextField("Description (optional)", text: $editedDetails, axis: .vertical)
+                            .lineLimit(1 ... 4)
                     }
                 }
                 .navigationTitle("Edit Playlist")
@@ -1019,32 +1162,31 @@ struct PlaylistDetailView: View {
                         Button("Save") {
                             let trimmed = editedName.trimmingCharacters(in: .whitespacesAndNewlines)
                             guard !trimmed.isEmpty else { return }
-                            appState.updatePlaylist(
-                                id: playlistId,
-                                name: trimmed,
-                                details: editedDetails.isEmpty ? nil : editedDetails,
-                                customArtworkKey: editedArtworkKey
-                            )
+                            let cleanedDetails = editedDetails.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if let pl = currentPlaylist, pl.playlist.isSmart, let rules = pl.smartRules {
+                                appState.updateSmartPlaylist(
+                                    id: playlistId,
+                                    name: trimmed,
+                                    details: cleanedDetails.isEmpty ? nil : cleanedDetails,
+                                    customArtworkKey: editedArtworkKey,
+                                    rules: rules
+                                )
+                            } else {
+                                appState.updatePlaylist(
+                                    id: playlistId,
+                                    name: trimmed,
+                                    details: cleanedDetails.isEmpty ? nil : cleanedDetails,
+                                    customArtworkKey: editedArtworkKey
+                                )
+                            }
                             showEditHeaderSheet = false
                         }
                         .fontWeight(.semibold)
                         .disabled(editedName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 }
-                .onChange(of: selectedPhotoItem) { _, newItem in
-                    guard let newItem else { return }
-                    Task {
-                        if let data = try? await newItem.loadTransferable(type: Data.self),
-                           let key = await ArtworkCache.shared.storeArtworkData(data) {
-                            await MainActor.run {
-                                editedArtworkKey = key
-                                Haptics.success()
-                            }
-                        }
-                    }
-                }
             }
-            .presentationDetents([.medium])
+            .presentationDetents([.medium, .large])
             .auricSheetPresentation()
         }
         .sheet(isPresented: $showEditSmartSheet) {
@@ -1057,65 +1199,70 @@ struct PlaylistDetailView: View {
         }
     }
 
+    @ViewBuilder
+    private func playlistSortMenuContent(for pl: PlaylistWithTracks, displayedTracks: [EffectiveTrack]) -> some View {
+        Section("Sort Songs By") {
+            ForEach(PlaylistTrackSortOrder.allCases) { order in
+                Button {
+                    if sortPref.order == order {
+                        updateSortPreference(order: order, ascending: !sortPref.ascending)
+                    } else {
+                        updateSortPreference(order: order, ascending: order.defaultAscending)
+                    }
+                } label: {
+                    HStack {
+                        Text(order.rawValue)
+                        if sortPref.order == order {
+                            Image(systemName: sortPref.ascending ? "chevron.up" : "chevron.down")
+                        }
+                    }
+                }
+            }
+        }
+
+        Section("Order") {
+            Button {
+                updateSortPreference(order: sortPref.order, ascending: true)
+            } label: {
+                HStack {
+                    Text(sortPref.order.directionLabel(ascending: true))
+                    if sortPref.ascending {
+                        Image(systemName: "checkmark")
+                    }
+                }
+            }
+
+            Button {
+                updateSortPreference(order: sortPref.order, ascending: false)
+            } label: {
+                HStack {
+                    Text(sortPref.order.directionLabel(ascending: false))
+                    if !sortPref.ascending {
+                        Image(systemName: "checkmark")
+                    }
+                }
+            }
+        }
+
+        if !pl.playlist.isSmart && (sortPref.order != .customOrder || !sortPref.ascending) && displayedTracks.count == pl.tracks.count {
+            Section {
+                Button {
+                    appState.replacePlaylistTracks(
+                        playlistId: pl.id,
+                        orderedTrackIds: displayedTracks.map(\.id),
+                        toastMessage: "Saved as Custom Order"
+                    )
+                    updateSortPreference(order: .customOrder, ascending: true)
+                } label: {
+                    Label("Save Current Sort as Custom Order", systemImage: "checkmark.circle")
+                }
+            }
+        }
+    }
+
     private func playlistSortMenu(for pl: PlaylistWithTracks, displayedTracks: [EffectiveTrack]) -> some View {
         Menu {
-            Section("Sort Songs By") {
-                ForEach(PlaylistTrackSortOrder.allCases) { order in
-                    Button {
-                        if sortPref.order == order {
-                            updateSortPreference(order: order, ascending: !sortPref.ascending)
-                        } else {
-                            updateSortPreference(order: order, ascending: order.defaultAscending)
-                        }
-                    } label: {
-                        HStack {
-                            Text(order.rawValue)
-                            if sortPref.order == order {
-                                Image(systemName: sortPref.ascending ? "chevron.up" : "chevron.down")
-                            }
-                        }
-                    }
-                }
-            }
-
-            Section("Order") {
-                Button {
-                    updateSortPreference(order: sortPref.order, ascending: true)
-                } label: {
-                    HStack {
-                        Text(sortPref.order.directionLabel(ascending: true))
-                        if sortPref.ascending {
-                            Image(systemName: "checkmark")
-                        }
-                    }
-                }
-
-                Button {
-                    updateSortPreference(order: sortPref.order, ascending: false)
-                } label: {
-                    HStack {
-                        Text(sortPref.order.directionLabel(ascending: false))
-                        if !sortPref.ascending {
-                            Image(systemName: "checkmark")
-                        }
-                    }
-                }
-            }
-
-            if !pl.playlist.isSmart && (sortPref.order != .customOrder || !sortPref.ascending) && displayedTracks.count == pl.tracks.count {
-                Section {
-                    Button {
-                        appState.replacePlaylistTracks(
-                            playlistId: pl.id,
-                            orderedTrackIds: displayedTracks.map(\.id),
-                            toastMessage: "Saved as Custom Order"
-                        )
-                        updateSortPreference(order: .customOrder, ascending: true)
-                    } label: {
-                        Label("Save Current Sort as Custom Order", systemImage: "checkmark.circle")
-                    }
-                }
-            }
+            playlistSortMenuContent(for: pl, displayedTracks: displayedTracks)
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: "arrow.up.arrow.down")

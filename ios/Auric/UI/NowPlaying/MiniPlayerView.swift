@@ -110,53 +110,56 @@ struct LiquidGlassMiniPlayerAccessory: View {
     var body: some View {
         let isInline = (placement == .inline)
 
-        HStack(spacing: isInline ? 8 : 11) {
-            HStack(spacing: isInline ? 8 : 10) {
-                ArtworkImageView(
-                    artworkKey: engine.currentTrack?.artworkKey,
-                    cornerRadius: isInline ? 6 : 8,
-                    fullResolution: false
-                )
-                .frame(width: isInline ? 28 : 38, height: isInline ? 28 : 38)
-                .shadow(color: Color.black.opacity(0.18), radius: 5, x: 0, y: 2)
+        HStack(spacing: isInline ? 6 : 8) {
+            Button {
+                guard engine.currentTrack != nil else { return }
+                Haptics.lightImpact()
+                onExpand()
+            } label: {
+                HStack(spacing: isInline ? 8 : 10) {
+                    ArtworkImageView(
+                        artworkKey: engine.currentTrack?.artworkKey,
+                        cornerRadius: isInline ? 6 : 8,
+                        fullResolution: false
+                    )
+                    .frame(width: isInline ? 28 : 38, height: isInline ? 28 : 38)
+                    .shadow(color: Color.black.opacity(0.18), radius: 5, x: 0, y: 2)
 
-                if isInline {
-                    Text(engine.currentTrack?.title ?? "Not Playing")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(engine.currentTrack == nil ? .secondary : .primary)
-                        .lineLimit(1)
-                } else {
-                    VStack(alignment: .leading, spacing: 1.5) {
+                    if isInline {
                         Text(engine.currentTrack?.title ?? "Not Playing")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(engine.currentTrack == nil ? .secondary : .primary)
                             .lineLimit(1)
+                    } else {
+                        VStack(alignment: .leading, spacing: 1.5) {
+                            Text(engine.currentTrack?.title ?? "Not Playing")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(engine.currentTrack == nil ? .secondary : .primary)
+                                .lineLimit(1)
 
-                        if let artist = engine.currentTrack?.artist, !artist.isEmpty {
-                            HStack(spacing: 5) {
-                                if engine.signalPath.verification.isBitPerfect {
-                                    Circle()
-                                        .fill(AuricTheme.bitPerfectGreen)
-                                        .frame(width: 5, height: 5)
+                            if let artist = engine.currentTrack?.artist, !artist.isEmpty {
+                                HStack(spacing: 5) {
+                                    if engine.signalPath.verification.isBitPerfect {
+                                        Circle()
+                                            .fill(AuricTheme.bitPerfectGreen)
+                                            .frame(width: 5, height: 5)
+                                    }
+                                    Text(artist)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
                                 }
-                                Text(artist)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
                             }
                         }
                     }
-                }
 
-                Spacer(minLength: 4)
+                    Spacer(minLength: 4)
+                }
+                .offset(x: dragOffset)
+                .contentShape(Rectangle())
             }
-            .offset(x: dragOffset)
-            .contentShape(Rectangle())
-            .onTapGesture {
-                guard engine.currentTrack != nil else { return }
-                Haptics.lightImpact()
-                onExpand()
-            }
+            .buttonStyle(.plain)
+            .disabled(engine.currentTrack == nil)
 
             Button {
                 guard engine.currentTrack != nil else { return }
@@ -167,7 +170,7 @@ struct LiquidGlassMiniPlayerAccessory: View {
                     .font(.system(size: isInline ? 16 : 19, weight: .semibold))
                     .foregroundStyle(engine.currentTrack == nil ? .tertiary : .primary)
                     .contentTransition(.symbolEffect(.replace))
-                    .frame(width: isInline ? 32 : 36, height: isInline ? 32 : 36)
+                    .frame(width: isInline ? 36 : 42, height: isInline ? 36 : 42)
                     .contentShape(Rectangle())
             }
             .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.86))
@@ -183,7 +186,7 @@ struct LiquidGlassMiniPlayerAccessory: View {
                     Image(systemName: "forward.fill")
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(engine.currentTrack == nil ? .tertiary : .primary)
-                        .frame(width: 36, height: 36)
+                        .frame(width: 42, height: 42)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.86))
@@ -258,43 +261,45 @@ struct MiniPlayerView: View {
 
     var body: some View {
         if let track = engine.currentTrack {
-            HStack(spacing: 11) {
-                HStack(spacing: 11) {
-                    ArtworkImageView(
-                        artworkKey: track.artworkKey,
-                        cornerRadius: 8,
-                        fullResolution: false
-                    )
-                    .frame(width: 40, height: 40)
-                    .shadow(color: Color.black.opacity(0.18), radius: 5, x: 0, y: 2)
-
-                    VStack(alignment: .leading, spacing: 1.5) {
-                        Text(track.title)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-
-                        HStack(spacing: 5) {
-                            if engine.signalPath.verification.isBitPerfect {
-                                Circle()
-                                    .fill(AuricTheme.bitPerfectGreen)
-                                    .frame(width: 5, height: 5)
-                            }
-                            Text(track.artist)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                    }
-
-                    Spacer(minLength: 4)
-                }
-                .offset(x: dragOffset)
-                .contentShape(Rectangle())
-                .onTapGesture {
+            HStack(spacing: 6) {
+                Button {
                     Haptics.lightImpact()
                     onExpand()
+                } label: {
+                    HStack(spacing: 11) {
+                        ArtworkImageView(
+                            artworkKey: track.artworkKey,
+                            cornerRadius: 8,
+                            fullResolution: false
+                        )
+                        .frame(width: 40, height: 40)
+                        .shadow(color: Color.black.opacity(0.18), radius: 5, x: 0, y: 2)
+
+                        VStack(alignment: .leading, spacing: 1.5) {
+                            Text(track.title)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+
+                            HStack(spacing: 5) {
+                                if engine.signalPath.verification.isBitPerfect {
+                                    Circle()
+                                        .fill(AuricTheme.bitPerfectGreen)
+                                        .frame(width: 5, height: 5)
+                                }
+                                Text(track.artist)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                        }
+
+                        Spacer(minLength: 4)
+                    }
+                    .offset(x: dragOffset)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
 
                 Button {
                     Haptics.mediumImpact()
@@ -304,7 +309,7 @@ struct MiniPlayerView: View {
                         .font(.system(size: 19, weight: .semibold))
                         .foregroundStyle(.primary)
                         .contentTransition(.symbolEffect(.replace))
-                        .frame(width: 38, height: 38)
+                        .frame(width: 42, height: 42)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.86))
@@ -317,7 +322,7 @@ struct MiniPlayerView: View {
                     Image(systemName: "forward.fill")
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(.primary)
-                        .frame(width: 38, height: 38)
+                        .frame(width: 42, height: 42)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.86))

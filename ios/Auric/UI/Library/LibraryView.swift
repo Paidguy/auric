@@ -1110,19 +1110,89 @@ struct ArtistsBrowserView: View {
     }
 }
 
+enum GenreSortOrder: String, CaseIterable, Identifiable {
+    case name = "Genre Name"
+    case trackCount = "Number of Songs"
+    case albumCount = "Number of Albums"
+
+    var id: String { rawValue }
+
+    var defaultAscending: Bool {
+        switch self {
+        case .name: return true
+        case .trackCount, .albumCount: return false
+        }
+    }
+
+    func directionLabel(ascending: Bool) -> String {
+        switch self {
+        case .name:
+            return ascending ? "A to Z" : "Z to A"
+        case .trackCount:
+            return ascending ? "Fewest First" : "Most Songs First"
+        case .albumCount:
+            return ascending ? "Fewest First" : "Most Albums First"
+        }
+    }
+}
+
 struct GenresBrowserView: View {
     @Bindable var appState: AppState
+    @State private var filterText: String = ""
+    @State private var sortOrder: GenreSortOrder = .name
+    @State private var sortAscending: Bool = true
+
+    private var displayedGenres: [GenreSummary] {
+        let trimmed = filterText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let base = trimmed.isEmpty
+            ? appState.genres
+            : appState.genres.filter { $0.name.localizedCaseInsensitiveContains(trimmed) }
+
+        return base.sorted { lhs, rhs in
+            let asc: Bool
+            switch sortOrder {
+            case .name:
+                asc = lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+            case .trackCount:
+                if lhs.trackCount == rhs.trackCount {
+                    asc = lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+                } else {
+                    asc = lhs.trackCount < rhs.trackCount
+                }
+            case .albumCount:
+                if lhs.albumCount == rhs.albumCount {
+                    asc = lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+                } else {
+                    asc = lhs.albumCount < rhs.albumCount
+                }
+            }
+            return sortAscending ? asc : !asc
+        }
+    }
 
     var body: some View {
         List {
-            if appState.genres.isEmpty {
+            if displayedGenres.isEmpty {
                 ContentUnavailableView(
-                    "No Genres Found",
+                    filterText.isEmpty ? "No Genres Found" : "No Matching Genres",
                     systemImage: "guitars",
-                    description: Text("Genres extracted from your local audio tags will appear here.")
+                    description: Text(filterText.isEmpty ? "Genres extracted from your local audio tags will appear here." : "Try a different search term.")
                 )
             } else {
-                ForEach(appState.genres) { genre in
+                Section {
+                    HStack {
+                        Text("\(displayedGenres.count) \(displayedGenres.count == 1 ? "Genre" : "Genres")")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text("\(sortOrder.rawValue) · \(sortOrder.directionLabel(ascending: sortAscending))")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                    }
+                    .listRowSeparator(.hidden)
+                }
+
+                ForEach(displayedGenres) { genre in
                     NavigationLink {
                         GenreDetailView(genre: genre, appState: appState)
                     } label: {
@@ -1143,6 +1213,67 @@ struct GenresBrowserView: View {
         }
         .listStyle(.plain)
         .navigationTitle("Genres")
+        .searchable(text: $filterText, prompt: "Find in Genres")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Section("Sort By") {
+                        ForEach(GenreSortOrder.allCases) { order in
+                            Button {
+                                Haptics.selection()
+                                if sortOrder == order {
+                                    sortAscending.toggle()
+                                } else {
+                                    sortOrder = order
+                                    sortAscending = order.defaultAscending
+                                }
+                            } label: {
+                                HStack {
+                                    Text(order.rawValue)
+                                    if sortOrder == order {
+                                        Image(systemName: sortAscending ? "chevron.up" : "chevron.down")
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Section("Order") {
+                        Button {
+                            Haptics.selection()
+                            sortAscending = true
+                        } label: {
+                            HStack {
+                                Text(sortOrder.directionLabel(ascending: true))
+                                if sortAscending {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+
+                        Button {
+                            Haptics.selection()
+                            sortAscending = false
+                        } label: {
+                            HStack {
+                                Text(sortOrder.directionLabel(ascending: false))
+                                if !sortAscending {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.up.arrow.down")
+                            .font(.system(size: 13, weight: .semibold))
+                        Text(sortOrder.rawValue)
+                            .font(.subheadline.weight(.medium))
+                    }
+                    .foregroundStyle(AuricTheme.appleMusicRed)
+                }
+            }
+        }
     }
 }
 
@@ -1441,8 +1572,21 @@ struct FavoritesBrowserView: View {
 struct AlbumDetailView: View {
     let album: AlbumRecord
     @Bindable var appState: AppState
-    @State private var albumTracks: [EffectiveTrack] = []
+    @State private var fallbackAlbumTracks: [EffectiveTrack] = []
     @State private var palette: ArtworkPalette = .defaultAuric
+    @State private var sortOrder: TrackSortOrder = .trackNumber
+    @State private var sortAscending: Bool = true
+
+    private var albumTracks: [EffectiveTrack] {
+        let liveMatches = appState.tracks.filter { track in
+            if let albumId = album.id, track.raw.albumId == albumId {
+                return true
+            }
+            return track.album == album.title && track.albumArtist == album.albumArtist
+        }
+        let base = liveMatches.isEmpty ? fallbackAlbumTracks : liveMatches
+        return sortOrder.sort(base, ascending: sortAscending)
+    }
 
     var body: some View {
         ScrollView {
@@ -1581,7 +1725,9 @@ struct AlbumDetailView: View {
         }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                AuricTrackSortMenuButton(sortOrder: $sortOrder, ascending: $sortAscending)
+
                 Menu {
                     Button {
                         if let first = albumTracks.first(where: { $0.isSupported }) {
@@ -1615,7 +1761,7 @@ struct AlbumDetailView: View {
         }
         .task {
             if let albumId = album.id {
-                albumTracks = (try? AppDatabase.shared.fetchTracks(forAlbumId: albumId)) ?? []
+                fallbackAlbumTracks = (try? AppDatabase.shared.fetchTracks(forAlbumId: albumId)) ?? []
             }
             palette = await ArtworkCache.shared.palette(forKey: album.artworkKey)
         }
@@ -1631,11 +1777,16 @@ struct TrackRowView: View {
     var albumTrackNumber: Int? = nil
     var onRemoveFromPlaylist: (() -> Void)? = nil
 
+    @Environment(\.editMode) private var editMode
     @State private var showInfoSheet = false
     @State private var showAddToPlaylistSheet = false
     @State private var showDeleteConfirmation = false
     @State private var navigateToAlbum: AlbumRecord?
     @State private var navigateToArtist: ArtistRecord?
+
+    private var isEditingList: Bool {
+        editMode?.wrappedValue.isEditing == true
+    }
 
     private var isCurrentTrack: Bool {
         appState.audioEngine.currentTrack?.id == track.id
@@ -1648,6 +1799,7 @@ struct TrackRowView: View {
     var body: some View {
         HStack(spacing: 10) {
             Button {
+                guard !isEditingList else { return }
                 Haptics.lightImpact()
                 appState.audioEngine.play(track: track, inQueue: queueContext)
             } label: {
@@ -1730,18 +1882,20 @@ struct TrackRowView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(!track.isSupported)
+            .disabled(!track.isSupported || isEditingList)
 
-            Menu {
-                trackMenuActions
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 30, height: 36)
-                    .contentShape(Rectangle())
+            if !isEditingList {
+                Menu {
+                    trackMenuActions
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 40, height: 40)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("More options for \(track.title)")
             }
-            .accessibilityLabel("More options for \(track.title)")
         }
         .contextMenu {
             trackMenuActions

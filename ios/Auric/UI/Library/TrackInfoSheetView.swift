@@ -19,6 +19,7 @@ struct TrackInfoSheetView: View {
 
     @State private var selectedPhotoItem: PhotosPickerItem?
     @State private var showArtworkFileImporter = false
+    @State private var pendingCropImage: CroppableCoverImageItem?
     @State private var statusMessage: String?
 
     init(track: EffectiveTrack, appState: AppState) {
@@ -68,6 +69,21 @@ struct TrackInfoSheetView: View {
                         showArtworkFileImporter = true
                     } label: {
                         Label("Import Artwork from Files...", systemImage: "folder")
+                    }
+
+                    if let currentKey = customArtworkKey ?? track.artworkKey {
+                        Button {
+                            Task {
+                                if let image = await ArtworkCache.shared.image(forKey: currentKey) {
+                                    await MainActor.run {
+                                        Haptics.selection()
+                                        pendingCropImage = CroppableCoverImageItem(image: image)
+                                    }
+                                }
+                            }
+                        } label: {
+                            Label("Crop & Adjust Artwork...", systemImage: "crop.rotate")
+                        }
                     }
 
                     if customArtworkKey != nil {
@@ -176,11 +192,10 @@ struct TrackInfoSheetView: View {
                 guard let newItem else { return }
                 Task {
                     if let data = try? await newItem.loadTransferable(type: Data.self),
-                       let key = await ArtworkCache.shared.storeArtworkData(data) {
+                       let uiImage = UIImage(data: data) {
                         await MainActor.run {
-                            self.customArtworkKey = key
-                            self.statusMessage = "Custom artwork selected."
-                            Haptics.success()
+                            self.selectedPhotoItem = nil
+                            self.pendingCropImage = CroppableCoverImageItem(image: uiImage)
                         }
                     }
                 }
@@ -195,12 +210,18 @@ struct TrackInfoSheetView: View {
                 defer {
                     if didStart { url.stopAccessingSecurityScopedResource() }
                 }
-                if let data = try? Data(contentsOf: url) {
+                if let data = try? Data(contentsOf: url),
+                   let uiImage = UIImage(data: data) {
+                    self.pendingCropImage = CroppableCoverImageItem(image: uiImage)
+                }
+            }
+            .sheet(item: $pendingCropImage) { item in
+                PlaylistCoverCropperSheet(sourceImage: item.image) { croppedData in
                     Task {
-                        if let key = await ArtworkCache.shared.storeArtworkData(data) {
+                        if let key = await ArtworkCache.shared.storeArtworkData(croppedData) {
                             await MainActor.run {
                                 self.customArtworkKey = key
-                                self.statusMessage = "Custom artwork imported."
+                                self.statusMessage = "Custom cropped artwork applied."
                                 Haptics.success()
                             }
                         }

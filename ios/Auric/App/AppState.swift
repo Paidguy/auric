@@ -208,13 +208,14 @@ enum PlaylistListSortOrder: String, CaseIterable, Identifiable, Codable, Sendabl
     case name = "Playlist Name"
     case dateCreated = "Date Created"
     case recentlyUpdated = "Recently Updated"
+    case trackCount = "Number of Songs"
 
     var id: String { rawValue }
 
     var defaultAscending: Bool {
         switch self {
         case .customOrder, .name: return true
-        case .dateCreated, .recentlyUpdated: return false
+        case .dateCreated, .recentlyUpdated, .trackCount: return false
         }
     }
 
@@ -226,6 +227,8 @@ enum PlaylistListSortOrder: String, CaseIterable, Identifiable, Codable, Sendabl
             return ascending ? "A–Z" : "Z–A"
         case .dateCreated, .recentlyUpdated:
             return ascending ? "Oldest First" : "Newest First"
+        case .trackCount:
+            return ascending ? "Fewest Songs" : "Most Songs"
         }
     }
 }
@@ -238,6 +241,7 @@ enum PlaylistTrackSortOrder: String, CaseIterable, Identifiable, Codable, Sendab
     case duration = "Duration"
     case dateAdded = "Date Added"
     case trackNumber = "Track Number"
+    case year = "Release Year"
 
     var id: String { rawValue }
 
@@ -245,7 +249,7 @@ enum PlaylistTrackSortOrder: String, CaseIterable, Identifiable, Codable, Sendab
         switch self {
         case .customOrder, .title, .artist, .album, .trackNumber:
             return true
-        case .duration, .dateAdded:
+        case .duration, .dateAdded, .year:
             return false
         }
     }
@@ -258,7 +262,7 @@ enum PlaylistTrackSortOrder: String, CaseIterable, Identifiable, Codable, Sendab
             return ascending ? "A–Z" : "Z–A"
         case .duration:
             return ascending ? "Shortest First" : "Longest First"
-        case .dateAdded:
+        case .dateAdded, .year:
             return ascending ? "Oldest First" : "Newest First"
         case .trackNumber:
             return ascending ? "1 → 99" : "99 → 1"
@@ -896,9 +900,19 @@ final class AppState {
         }
     }
 
-    func createSmartPlaylist(name: String, rules: SmartPlaylistRules) {
+    func createSmartPlaylist(
+        name: String,
+        details: String? = nil,
+        customArtworkKey: String? = nil,
+        rules: SmartPlaylistRules
+    ) {
         do {
-            let record = try database.createSmartPlaylist(name: name, details: rules.summaryDescription, rules: rules)
+            let record = try database.createSmartPlaylist(
+                name: name,
+                details: details,
+                customArtworkKey: customArtworkKey,
+                rules: rules
+            )
             playlists = (try? database.fetchPlaylistsWithTracks()) ?? []
             Haptics.success()
             showToast("Created \"\(record.name)\"", systemImage: "sparkles")
@@ -908,9 +922,21 @@ final class AppState {
         }
     }
 
-    func updateSmartPlaylist(id: Int64, name: String, rules: SmartPlaylistRules) {
+    func updateSmartPlaylist(
+        id: Int64,
+        name: String,
+        details: String? = nil,
+        customArtworkKey: String? = nil,
+        rules: SmartPlaylistRules
+    ) {
         do {
-            try database.updateSmartPlaylist(id: id, name: name, details: rules.summaryDescription, rules: rules)
+            try database.updateSmartPlaylist(
+                id: id,
+                name: name,
+                details: details,
+                customArtworkKey: customArtworkKey,
+                rules: rules
+            )
             playlists = (try? database.fetchPlaylistsWithTracks()) ?? []
             Haptics.success()
             showToast("Smart Playlist Updated", systemImage: "sparkles")
@@ -932,6 +958,21 @@ final class AppState {
         }
     }
 
+    @discardableResult
+    func duplicatePlaylist(id: Int64, orderedTrackIds: [Int64]? = nil) -> PlaylistRecord? {
+        guard let existing = playlists.first(where: { $0.id == id }) else { return nil }
+        let copyName = existing.playlist.isSmart
+            ? "\(existing.playlist.name) (Snapshot)"
+            : "\(existing.playlist.name) Copy"
+        let trackIds = orderedTrackIds ?? existing.tracks.map(\.id)
+        return createPlaylist(
+            name: copyName,
+            details: existing.playlist.details,
+            customArtworkKey: existing.playlist.customArtworkKey,
+            initialTrackIds: trackIds
+        )
+    }
+
     func deletePlaylist(id: Int64) {
         let existing = playlists.first(where: { $0.id == id })
         do {
@@ -948,7 +989,12 @@ final class AppState {
                 ) { [weak self] in
                     guard let self else { return }
                     if savedRecord.isSmart, let rules = existing.smartRules {
-                        self.createSmartPlaylist(name: savedRecord.name, rules: rules)
+                        self.createSmartPlaylist(
+                            name: savedRecord.name,
+                            details: savedRecord.details,
+                            customArtworkKey: savedRecord.customArtworkKey,
+                            rules: rules
+                        )
                     } else {
                         _ = self.createPlaylist(
                             name: savedRecord.name,

@@ -56,7 +56,7 @@ struct NowPlayingView: View {
             let safeTop = max(geo.safeAreaInsets.top, 48)
             let safeBottom = max(geo.safeAreaInsets.bottom, 16)
             let totalHeight = geo.size.height + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom
-            let heroHeight = min(max(totalHeight * 0.57, geo.size.width + safeTop + 26), totalHeight - 324)
+            let heroHeight = min(max(totalHeight * 0.53, geo.size.width + safeTop + 8), totalHeight - 344)
 
             ZStack {
                 Color.black.opacity(max(0, 0.58 - Double(dismissDragOffset) / 700.0))
@@ -221,9 +221,8 @@ struct NowPlayingView: View {
         } label: {
             Capsule()
                 .fill(Color.white.opacity(0.42))
-                .frame(width: 38, height: 5)
-                .padding(.vertical, 8)
-                .frame(maxWidth: .infinity)
+                .frame(width: 40, height: 5)
+                .frame(maxWidth: .infinity, minHeight: 40)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -386,15 +385,12 @@ struct NowPlayingView: View {
                 .overlay { favoriteStarBurstOverlay }
                 .offset(x: artworkSwipeOffset)
                 .contentShape(Rectangle())
-                .onTapGesture(count: 2) {
-                    triggerDoubleTapFavorite(for: track)
-                }
                 .gesture(axisLockedArtworkCanvasGesture)
 
             case .floatingCard:
-                let floatingSize = max(210, min(screenWidth - 56, heroHeight - safeTop - 30))
+                let floatingSize = max(206, min(screenWidth - 56, heroHeight - safeTop - 30))
                 VStack(spacing: 0) {
-                    Spacer(minLength: safeTop + 26)
+                    Spacer(minLength: safeTop + 24)
                     MotionArtworkView(
                         artworkKey: track.artworkKey,
                         audioFileURL: resolvedURL,
@@ -414,15 +410,12 @@ struct NowPlayingView: View {
                 .frame(width: screenWidth, height: heroHeight)
                 .offset(x: artworkSwipeOffset)
                 .contentShape(Rectangle())
-                .onTapGesture(count: 2) {
-                    triggerDoubleTapFavorite(for: track)
-                }
                 .gesture(axisLockedArtworkCanvasGesture)
 
             case .compactFramed:
-                let framedSize = max(188, min(screenWidth - 92, heroHeight - safeTop - 52))
+                let framedSize = max(184, min(screenWidth - 92, heroHeight - safeTop - 52))
                 VStack(spacing: 0) {
-                    Spacer(minLength: safeTop + 32)
+                    Spacer(minLength: safeTop + 28)
                     ZStack {
                         RoundedRectangle(cornerRadius: 24, style: .continuous)
                             .fill(Color.white.opacity(0.09))
@@ -447,14 +440,11 @@ struct NowPlayingView: View {
                         .frame(width: framedSize, height: framedSize)
                         .overlay { favoriteStarBurstOverlay }
                     }
-                    Spacer(minLength: 16)
+                    Spacer(minLength: 14)
                 }
                 .frame(width: screenWidth, height: heroHeight)
                 .offset(x: artworkSwipeOffset)
                 .contentShape(Rectangle())
-                .onTapGesture(count: 2) {
-                    triggerDoubleTapFavorite(for: track)
-                }
                 .gesture(axisLockedArtworkCanvasGesture)
             }
 
@@ -488,21 +478,22 @@ struct NowPlayingView: View {
                                 .font(.system(size: 20, weight: .regular))
                                 .foregroundStyle(.white.opacity(0.75))
                                 .lineLimit(1)
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }
 
                     trackActionButtons(track: track, enclosedInCircles: false)
                 }
-                .padding(.bottom, 18)
+                .padding(.bottom, 16)
                 .contentShape(Rectangle())
                 .simultaneousGesture(verticalDismissGesture)
 
                 pinnedPlaybackFooter(track: track)
             }
-            .padding(.horizontal, 28)
-            .padding(.bottom, safeBottom + 6)
+            .padding(.horizontal, 26)
+            .padding(.bottom, safeBottom + 10)
             .frame(width: screenWidth, height: totalHeight, alignment: .bottom)
         }
         .frame(width: screenWidth, height: totalHeight, alignment: .top)
@@ -785,7 +776,7 @@ struct NowPlayingView: View {
                     Image(systemName: "line.3.horizontal")
                         .font(.system(size: 15, weight: .medium))
                         .foregroundStyle(.white.opacity(0.46))
-                        .frame(width: 32, height: 36)
+                        .frame(width: 42, height: 42)
                         .contentShape(Rectangle())
                 }
             } else {
@@ -796,7 +787,8 @@ struct NowPlayingView: View {
                     Image(systemName: "text.line.first.and.arrowtriangle.forward")
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(.white.opacity(0.56))
-                        .frame(width: 32, height: 36)
+                        .frame(width: 42, height: 42)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
@@ -863,19 +855,20 @@ struct NowPlayingView: View {
     // MARK: - Clean Apple Music Favorite (☆) & Structured More Menu (•••)
 
     private func trackActionButtons(track: EffectiveTrack, enclosedInCircles: Bool = false) -> some View {
-        HStack(spacing: enclosedInCircles ? 12 : 16) {
+        HStack(spacing: enclosedInCircles ? 10 : 8) {
             Button {
                 Haptics.lightImpact()
                 appState.toggleFavorite(for: track)
             } label: {
                 Image(systemName: track.isFavorite ? "star.fill" : "star")
-                    .font(.system(size: enclosedInCircles ? 14 : 21, weight: enclosedInCircles ? .semibold : .medium))
+                    .font(.system(size: enclosedInCircles ? 15 : 21, weight: enclosedInCircles ? .semibold : .medium))
                     .foregroundStyle(track.isFavorite ? (enclosedInCircles ? .white : AuricTheme.appleMusicRed) : .white.opacity(0.92))
-                    .frame(width: 34, height: 34)
+                    .frame(width: 44, height: 44)
                     .background {
                         if enclosedInCircles {
                             Circle()
                                 .fill(track.isFavorite ? AuricTheme.appleMusicRed.opacity(0.88) : Color.white.opacity(0.16))
+                                .frame(width: 36, height: 36)
                         }
                     }
                     .contentShape(Rectangle())
@@ -893,6 +886,20 @@ struct NowPlayingView: View {
                             track.isFavorite ? "Undo Favorite" : "Favorite",
                             systemImage: track.isFavorite ? "star.slash" : "star"
                         )
+                    }
+
+                    Button {
+                        Haptics.selection()
+                        engine.seekRelative(by: -15)
+                    } label: {
+                        Label("Rewind 15 Seconds", systemImage: "gobackward.15")
+                    }
+
+                    Button {
+                        Haptics.selection()
+                        engine.seekRelative(by: 15)
+                    } label: {
+                        Label("Fast-Forward 15 Seconds", systemImage: "goforward.15")
                     }
 
                     if let fileURL = appState.bookmarkManager.resolveTrackURL(for: track.raw) {
@@ -1045,12 +1052,14 @@ struct NowPlayingView: View {
                 }
             } label: {
                 Image(systemName: "ellipsis")
-                    .font(.system(size: enclosedInCircles ? 14 : 21, weight: .bold))
+                    .font(.system(size: enclosedInCircles ? 15 : 21, weight: .bold))
                     .foregroundStyle(.white.opacity(0.92))
-                    .frame(width: 34, height: 34)
+                    .frame(width: 44, height: 44)
                     .background {
                         if enclosedInCircles {
-                            Circle().fill(Color.white.opacity(0.16))
+                            Circle()
+                                .fill(Color.white.opacity(0.16))
+                                .frame(width: 36, height: 36)
                         }
                     }
                     .contentShape(Rectangle())
@@ -1062,7 +1071,7 @@ struct NowPlayingView: View {
     // MARK: - Pinned Unified Playback Footer (Scrubber + Transport + Volume + Bottom Bar)
 
     private func pinnedPlaybackFooter(track: EffectiveTrack) -> some View {
-        VStack(spacing: 22) {
+        VStack(spacing: 18) {
             // Isolated 30Hz Scrubber + Timestamps + Quality / A-B Loop / Sleep Timer Badge
             NowPlayingScrubberSectionView(
                 appState: appState,
@@ -1071,8 +1080,8 @@ struct NowPlayingView: View {
                 onShowSleepTimerSheet: { showSleepTimerSheet = true }
             )
 
-            // Authentic Apple Music Transport Controls with Generous Spacing (58pt) & Long-Press Fast Seek
-            HStack(spacing: 58) {
+            // Authentic Apple Music Transport Controls with Zero-Delay Direct Button Actions
+            HStack(spacing: 48) {
                 Button {
                     Haptics.lightImpact()
                     engine.skipToPrevious()
@@ -1080,17 +1089,10 @@ struct NowPlayingView: View {
                     Image(systemName: "backward.fill")
                         .font(.system(size: 32, weight: .bold))
                         .foregroundStyle(.white)
-                        .frame(width: 56, height: 56)
-                        .contentShape(Circle())
+                        .frame(width: 64, height: 64)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(AppleMusicTransportButtonStyle(haloDiameter: 58, scaleAmount: 0.82))
-                .simultaneousGesture(
-                    LongPressGesture(minimumDuration: 0.45)
-                        .onEnded { _ in
-                            Haptics.mediumImpact()
-                            engine.seekRelative(by: -10)
-                        }
-                )
+                .buttonStyle(AppleMusicTransportButtonStyle(haloDiameter: 62, scaleAmount: 0.84))
                 .accessibilityLabel("Previous Track")
 
                 Button {
@@ -1101,10 +1103,10 @@ struct NowPlayingView: View {
                         .font(.system(size: 46, weight: .bold))
                         .foregroundStyle(.white)
                         .contentTransition(.symbolEffect(.replace))
-                        .frame(width: 72, height: 68)
-                        .contentShape(Circle())
+                        .frame(width: 76, height: 70)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(AppleMusicTransportButtonStyle(haloDiameter: 74, scaleAmount: 0.84))
+                .buttonStyle(AppleMusicTransportButtonStyle(haloDiameter: 76, scaleAmount: 0.86))
                 .accessibilityLabel(engine.isPlaying ? "Pause" : "Play")
 
                 Button {
@@ -1114,20 +1116,12 @@ struct NowPlayingView: View {
                     Image(systemName: "forward.fill")
                         .font(.system(size: 32, weight: .bold))
                         .foregroundStyle(.white)
-                        .frame(width: 56, height: 56)
-                        .contentShape(Circle())
+                        .frame(width: 64, height: 64)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(AppleMusicTransportButtonStyle(haloDiameter: 58, scaleAmount: 0.82))
-                .simultaneousGesture(
-                    LongPressGesture(minimumDuration: 0.45)
-                        .onEnded { _ in
-                            Haptics.mediumImpact()
-                            engine.seekRelative(by: 10)
-                        }
-                )
+                .buttonStyle(AppleMusicTransportButtonStyle(haloDiameter: 62, scaleAmount: 0.84))
                 .accessibilityLabel("Next Track")
             }
-            .padding(.vertical, 2)
 
             // Knobless Expanding Hardware Volume Bar
             InteractiveVolumeBar()
@@ -1136,7 +1130,7 @@ struct NowPlayingView: View {
             HStack {
                 Button {
                     Haptics.selection()
-                    withAnimation(.spring(response: 0.42, dampingFraction: 0.84)) {
+                    withAnimation(.spring(response: 0.36, dampingFraction: 0.84)) {
                         displayMode = (displayMode == .lyrics) ? .artwork : .lyrics
                     }
                 } label: {
@@ -1144,10 +1138,11 @@ struct NowPlayingView: View {
                     Image(systemName: isActive ? "quote.bubble.fill" : "quote.bubble")
                         .font(.system(size: 20, weight: .semibold))
                         .foregroundStyle(isActive ? Color.black.opacity(0.86) : Color.white.opacity(0.75))
-                        .frame(width: 44, height: 36)
+                        .frame(width: 54, height: 44)
                         .background(
                             Capsule()
                                 .fill(isActive ? Color.white.opacity(0.88) : Color.clear)
+                                .frame(width: 46, height: 36)
                         )
                         .contentShape(Rectangle())
                 }
@@ -1157,14 +1152,15 @@ struct NowPlayingView: View {
                 Spacer()
 
                 AirPlayRoutePickerButton()
-                    .frame(width: 44, height: 36)
+                    .frame(width: 54, height: 44)
+                    .contentShape(Rectangle())
                     .accessibilityLabel("AirPlay and Audio Output")
 
                 Spacer()
 
                 Button {
                     Haptics.selection()
-                    withAnimation(.spring(response: 0.42, dampingFraction: 0.84)) {
+                    withAnimation(.spring(response: 0.36, dampingFraction: 0.84)) {
                         displayMode = (displayMode == .queue) ? .artwork : .queue
                     }
                 } label: {
@@ -1195,19 +1191,21 @@ struct NowPlayingView: View {
                             .offset(x: 11, y: -9)
                         }
                     }
-                    .frame(width: 44, height: 36)
+                    .frame(width: 54, height: 44)
                     .background(
                         Capsule()
                             .fill(isActive ? Color.white.opacity(0.88) : Color.clear)
+                            .frame(width: 46, height: 36)
                     )
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.90))
                 .accessibilityLabel("Playing Next")
             }
-            .padding(.horizontal, 26)
-            .padding(.top, 2)
+            .padding(.horizontal, 18)
         }
+        .contentShape(Rectangle())
+        .simultaneousGesture(verticalDismissGesture)
     }
 
     // MARK: - Empty State
@@ -1382,9 +1380,11 @@ private struct NowPlayingScrubberSectionView: View {
                                 .font(.system(size: 10, weight: .semibold))
                                 .foregroundStyle(.white.opacity(0.88))
                         }
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 3)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
                         .background(Color.white.opacity(0.15), in: Capsule())
+                        .frame(minHeight: 32)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 } else if let remaining = engine.sleepTimerRemainingSeconds, remaining > 0 {
@@ -1399,9 +1399,11 @@ private struct NowPlayingScrubberSectionView: View {
                         }
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.84))
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 3)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
                         .background(Color.white.opacity(0.14), in: Capsule())
+                        .frame(minHeight: 32)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 } else if appState.showQualityBadgeInNowPlaying {
@@ -1429,9 +1431,11 @@ private struct NowPlayingScrubberSectionView: View {
                                     .foregroundStyle(AuricTheme.hiResGold)
                             }
                         }
-                        .padding(.horizontal, 8.5)
-                        .padding(.vertical, 2.5)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 3.5)
                         .background(Color.white.opacity(0.11), in: Capsule())
+                        .frame(minHeight: 32)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
