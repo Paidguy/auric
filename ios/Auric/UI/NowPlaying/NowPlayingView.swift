@@ -27,6 +27,7 @@ struct NowPlayingView: View {
     @State private var palette: ArtworkPalette = .defaultAuric
     @State private var lyricsDocument: LyricsDocument?
     @State private var isLoadingLyrics: Bool = false
+    @State private var lyricsSyncOffset: TimeInterval = 0
     @State private var showFavoriteStarBurst: Bool = false
     @State private var favoriteBurstIsFavorited: Bool = true
 
@@ -508,7 +509,18 @@ struct NowPlayingView: View {
             NowPlayingSyncedLyricsContainer(
                 engine: engine,
                 document: lyricsDocument,
-                isLoading: isLoadingLyrics
+                syncOffset: lyricsSyncOffset,
+                isLoading: isLoadingLyrics,
+                onAdjustSyncOffset: { newOffset in
+                    let clamped = (max(-5.0, min(5.0, newOffset)) * 20).rounded() / 20
+                    lyricsSyncOffset = clamped
+                    DefaultLyricsManager.shared.setSyncOffset(clamped, forTrackId: track.id)
+                },
+                onReloadLyrics: {
+                    Task {
+                        await reloadCurrentTrackLyrics(track: track)
+                    }
+                }
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .mask(
@@ -1247,8 +1259,11 @@ struct NowPlayingView: View {
         guard let track = currentTrack else {
             palette = .defaultAuric
             lyricsDocument = nil
+            lyricsSyncOffset = 0
             return
         }
+
+        lyricsSyncOffset = DefaultLyricsManager.shared.syncOffset(forTrackId: track.id)
 
         let extracted = await ArtworkCache.shared.palette(forKey: track.artworkKey)
         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.7)) {
@@ -1258,6 +1273,16 @@ struct NowPlayingView: View {
         isLoadingLyrics = true
         let fileURL = appState.bookmarkManager.resolveTrackURL(for: track.raw)
         let fetched = await DefaultLyricsManager.shared.resolveLyrics(for: track, fileURL: fileURL)
+        if engine.currentTrack?.id == track.id {
+            lyricsDocument = fetched
+            isLoadingLyrics = false
+        }
+    }
+
+    private func reloadCurrentTrackLyrics(track: EffectiveTrack) async {
+        isLoadingLyrics = true
+        let fileURL = appState.bookmarkManager.resolveTrackURL(for: track.raw)
+        let fetched = await DefaultLyricsManager.shared.reloadLyrics(for: track, fileURL: fileURL)
         if engine.currentTrack?.id == track.id {
             lyricsDocument = fetched
             isLoadingLyrics = false
@@ -1285,16 +1310,23 @@ private struct NowPlayingReactiveBackdrop: View {
 private struct NowPlayingSyncedLyricsContainer: View {
     let engine: AudioPlayerEngine
     let document: LyricsDocument?
+    let syncOffset: TimeInterval
     let isLoading: Bool
+    let onAdjustSyncOffset: (TimeInterval) -> Void
+    let onReloadLyrics: () -> Void
 
     var body: some View {
         LyricsView(
             document: document,
             currentTime: engine.currentTime,
+            outputLatency: engine.outputLatency,
+            syncOffset: syncOffset,
             isLoading: isLoading,
             onSeek: { time in
                 engine.seek(to: time)
-            }
+            },
+            onAdjustSyncOffset: onAdjustSyncOffset,
+            onReloadLyrics: onReloadLyrics
         )
     }
 }

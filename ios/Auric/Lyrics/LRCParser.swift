@@ -16,17 +16,24 @@ enum LRCParser {
         var plainLines: [String] = []
         var foundAnyWordTags = false
 
+        // First pass: detect [offset:+/-ms] anywhere in the file before adjusting timestamps
         for rawLine in rawLines {
             let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { continue }
-
-            // Check for [offset:+/-ms] metadata tag
             if trimmed.lowercased().hasPrefix("[offset:") && trimmed.hasSuffix("]") {
                 let inner = trimmed.dropFirst(8).dropLast()
                     .trimmingCharacters(in: .whitespaces)
                 if let ms = Double(inner) {
                     offsetSeconds = ms / 1000.0
                 }
+                break
+            }
+        }
+
+        for rawLine in rawLines {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+
+            if trimmed.lowercased().hasPrefix("[offset:") && trimmed.hasSuffix("]") {
                 continue
             }
 
@@ -43,9 +50,19 @@ enum LRCParser {
                 if !wordSpans.isEmpty {
                     foundAnyWordTags = true
                 }
+                let baseLineTimestamp = lineTimestamps.first ?? 0
                 for ts in lineTimestamps {
                     let adjusted = max(0, ts - offsetSeconds)
-                    parsedEntries.append((startTime: adjusted, text: cleanedText, inlineWords: wordSpans))
+                    let repetitionDelta = ts - baseLineTimestamp
+                    let shiftedWords: [LyricsWordSpan] = wordSpans.map { span in
+                        guard abs(repetitionDelta) > 0.001 else { return span }
+                        return LyricsWordSpan(
+                            text: span.text,
+                            startTime: max(0, span.startTime + repetitionDelta),
+                            endTime: max(0.05, span.endTime + repetitionDelta)
+                        )
+                    }
+                    parsedEntries.append((startTime: adjusted, text: cleanedText, inlineWords: shiftedWords))
                 }
             }
         }
@@ -61,7 +78,7 @@ enum LRCParser {
                 if entry.text.isEmpty { continue }
                 if let last = merged.last, abs(last.startTime - entry.startTime) < 0.02 {
                     var updated = last
-                    if updated.translation == nil {
+                    if updated.translation == nil && updated.text != entry.text {
                         updated.translation = entry.text
                     }
                     merged[merged.count - 1] = updated
@@ -82,13 +99,14 @@ enum LRCParser {
                 let nextStart = (idx + 1 < merged.count)
                     ? merged[idx + 1].startTime
                     : max(item.startTime + 4.0, totalDuration)
-                let lineEnd = max(item.startTime + 0.4, min(nextStart, item.startTime + 12.0))
+                let naturalVocalWindow = max(1.4, min(7.5, Double(max(6, item.text.count)) * 0.072))
+                let lineEnd = max(item.startTime + 0.4, min(nextStart, item.startTime + naturalVocalWindow))
 
                 let (mainText, bgText, isRightDuet) = extractBackgroundAndDuetHints(from: item.text)
 
                 let words: [LyricsWordSpan]
                 if !item.inlineWords.isEmpty {
-                    words = finalizeWordEndTimes(item.inlineWords, lineEndTime: lineEnd)
+                    words = finalizeWordEndTimes(item.inlineWords, lineEndTime: min(nextStart, max(lineEnd, item.inlineWords.last?.endTime ?? lineEnd)))
                 } else {
                     words = interpolateWordsByCharacterCount(
                         text: mainText,
@@ -98,7 +116,7 @@ enum LRCParser {
                 }
 
                 let gapBefore = item.startTime - previousEndTime
-                let hasGap = (idx == 0 && item.startTime >= 5.0) || (idx > 0 && gapBefore >= 5.5)
+                let hasGap = (idx == 0 && item.startTime >= 4.5) || (idx > 0 && gapBefore >= 5.0)
 
                 finalLines.append(LyricsLine(
                     index: idx,
@@ -119,7 +137,7 @@ enum LRCParser {
             return LyricsDocument(
                 source: source,
                 isTimeSynced: true,
-                isWordSynced: true,
+                isWordSynced: foundAnyWordTags,
                 isEstimatedTiming: !foundAnyWordTags,
                 lines: finalLines
             )

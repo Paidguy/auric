@@ -38,17 +38,68 @@ struct LyricsDocument: Sendable, Equatable {
     var isEstimatedTiming: Bool
     var lines: [LyricsLine]
 
-    func activeLineIndex(at playbackTime: TimeInterval) -> Int? {
+    /// Computes the active lyric line index using O(log n) binary search with hardware output latency
+    /// compensation and a slight visual anticipation lead (+0.08s) so spring scroll animations land on the vocal beat.
+    func activeLineIndex(
+        at playbackTime: TimeInterval,
+        syncOffset: TimeInterval = 0,
+        outputLatency: TimeInterval = 0
+    ) -> Int? {
         guard !lines.isEmpty, isTimeSynced else { return nil }
-        var candidate: Int?
-        for (idx, line) in lines.enumerated() {
-            if playbackTime >= line.startTime - 0.05 {
-                candidate = idx
+        let compensatedTime = playbackTime - min(0.45, max(0, outputLatency)) + syncOffset + 0.08
+
+        if compensatedTime < lines[0].startTime - 0.12 {
+            return nil
+        }
+
+        var low = 0
+        var high = lines.count - 1
+        var best: Int? = nil
+
+        while low <= high {
+            let mid = (low + high) / 2
+            if lines[mid].startTime <= compensatedTime + 0.04 {
+                best = mid
+                low = mid + 1
             } else {
-                break
+                high = mid - 1
             }
         }
-        return candidate
+        return best
+    }
+
+    /// Returns `(lineIndex, progress)` when playback is currently inside an instrumental intro or interlude gap before `lines[lineIndex]`.
+    func activeInstrumentalGap(
+        at playbackTime: TimeInterval,
+        syncOffset: TimeInterval = 0,
+        outputLatency: TimeInterval = 0
+    ) -> (targetLineIndex: Int, progress: Double)? {
+        guard !lines.isEmpty, isTimeSynced else { return nil }
+        let t = playbackTime - min(0.45, max(0, outputLatency)) + syncOffset
+
+        // Intro instrumental gap before first line
+        let first = lines[0]
+        if first.hasPrecedingInstrumentalGap, t >= 0.15, t < first.startTime - 0.18 {
+            let span = max(1.0, first.startTime)
+            return (0, min(1.0, max(0.0, t / span)))
+        }
+
+        // Mid-song instrumental interlude gap
+        if let currentIdx = activeLineIndex(at: playbackTime, syncOffset: syncOffset, outputLatency: outputLatency) {
+            let nextIdx = currentIdx + 1
+            if nextIdx < lines.count {
+                let nextLine = lines[nextIdx]
+                if nextLine.hasPrecedingInstrumentalGap {
+                    let gapStart = max(lines[currentIdx].endTime, nextLine.precedingGapStart)
+                    if t >= gapStart + 0.35 && t < nextLine.startTime - 0.20 {
+                        let span = max(1.0, nextLine.startTime - gapStart)
+                        let prog = min(1.0, max(0.0, (t - gapStart) / span))
+                        return (nextIdx, prog)
+                    }
+                }
+            }
+        }
+        return nil
     }
 }
 
@@ -204,6 +255,30 @@ actor DefaultLyricsManager: LyricsProvider {
         memoryCache.removeAll()
     }
 
+    nonisolated func syncOffset(forTrackId trackId: Int64) -> TimeInterval {
+        UserDefaults.standard.double(forKey: "auric.lyricsOffset.\(trackId)")
+    }
+
+    nonisolated func setSyncOffset(_ offset: TimeInterval, forTrackId trackId: Int64) {
+        let clamped = (max(-5.0, min(5.0, offset)) * 20).rounded() / 20
+        if abs(clamped) < 0.01 {
+            UserDefaults.standard.removeObject(forKey: "auric.lyricsOffset.\(trackId)")
+        } else {
+            UserDefaults.standard.set(clamped, forKey: "auric.lyricsOffset.\(trackId)")
+        }
+    }
+
+    func reloadLyrics(
+        for track: EffectiveTrack,
+        fileURL: URL?
+    ) async -> LyricsDocument? {
+        memoryCache.removeValue(forKey: track.id)
+        _ = try? await database.dbWriter.write { db in
+            try LyricsCacheRecord.deleteOne(db, key: track.id)
+        }
+        return await resolveLyrics(for: track, fileURL: fileURL)
+    }
+
     func resolveLyrics(
         for track: EffectiveTrack,
         fileURL: URL?
@@ -212,26 +287,11 @@ actor DefaultLyricsManager: LyricsProvider {
             return cached
         }
 
-        // 1. Local sidecar .ttml or .lrc next to the audio file
+        // 1. Local sidecar .ttml or .lrc next to the audio file (case-insensitive + Lyrics subfolder)
         if let fileURL {
-            let baseURL = fileURL.deletingPathExtension()
-
-            let ttmlURL = baseURL.appendingPathExtension("ttml")
-            if FileManager.default.fileExists(atPath: ttmlURL.path),
-               let data = try? Data(contentsOf: ttmlURL),
-               let doc = TTMLParser.parse(data: data, source: .sidecarTTML, totalDuration: track.duration),
-               !doc.lines.isEmpty {
-                memoryCache[track.id] = doc
-                return doc
-            }
-
-            let lrcURL = baseURL.appendingPathExtension("lrc")
-            if FileManager.default.fileExists(atPath: lrcURL.path),
-               let content = Self.readTextFile(at: lrcURL),
-               let doc = LRCParser.parse(rawText: content, source: .sidecarLRC, totalDuration: track.duration),
-               !doc.lines.isEmpty {
-                memoryCache[track.id] = doc
-                return doc
+            if let sidecarDoc = resolveSidecarFile(for: fileURL, totalDuration: track.duration) {
+                memoryCache[track.id] = sidecarDoc
+                return sidecarDoc
             }
         }
 
@@ -246,17 +306,173 @@ actor DefaultLyricsManager: LyricsProvider {
         // 3. Local SQLite cache
         if let cachedRow = try? await database.dbWriter.read({ db in
             try LyricsCacheRecord.fetchOne(db, key: track.id)
-        }),
-           let doc = parseAutoDetectingFormat(
-               rawText: cachedRow.rawContent,
-               source: .embedded,
-               totalDuration: track.duration
-           ) {
+        }) {
+            let cachedSource = LyricsSourceKind(rawValue: cachedRow.source) ?? .lrclib
+            if let doc = parseAutoDetectingFormat(
+                rawText: cachedRow.rawContent,
+                source: cachedSource,
+                totalDuration: track.duration
+            ) {
+                memoryCache[track.id] = doc
+                return doc
+            }
+        }
+
+        // 4. Automatic Online Synced Lyrics Fallback via LRCLIB (when enabled)
+        let onlineEnabled = (UserDefaults.standard.object(forKey: "auric.onlineLyricsEnabled") as? Bool) ?? true
+        if onlineEnabled,
+           let fetchedRaw = await fetchOnlineLRCLIBLyrics(for: track),
+           let doc = parseAutoDetectingFormat(rawText: fetchedRaw, source: .lrclib, totalDuration: track.duration),
+           !doc.lines.isEmpty {
             memoryCache[track.id] = doc
+            let record = LyricsCacheRecord(
+                trackId: track.id,
+                source: LyricsSourceKind.lrclib.rawValue,
+                format: doc.isTimeSynced ? "lrc" : "plain",
+                rawContent: fetchedRaw,
+                updatedAt: Date()
+            )
+            try? await database.dbWriter.write { db in
+                try record.save(db)
+            }
             return doc
         }
 
         return nil
+    }
+
+    private func resolveSidecarFile(for audioURL: URL, totalDuration: TimeInterval) -> LyricsDocument? {
+        let fm = FileManager.default
+        let baseName = audioURL.deletingPathExtension().lastPathComponent
+        let folderURL = audioURL.deletingLastPathComponent()
+        let candidateFolders = [
+            folderURL,
+            folderURL.appendingPathComponent("Lyrics", isDirectory: true),
+            folderURL.appendingPathComponent("lyrics", isDirectory: true)
+        ]
+
+        for dir in candidateFolders {
+            for ext in ["ttml", "TTML"] {
+                let candidate = dir.appendingPathComponent(baseName).appendingPathExtension(ext)
+                if fm.fileExists(atPath: candidate.path),
+                   let data = try? Data(contentsOf: candidate),
+                   let doc = TTMLParser.parse(data: data, source: .sidecarTTML, totalDuration: totalDuration),
+                   !doc.lines.isEmpty {
+                    return doc
+                }
+            }
+            for ext in ["lrc", "LRC"] {
+                let candidate = dir.appendingPathComponent(baseName).appendingPathExtension(ext)
+                if fm.fileExists(atPath: candidate.path),
+                   let content = Self.readTextFile(at: candidate),
+                   let doc = LRCParser.parse(rawText: content, source: .sidecarLRC, totalDuration: totalDuration),
+                   !doc.lines.isEmpty {
+                    return doc
+                }
+            }
+        }
+        return nil
+    }
+
+    private struct LRCLIBEntry: Decodable {
+        let trackName: String?
+        let artistName: String?
+        let albumName: String?
+        let duration: Double?
+        let instrumental: Bool?
+        let plainLyrics: String?
+        let syncedLyrics: String?
+    }
+
+    private func fetchOnlineLRCLIBLyrics(for track: EffectiveTrack) async -> String? {
+        let title = track.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let artist = track.artist.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty, title.lowercased() != "unknown title" else { return nil }
+
+        // Polite rate limit spacing
+        let elapsed = Date().timeIntervalSince(lastNetworkRequestTime)
+        if elapsed < 0.25 {
+            try? await Task.sleep(nanoseconds: UInt64((0.25 - elapsed) * 1_000_000_000))
+        }
+        lastNetworkRequestTime = Date()
+
+        // Step A: Try exact match via /api/get
+        var getComponents = URLComponents(string: "https://lrclib.net/api/get")
+        var queryItems: [URLQueryItem] = [
+            URLQueryItem(name: "track_name", value: title),
+            URLQueryItem(name: "artist_name", value: artist)
+        ]
+        if !track.album.isEmpty && track.album.lowercased() != "unknown album" {
+            queryItems.append(URLQueryItem(name: "album_name", value: track.album))
+        }
+        if track.duration > 1 {
+            queryItems.append(URLQueryItem(name: "duration", value: String(Int(track.duration.rounded()))))
+        }
+        getComponents?.queryItems = queryItems
+
+        if let getURL = getComponents?.url,
+           let data = await performLyricsGET(url: getURL),
+           let entry = try? JSONDecoder().decode(LRCLIBEntry.self, from: data) {
+            if let synced = entry.syncedLyrics?.trimmingCharacters(in: .whitespacesAndNewlines), !synced.isEmpty {
+                return synced
+            }
+            if let plain = entry.plainLyrics?.trimmingCharacters(in: .whitespacesAndNewlines), !plain.isEmpty {
+                return plain
+            }
+        }
+
+        // Step B: Fallback to /api/search with TrackIdentityMatcher duration & edition scoring
+        var searchComponents = URLComponents(string: "https://lrclib.net/api/search")
+        searchComponents?.queryItems = [
+            URLQueryItem(name: "track_name", value: title),
+            URLQueryItem(name: "artist_name", value: artist)
+        ]
+        guard let searchURL = searchComponents?.url,
+              let data = await performLyricsGET(url: searchURL),
+              let candidates = try? JSONDecoder().decode([LRCLIBEntry].self, from: data),
+              !candidates.isEmpty else {
+            return nil
+        }
+
+        var bestSynced: (score: Int, text: String)?
+        var bestPlain: (score: Int, text: String)?
+
+        for cand in candidates {
+            guard cand.instrumental != true else { continue }
+            let score = TrackIdentityMatcher.scoreCandidate(
+                expectedTitle: title,
+                expectedArtist: artist,
+                expectedDurationSeconds: track.duration,
+                candidateTitle: cand.trackName ?? "",
+                candidateArtist: cand.artistName ?? "",
+                candidateDurationSeconds: cand.duration
+            )
+            guard score >= 55 else { continue }
+
+            if let synced = cand.syncedLyrics?.trimmingCharacters(in: .whitespacesAndNewlines), !synced.isEmpty {
+                if bestSynced == nil || score > bestSynced!.score {
+                    bestSynced = (score, synced)
+                }
+            } else if let plain = cand.plainLyrics?.trimmingCharacters(in: .whitespacesAndNewlines), !plain.isEmpty {
+                if bestPlain == nil || score > bestPlain!.score {
+                    bestPlain = (score, plain)
+                }
+            }
+        }
+
+        return bestSynced?.text ?? bestPlain?.text
+    }
+
+    private func performLyricsGET(url: URL) async -> Data? {
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 6.0
+        request.setValue("Auric/1.0 (iOS Hi-Res Audio Player)", forHTTPHeaderField: "User-Agent")
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              let http = response as? HTTPURLResponse,
+              (200 ... 299).contains(http.statusCode) else {
+            return nil
+        }
+        return data
     }
 
     private func parseAutoDetectingFormat(

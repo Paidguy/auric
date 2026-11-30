@@ -21,7 +21,7 @@ struct ArtworkPalette: Sendable, Equatable {
 actor ArtworkCache {
     static let shared = ArtworkCache()
 
-    private let memoryCache = NSCache<NSString, UIImage>()
+    nonisolated(unsafe) private let memoryCache = NSCache<NSString, UIImage>()
     private var paletteCache: [String: ArtworkPalette] = [:]
     private let cacheDirectory: URL
 
@@ -64,6 +64,13 @@ actor ArtworkCache {
         }
 
         return key
+    }
+
+    nonisolated func cachedImage(forKey key: String?, fullResolution: Bool = false) -> UIImage? {
+        guard let key, !key.isEmpty else { return nil }
+        let tier = fullResolution ? "full" : "thumb"
+        let memKey = "\(key)_\(tier)" as NSString
+        return memoryCache.object(forKey: memKey)
     }
 
     func image(forKey key: String?, fullResolution: Bool = false) -> UIImage? {

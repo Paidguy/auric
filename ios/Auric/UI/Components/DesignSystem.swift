@@ -424,13 +424,17 @@ struct ArtworkImageView: View {
 
     @State private var loadedImage: UIImage?
 
+    private var activeImage: UIImage? {
+        loadedImage ?? ArtworkCache.shared.cachedImage(forKey: artworkKey, fullResolution: fullResolution)
+    }
+
     var body: some View {
         Color.clear
             .overlay {
                 ZStack {
                     Color(uiColor: .secondarySystemFill)
 
-                    if let image = loadedImage {
+                    if let image = activeImage {
                         Image(uiImage: image)
                             .resizable()
                             .scaledToFill()
@@ -455,6 +459,10 @@ struct ArtworkImageView: View {
             .task(id: "\(artworkKey ?? "none")_\(fullResolution)") {
                 guard let key = artworkKey, !key.isEmpty else {
                     loadedImage = nil
+                    return
+                }
+                if let memoryHit = ArtworkCache.shared.cachedImage(forKey: key, fullResolution: fullResolution) {
+                    loadedImage = memoryHit
                     return
                 }
                 loadedImage = await ArtworkCache.shared.image(forKey: key, fullResolution: fullResolution)

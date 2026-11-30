@@ -4,6 +4,7 @@ enum TrackSortOrder: String, CaseIterable, Identifiable, Codable, Sendable {
     case title = "Title"
     case artist = "Artist"
     case album = "Album"
+    case trackNumber = "Track Number"
     case dateAdded = "Recently Added"
     case recentlyPlayed = "Recently Played"
     case duration = "Duration"
@@ -14,7 +15,7 @@ enum TrackSortOrder: String, CaseIterable, Identifiable, Codable, Sendable {
 
     var defaultAscending: Bool {
         switch self {
-        case .title, .artist, .album:
+        case .title, .artist, .album, .trackNumber:
             return true
         case .dateAdded, .recentlyPlayed, .duration, .playCount, .year:
             return false
@@ -25,6 +26,8 @@ enum TrackSortOrder: String, CaseIterable, Identifiable, Codable, Sendable {
         switch self {
         case .title, .artist, .album:
             return ascending ? "A–Z" : "Z–A"
+        case .trackNumber:
+            return ascending ? "1–9" : "9–1"
         case .dateAdded:
             return ascending ? "Oldest First" : "Newest First"
         case .recentlyPlayed:
@@ -68,6 +71,24 @@ enum TrackSortOrder: String, CaseIterable, Identifiable, Codable, Sendable {
                 let trkB = b.trackNumber ?? Int.max
                 if trkA != trkB {
                     return ascending ? (trkA < trkB) : (trkA > trkB)
+                }
+            case .trackNumber:
+                let discA = a.discNumber ?? 1
+                let discB = b.discNumber ?? 1
+                if discA != discB {
+                    return ascending ? (discA < discB) : (discA > discB)
+                }
+                switch (a.trackNumber, b.trackNumber) {
+                case let (tA?, tB?):
+                    if tA != tB {
+                        return ascending ? (tA < tB) : (tA > tB)
+                    }
+                case (_?, nil):
+                    return true
+                case (nil, _?):
+                    return false
+                case (nil, nil):
+                    break
                 }
             case .dateAdded:
                 if a.raw.dateAdded != b.raw.dateAdded {
@@ -627,9 +648,9 @@ struct SongsAZBrowserView: View {
         return sortOrder.sort(base, ascending: sortAscending)
     }
 
-    private var groupedByLetter: [(letter: String, tracks: [EffectiveTrack])] {
+    private func buildGroupedByLetter(from tracks: [EffectiveTrack]) -> [(letter: String, tracks: [EffectiveTrack])] {
         var map: [String: [EffectiveTrack]] = [:]
-        for track in filteredTracks {
+        for track in tracks {
             let keySource: String
             switch sortOrder {
             case .artist:
@@ -649,10 +670,13 @@ struct SongsAZBrowserView: View {
     }
 
     var body: some View {
+        let tracks = filteredTracks
+        let groups = usesAlphabeticalSections ? buildGroupedByLetter(from: tracks) : []
+
         ScrollViewReader { proxy in
             ZStack(alignment: .trailing) {
                 List {
-                    if filteredTracks.isEmpty {
+                    if tracks.isEmpty {
                         ContentUnavailableView(
                             filterText.isEmpty ? "No Songs in Library" : "No Matching Songs",
                             systemImage: "music.note",
@@ -663,17 +687,17 @@ struct SongsAZBrowserView: View {
                             VStack(spacing: 10) {
                                 AuricPlayShuffleBar(
                                     onPlay: {
-                                        if let first = filteredTracks.first(where: { $0.isSupported }) {
-                                            appState.audioEngine.play(track: first, inQueue: filteredTracks)
+                                        if let first = tracks.first(where: { $0.isSupported }) {
+                                            appState.audioEngine.play(track: first, inQueue: tracks)
                                         }
                                     },
                                     onShuffle: {
-                                        appState.audioEngine.playShuffled(tracks: filteredTracks)
+                                        appState.audioEngine.playShuffled(tracks: tracks)
                                     }
                                 )
 
                                 HStack {
-                                    Text("\(filteredTracks.count) \(filteredTracks.count == 1 ? "Song" : "Songs")")
+                                    Text("\(tracks.count) \(tracks.count == 1 ? "Song" : "Songs")")
                                         .font(.caption.weight(.semibold))
                                         .foregroundStyle(.secondary)
                                     Spacer()
@@ -687,25 +711,25 @@ struct SongsAZBrowserView: View {
                         }
 
                         if usesAlphabeticalSections {
-                            ForEach(groupedByLetter, id: \.letter) { group in
+                            ForEach(groups, id: \.letter) { group in
                                 Section(group.letter) {
                                     ForEach(group.tracks) { track in
-                                        TrackRowView(track: track, appState: appState, queueContext: filteredTracks)
+                                        TrackRowView(track: track, appState: appState, queueContext: tracks)
                                             .padding(.trailing, 14)
                                     }
                                 }
                                 .id(group.letter)
                             }
                         } else {
-                            ForEach(filteredTracks) { track in
-                                TrackRowView(track: track, appState: appState, queueContext: filteredTracks)
+                            ForEach(tracks) { track in
+                                TrackRowView(track: track, appState: appState, queueContext: tracks)
                             }
                         }
                     }
                 }
                 .listStyle(.plain)
 
-                if usesAlphabeticalSections && groupedByLetter.count > 2 {
+                if usesAlphabeticalSections && groups.count > 2 {
                     VStack(spacing: 2) {
                         ForEach(orderedAlphabet, id: \.self) { letter in
                             Button {
@@ -1300,17 +1324,18 @@ struct GenreDetailView: View {
     }
 
     var body: some View {
+        let tracks = genreTracks
         List {
-            if !genreTracks.isEmpty {
+            if !tracks.isEmpty {
                 Section {
                     AuricPlayShuffleBar(
                         onPlay: {
-                            if let first = genreTracks.first(where: { $0.isSupported }) {
-                                appState.audioEngine.play(track: first, inQueue: genreTracks)
+                            if let first = tracks.first(where: { $0.isSupported }) {
+                                appState.audioEngine.play(track: first, inQueue: tracks)
                             }
                         },
                         onShuffle: {
-                            appState.audioEngine.playShuffled(tracks: genreTracks)
+                            appState.audioEngine.playShuffled(tracks: tracks)
                         }
                     )
                     .padding(.vertical, 4)
@@ -1318,8 +1343,8 @@ struct GenreDetailView: View {
                 }
             }
 
-            ForEach(genreTracks) { track in
-                TrackRowView(track: track, appState: appState, queueContext: genreTracks)
+            ForEach(tracks) { track in
+                TrackRowView(track: track, appState: appState, queueContext: tracks)
             }
         }
         .listStyle(.plain)
@@ -1589,12 +1614,13 @@ struct AlbumDetailView: View {
     }
 
     var body: some View {
+        let tracks = albumTracks
         ScrollView {
             VStack(spacing: 20) {
                 VStack(spacing: 18) {
                     MotionArtworkView(
                         artworkKey: album.artworkKey,
-                        audioFileURL: albumTracks.first.flatMap { appState.bookmarkManager.resolveTrackURL(for: $0.raw) },
+                        audioFileURL: tracks.first.flatMap { appState.bookmarkManager.resolveTrackURL(for: $0.raw) },
                         albumTitle: album.title,
                         albumFolderPath: album.folderPath,
                         cornerRadius: 14,
@@ -1651,12 +1677,12 @@ struct AlbumDetailView: View {
 
                     AuricPlayShuffleBar(
                         onPlay: {
-                            if let first = albumTracks.first(where: { $0.isSupported }) {
-                                appState.audioEngine.play(track: first, inQueue: albumTracks)
+                            if let first = tracks.first(where: { $0.isSupported }) {
+                                appState.audioEngine.play(track: first, inQueue: tracks)
                             }
                         },
                         onShuffle: {
-                            appState.audioEngine.playShuffled(tracks: albumTracks)
+                            appState.audioEngine.playShuffled(tracks: tracks)
                         }
                     )
                     .padding(.horizontal, 20)
@@ -1666,16 +1692,16 @@ struct AlbumDetailView: View {
                     .padding(.horizontal, 20)
 
                 VStack(spacing: 0) {
-                    ForEach(Array(albumTracks.enumerated()), id: \.element.id) { idx, track in
+                    ForEach(Array(tracks.enumerated()), id: \.element.id) { idx, track in
                         TrackRowView(
                             track: track,
                             appState: appState,
-                            queueContext: albumTracks,
+                            queueContext: tracks,
                             albumTrackNumber: track.trackNumber ?? (idx + 1)
                         )
                         .padding(.horizontal, 20)
 
-                        if idx + 1 < albumTracks.count {
+                        if idx + 1 < tracks.count {
                             Divider()
                                 .padding(.leading, 52)
                                 .padding(.trailing, 20)
@@ -1689,7 +1715,7 @@ struct AlbumDetailView: View {
                             .font(.footnote.weight(.medium))
                             .foregroundStyle(.secondary)
                     }
-                    Text("\(albumTracks.count) \(albumTracks.count == 1 ? "song" : "songs"), \(Formatters.formatDuration(album.totalDuration))")
+                    Text("\(tracks.count) \(tracks.count == 1 ? "song" : "songs"), \(Formatters.formatDuration(album.totalDuration))")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
