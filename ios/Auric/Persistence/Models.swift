@@ -122,6 +122,9 @@ struct TrackRecord: Codable, FetchableRecord, MutablePersistableRecord, Identifi
     var dateAdded: Date
     var lastPlayedAt: Date?
     var playCount: Int
+    var contentHash: String? = nil
+    var isAvailable: Bool = true
+    var bookmarkData: Data? = nil
 
     mutating func didInsert(_ inserted: InsertionSuccess) {
         id = inserted.rowID
@@ -237,6 +240,22 @@ struct LyricsCacheRecord: Codable, FetchableRecord, PersistableRecord, Identifia
     var id: Int64 { trackId }
 }
 
+// MARK: - Animated Artwork Cache Record
+
+struct AnimatedArtworkCacheRecord: Codable, FetchableRecord, PersistableRecord, Identifiable, Hashable, Sendable {
+    static let databaseTableName = "animated_artwork_cache"
+
+    var lookupKey: String
+    var artist: String
+    var album: String
+    var squareHLSURL: String?
+    var tallHLSURL: String?
+    var isNegativeCache: Bool
+    var updatedAt: Date
+
+    var id: String { lookupKey }
+}
+
 // MARK: - Effective Track (Merged with Overrides & Favorite state)
 
 struct EffectiveTrack: Identifiable, Hashable, Sendable {
@@ -271,4 +290,6 @@ struct EffectiveTrack: Identifiable, Hashable, Sendable {
     var qualityBadge: String { raw.qualityBadge }
     var replayGainTrackDb: Double? { raw.replayGainTrackDb }
     var replayGainAlbumDb: Double? { raw.replayGainAlbumDb }
+    var isAvailable: Bool { raw.isAvailable }
+    var contentHash: String? { raw.contentHash }
 }

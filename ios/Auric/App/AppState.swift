@@ -698,6 +698,12 @@ final class AppState {
         }
     }
 
+    func cancelScan() {
+        Task {
+            await scanner.cancelCurrentScan()
+        }
+    }
+
     func rescanAllFolders() {
         Task {
             await rescanAllFoldersAsync()
@@ -727,8 +733,87 @@ final class AppState {
                             systemImage: "checkmark.circle.fill"
                         )
                     }
+                    self.resolveMissingStaticArtworksInBackground()
                 }
             }
+        }
+    }
+
+    /// Background pass that resolves missing static album artwork via MusicBrainz + Cover Art Archive / iTunes
+    /// when neither embedded tags nor local folder artwork were present.
+    func resolveMissingStaticArtworksInBackground() {
+        let albumsNeedingArt = albums.filter { ($0.artworkKey ?? "").isEmpty && $0.title != "Unknown Album" }
+        guard !albumsNeedingArt.isEmpty else { return }
+
+        Task.detached(priority: .utility) { [weak self] in
+            guard let self else { return }
+            var didResolveAny = false
+            for album in albumsNeedingArt.prefix(15) {
+                if Task.isCancelled { break }
+                if let resolvedKey = await MusicBrainzService.shared.resolveMissingAlbumArtworkIfNeeded(
+                    albumTitle: album.title,
+                    artist: album.albumArtist,
+                    trackTitle: nil
+                ), !resolvedKey.isEmpty {
+                    didResolveAny = true
+                }
+            }
+            if didResolveAny {
+                await MainActor.run { [weak self] in
+                    self?.reloadFromDatabase()
+                }
+            }
+        }
+    }
+
+    /// Manually relinks a missing/unavailable TrackRecord to a user-selected audio file URL while preserving its permanent track ID.
+    func relinkMissingTrack(_ track: EffectiveTrack, toFileURL url: URL) {
+        let didStart = url.startAccessingSecurityScopedResource()
+        defer {
+            if didStart { url.stopAccessingSecurityScopedResource() }
+        }
+
+        let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+        let fileSize = Int64(values?.fileSize ?? 0)
+        let mtime = values?.contentModificationDate?.timeIntervalSince1970 ?? Date().timeIntervalSince1970
+        let contentHash = AudioFileHasher.computeContentHash(for: url, fileSize: fileSize)
+        let bookmark = (try? url.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil))
+            ?? (try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil))
+
+        var matchedFolderId: Int64? = nil
+        var relativePath = url.lastPathComponent
+        for folder in folders {
+            if let rootURL = bookmarkManager.resolveFolderURL(for: folder) {
+                let rootPath = rootURL.standardizedFileURL.path
+                let fullPath = url.standardizedFileURL.path
+                if fullPath.hasPrefix(rootPath) {
+                    matchedFolderId = folder.id
+                    var rel = String(fullPath.dropFirst(rootPath.count))
+                    while rel.hasPrefix("/") { rel.removeFirst() }
+                    relativePath = rel
+                    break
+                }
+            }
+        }
+
+        do {
+            try database.relinkTrack(
+                trackId: track.id,
+                toFileURL: url,
+                folderId: matchedFolderId,
+                relativePath: relativePath,
+                fileSize: fileSize,
+                modifiedAt: mtime,
+                contentHash: contentHash,
+                bookmarkData: bookmark
+            )
+            reloadFromDatabase()
+            Haptics.success()
+            showToast("Relinked \"\(track.title)\"", systemImage: "link.badge.plus")
+        } catch {
+            AppLogger.database.error("Failed to relink track \(track.id): \(error.localizedDescription, privacy: .public)")
+            Haptics.error()
+            showToast("Could not relink audio file", systemImage: "exclamationmark.triangle.fill", isError: true)
         }
     }
 

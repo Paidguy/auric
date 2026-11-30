@@ -106,6 +106,12 @@ final class FolderBookmarkManager {
             activeURL.stopAccessingSecurityScopedResource()
         }
         try database.dbWriter.write { db in
+            // Preserve all TrackRecord rows (and their playlist memberships, favorites, overrides, and play history)
+            // by detaching folderId and marking them unavailable until re-linked or re-scanned in another folder.
+            try db.execute(
+                sql: "UPDATE tracks SET folderId = NULL, isAvailable = 0 WHERE folderId = ?",
+                arguments: [id]
+            )
             _ = try LibraryFolderRecord.deleteOne(db, key: id)
         }
         try database.rebuildAlbumsAndArtists()
@@ -188,6 +194,21 @@ final class FolderBookmarkManager {
             let candidate = rootURL.appendingPathComponent(track.relativePath)
             if FileManager.default.fileExists(atPath: candidate.path) {
                 return candidate
+            }
+        }
+
+        if let trackBookmark = track.bookmarkData {
+            var isStale = false
+            if let resolved = try? URL(
+                resolvingBookmarkData: trackBookmark,
+                options: [],
+                relativeTo: nil,
+                bookmarkDataIsStale: &isStale
+            ) {
+                _ = resolved.startAccessingSecurityScopedResource()
+                if FileManager.default.fileExists(atPath: resolved.path) {
+                    return resolved
+                }
             }
         }
 

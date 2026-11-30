@@ -1623,6 +1623,8 @@ struct AlbumDetailView: View {
                         audioFileURL: tracks.first.flatMap { appState.bookmarkManager.resolveTrackURL(for: $0.raw) },
                         albumTitle: album.title,
                         albumFolderPath: album.folderPath,
+                        artistName: album.albumArtist,
+                        trackTitle: tracks.first?.title,
                         cornerRadius: 14,
                         showShadow: true,
                         isPlaying: true,
@@ -1807,6 +1809,7 @@ struct TrackRowView: View {
     @State private var showInfoSheet = false
     @State private var showAddToPlaylistSheet = false
     @State private var showDeleteConfirmation = false
+    @State private var showRelinkFileImporter = false
     @State private var navigateToAlbum: AlbumRecord?
     @State private var navigateToArtist: ArtistRecord?
 
@@ -1826,6 +1829,11 @@ struct TrackRowView: View {
         HStack(spacing: 10) {
             Button {
                 guard !isEditingList else { return }
+                if !track.isAvailable {
+                    Haptics.selection()
+                    showRelinkFileImporter = true
+                    return
+                }
                 Haptics.lightImpact()
                 appState.audioEngine.play(track: track, inQueue: queueContext)
             } label: {
@@ -1849,9 +1857,16 @@ struct TrackRowView: View {
                         ZStack {
                             ArtworkImageView(artworkKey: track.artworkKey, cornerRadius: 7)
                                 .frame(width: 48, height: 48)
-                                .opacity(track.isSupported ? 1.0 : 0.45)
+                                .opacity((track.isSupported && track.isAvailable) ? 1.0 : 0.45)
 
-                            if isCurrentTrack {
+                            if !track.isAvailable {
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(Color.black.opacity(0.45))
+                                    .frame(width: 48, height: 48)
+                                Image(systemName: "exclamationmark.arrow.triangle.2.circlepath")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(.white.opacity(0.9))
+                            } else if isCurrentTrack {
                                 RoundedRectangle(cornerRadius: 7, style: .continuous)
                                     .fill(Color.black.opacity(0.45))
                                     .frame(width: 48, height: 48)
@@ -1872,7 +1887,7 @@ struct TrackRowView: View {
                                 .foregroundStyle(
                                     isCurrentTrack
                                         ? AuricTheme.appleMusicRed
-                                        : (track.isSupported ? .primary : .secondary)
+                                        : ((track.isSupported && track.isAvailable) ? .primary : .secondary)
                                 )
                                 .lineLimit(1)
 
@@ -1883,7 +1898,12 @@ struct TrackRowView: View {
                             }
                         }
 
-                        if albumTrackNumber == nil {
+                        if !track.isAvailable {
+                            Text("File Moved · Reimport or Tap to Locate")
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                                .lineLimit(1)
+                        } else if albumTrackNumber == nil {
                             HStack(spacing: 5) {
                                 Text(track.artist)
                                     .font(.subheadline)
@@ -1926,6 +1946,14 @@ struct TrackRowView: View {
         .contextMenu {
             trackMenuActions
         }
+        .fileImporter(
+            isPresented: $showRelinkFileImporter,
+            allowedContentTypes: [.audio],
+            allowsMultipleSelection: false
+        ) { result in
+            guard case .success(let urls) = result, let url = urls.first else { return }
+            appState.relinkMissingTrack(track, toFileURL: url)
+        }
         .confirmationDialog(
             "Remove \"\(track.title)\"?",
             isPresented: $showDeleteConfirmation,
@@ -1963,7 +1991,16 @@ struct TrackRowView: View {
 
     @ViewBuilder
     private var trackMenuActions: some View {
-        if track.isSupported {
+        if !track.isAvailable {
+            Button {
+                showRelinkFileImporter = true
+            } label: {
+                Label("Locate Audio File...", systemImage: "link.badge.plus")
+            }
+            Divider()
+        }
+
+        if track.isSupported && track.isAvailable {
             Button {
                 appState.audioEngine.playNext(track)
             } label: {

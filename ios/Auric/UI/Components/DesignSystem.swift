@@ -1418,7 +1418,7 @@ struct M3UDocumentPicker: UIViewControllerRepresentable {
     }
 }
 
-// MARK: - Interactive 1:1 Square Picture Cropper & Playlist Cover Studio
+// MARK: - Interactive 1:1 Square Picture Cropper & Playlist Artwork Editor
 
 struct CroppableCoverImageItem: Identifiable {
     let id = UUID()
@@ -1434,13 +1434,10 @@ struct PlaylistCoverCropperSheet: View {
     @State private var committedZoomScale: CGFloat = 1.0
     @State private var panOffset: CGSize = .zero
     @State private var committedPanOffset: CGSize = .zero
-    @State private var quarterTurns: Int = 0
-    @State private var showGridLines: Bool = true
-    @State private var enhanceContrastVignette: Bool = false
     @State private var isInteracting: Bool = false
 
     private var orientedImage: UIImage {
-        Self.normalizedAndRotatedImage(sourceImage, quarterTurns: quarterTurns)
+        Self.normalizedImage(sourceImage)
     }
 
     private func clampedOffset(
@@ -1464,7 +1461,7 @@ struct PlaylistCoverCropperSheet: View {
     var body: some View {
         NavigationStack {
             GeometryReader { geo in
-                let viewportSize = min(geo.size.width - 40, min(geo.size.height * 0.56, 360))
+                let viewportSize = min(geo.size.width - 40, min(geo.size.height * 0.62, 360))
                 let activeImage = orientedImage
                 let imgSize = activeImage.size
                 let baseScale = max(
@@ -1474,12 +1471,12 @@ struct PlaylistCoverCropperSheet: View {
                 let dispW = imgSize.width * baseScale * zoomScale
                 let dispH = imgSize.height * baseScale * zoomScale
 
-                VStack(spacing: 20) {
-                    Text("Pinch to zoom and drag to frame your 1:1 square cover")
-                        .font(.subheadline)
-                        .foregroundStyle(.white.opacity(0.72))
-                        .multilineTextAlignment(.center)
-                        .padding(.top, 8)
+                VStack(spacing: 24) {
+                    Spacer(minLength: 8)
+
+                    Text("Move and Scale")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.white.opacity(0.75))
 
                     // Interactive 1:1 Square Crop Canvas
                     ZStack {
@@ -1491,32 +1488,20 @@ struct PlaylistCoverCropperSheet: View {
                             .frame(width: dispW, height: dispH)
                             .offset(panOffset)
 
-                        if enhanceContrastVignette {
-                            RadialGradient(
-                                colors: [Color.clear, Color.black.opacity(0.34)],
-                                center: .center,
-                                startRadius: viewportSize * 0.25,
-                                endRadius: viewportSize * 0.74
-                            )
-                            .frame(width: viewportSize, height: viewportSize)
-                            .allowsHitTesting(false)
-                        }
-
-                        // Rule-of-Thirds Alignment Grid Overlay
-                        if showGridLines || isInteracting {
+                        if isInteracting {
                             CropGridOverlayView()
                                 .frame(width: viewportSize, height: viewportSize)
-                                .opacity(isInteracting ? 0.85 : 0.42)
+                                .opacity(0.75)
                                 .allowsHitTesting(false)
                         }
 
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.92), lineWidth: 1.6)
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.92), lineWidth: 1.5)
                             .frame(width: viewportSize, height: viewportSize)
                             .allowsHitTesting(false)
                     }
                     .frame(width: viewportSize, height: viewportSize)
-                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                     .shadow(color: Color.black.opacity(0.48), radius: 22, x: 0, y: 10)
                     .contentShape(Rectangle())
                     .gesture(
@@ -1563,134 +1548,54 @@ struct PlaylistCoverCropperSheet: View {
                             )
                     )
 
-                    // Precision Zoom Slider + Quick Tools
-                    VStack(spacing: 14) {
-                        HStack(spacing: 12) {
-                            Image(systemName: "minus.magnifyingglass")
-                                .font(.subheadline)
-                                .foregroundStyle(.white.opacity(0.66))
+                    // Simple Zoom Slider
+                    HStack(spacing: 12) {
+                        Image(systemName: "minus.magnifyingglass")
+                            .font(.subheadline)
+                            .foregroundStyle(.white.opacity(0.66))
 
-                            Slider(
-                                value: Binding(
-                                    get: { zoomScale },
-                                    set: { newZoom in
-                                        zoomScale = newZoom
-                                        committedZoomScale = newZoom
-                                        panOffset = clampedOffset(
-                                            panOffset,
-                                            viewportSize: viewportSize,
-                                            imageSize: imgSize,
-                                            zoom: newZoom
-                                        )
-                                        committedPanOffset = panOffset
-                                    }
-                                ),
-                                in: 1.0 ... 4.0
-                            )
-                            .tint(AuricTheme.appleMusicRed)
-
-                            Image(systemName: "plus.magnifyingglass")
-                                .font(.subheadline)
-                                .foregroundStyle(.white.opacity(0.66))
-
-                            Text(String(format: "%.1f×", zoomScale))
-                                .font(.caption.weight(.semibold).monospacedDigit())
-                                .foregroundStyle(.white.opacity(0.84))
-                                .frame(width: 38, alignment: .trailing)
-                        }
-                        .padding(.horizontal, 24)
-
-                        // Quick Action Toolbar: Rotate 90°, Grid Toggle, Studio Vignette, Reset
-                        HStack(spacing: 12) {
-                            Button {
-                                Haptics.selection()
-                                withAnimation(.spring(response: 0.26, dampingFraction: 0.82)) {
-                                    quarterTurns = (quarterTurns + 1) % 4
-                                    panOffset = .zero
-                                    committedPanOffset = .zero
-                                }
-                            } label: {
-                                Label("Rotate 90°", systemImage: "rotate.right")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 8)
-                                    .background(Color.white.opacity(0.14), in: Capsule())
-                            }
-                            .buttonStyle(.plain)
-
-                            Button {
-                                Haptics.selection()
-                                showGridLines.toggle()
-                            } label: {
-                                Label("Grid", systemImage: showGridLines ? "squareshape.split.3x3" : "square")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(showGridLines ? Color.black : Color.white)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 8)
-                                    .background(
-                                        showGridLines ? Color.white.opacity(0.90) : Color.white.opacity(0.14),
-                                        in: Capsule()
+                        Slider(
+                            value: Binding(
+                                get: { zoomScale },
+                                set: { newZoom in
+                                    zoomScale = newZoom
+                                    committedZoomScale = newZoom
+                                    panOffset = clampedOffset(
+                                        panOffset,
+                                        viewportSize: viewportSize,
+                                        imageSize: imgSize,
+                                        zoom: newZoom
                                     )
-                            }
-                            .buttonStyle(.plain)
-
-                            Button {
-                                Haptics.selection()
-                                enhanceContrastVignette.toggle()
-                            } label: {
-                                Label("Vignette", systemImage: "circle.lefthalf.filled")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(enhanceContrastVignette ? Color.black : Color.white)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 8)
-                                    .background(
-                                        enhanceContrastVignette ? Color.white.opacity(0.90) : Color.white.opacity(0.14),
-                                        in: Capsule()
-                                    )
-                            }
-                            .buttonStyle(.plain)
-
-                            Button {
-                                Haptics.selection()
-                                withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                                    zoomScale = 1.0
-                                    committedZoomScale = 1.0
-                                    panOffset = .zero
-                                    committedPanOffset = .zero
-                                    quarterTurns = 0
-                                    enhanceContrastVignette = false
+                                    committedPanOffset = panOffset
                                 }
-                            } label: {
-                                Label("Reset", systemImage: "arrow.counterclockwise")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.white.opacity(0.86))
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 8)
-                                    .background(Color.white.opacity(0.14), in: Capsule())
-                            }
-                            .buttonStyle(.plain)
-                        }
+                            ),
+                            in: 1.0 ... 4.0
+                        )
+                        .tint(AuricTheme.appleMusicRed)
+
+                        Image(systemName: "plus.magnifyingglass")
+                            .font(.subheadline)
+                            .foregroundStyle(.white.opacity(0.66))
                     }
+                    .padding(.horizontal, 32)
 
-                    Spacer(minLength: 8)
+                    Spacer()
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color(red: 0.07, green: 0.07, blue: 0.09).ignoresSafeArea())
+                .background(Color(red: 0.06, green: 0.06, blue: 0.08).ignoresSafeArea())
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("Cancel") { dismiss() }
                             .foregroundStyle(.white)
                     }
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("Use Cover") {
+                        Button("Save") {
                             Haptics.success()
                             if let data = Self.renderCroppedSquareJPEG(
                                 image: activeImage,
                                 viewportSize: viewportSize,
                                 zoomScale: zoomScale,
-                                panOffset: panOffset,
-                                applyVignette: enhanceContrastVignette
+                                panOffset: panOffset
                             ) {
                                 onCropConfirmed(data)
                             }
@@ -1701,35 +1606,22 @@ struct PlaylistCoverCropperSheet: View {
                     }
                 }
             }
-            .navigationTitle("Crop Cover")
+            .navigationTitle("Crop Artwork")
             .navigationBarTitleDisplayMode(.inline)
             .preferredColorScheme(.dark)
         }
         .auricSheetPresentation()
     }
 
-    static func normalizedAndRotatedImage(_ image: UIImage, quarterTurns: Int) -> UIImage {
-        let turns = ((quarterTurns % 4) + 4) % 4
+    static func normalizedImage(_ image: UIImage) -> UIImage {
+        if image.imageOrientation == .up { return image }
         let srcSize = image.size
         guard srcSize.width > 0, srcSize.height > 0 else { return image }
-
-        let targetSize = (turns % 2 == 1)
-            ? CGSize(width: srcSize.height, height: srcSize.width)
-            : srcSize
-
         let format = UIGraphicsImageRendererFormat.default()
         format.scale = 1.0
-        let renderer = UIGraphicsImageRenderer(size: targetSize, format: format)
-        return renderer.image { ctx in
-            let cg = ctx.cgContext
-            cg.translateBy(x: targetSize.width / 2, y: targetSize.height / 2)
-            cg.rotate(by: CGFloat(turns) * (.pi / 2))
-            image.draw(in: CGRect(
-                x: -srcSize.width / 2,
-                y: -srcSize.height / 2,
-                width: srcSize.width,
-                height: srcSize.height
-            ))
+        let renderer = UIGraphicsImageRenderer(size: srcSize, format: format)
+        return renderer.image { _ in
+            image.draw(in: CGRect(origin: .zero, size: srcSize))
         }
     }
 
@@ -1737,8 +1629,7 @@ struct PlaylistCoverCropperSheet: View {
         image: UIImage,
         viewportSize: CGFloat,
         zoomScale: CGFloat,
-        panOffset: CGSize,
-        applyVignette: Bool
+        panOffset: CGSize
     ) -> Data? {
         let outputDimension: CGFloat = 1200
         let imgSize = image.size
@@ -1764,31 +1655,7 @@ struct PlaylistCoverCropperSheet: View {
         let rendered = renderer.image { ctx in
             UIColor.black.setFill()
             ctx.fill(CGRect(x: 0, y: 0, width: outputDimension, height: outputDimension))
-
             image.draw(in: CGRect(x: drawX, y: drawY, width: drawW, height: drawH))
-
-            if applyVignette {
-                let colors = [
-                    UIColor.clear.cgColor,
-                    UIColor.black.withAlphaComponent(0.38).cgColor
-                ] as CFArray
-                let locations: [CGFloat] = [0.42, 1.0]
-                if let gradient = CGGradient(
-                    colorsSpace: CGColorSpaceCreateDeviceRGB(),
-                    colors: colors,
-                    locations: locations
-                ) {
-                    let center = CGPoint(x: outputDimension / 2, y: outputDimension / 2)
-                    ctx.cgContext.drawRadialGradient(
-                        gradient,
-                        startCenter: center,
-                        startRadius: outputDimension * 0.15,
-                        endCenter: center,
-                        endRadius: outputDimension * 0.74,
-                        options: .drawsAfterEndLocation
-                    )
-                }
-            }
         }
         return rendered.jpegData(compressionQuality: 0.90)
     }
@@ -1815,180 +1682,6 @@ private struct CropGridOverlayView: View {
     }
 }
 
-// MARK: - Apple Music Editorial Cover Studio Generator for Playlists
-
-struct PlaylistCoverPresetStyle: Identifiable, Equatable {
-    let id: String
-    let name: String
-    let topColor: UIColor
-    let bottomColor: UIColor
-    let accentColor: UIColor
-
-    var swiftUIColors: [Color] {
-        [Color(uiColor: topColor), Color(uiColor: bottomColor)]
-    }
-
-    static let presets: [PlaylistCoverPresetStyle] = [
-        PlaylistCoverPresetStyle(
-            id: "crimson",
-            name: "Crimson Pulse",
-            topColor: UIColor(red: 0.98, green: 0.16, blue: 0.28, alpha: 1),
-            bottomColor: UIColor(red: 0.42, green: 0.05, blue: 0.18, alpha: 1),
-            accentColor: UIColor(red: 1.0, green: 0.62, blue: 0.56, alpha: 1)
-        ),
-        PlaylistCoverPresetStyle(
-            id: "midnight",
-            name: "Midnight Indigo",
-            topColor: UIColor(red: 0.22, green: 0.28, blue: 0.92, alpha: 1),
-            bottomColor: UIColor(red: 0.06, green: 0.07, blue: 0.26, alpha: 1),
-            accentColor: UIColor(red: 0.48, green: 0.78, blue: 1.0, alpha: 1)
-        ),
-        PlaylistCoverPresetStyle(
-            id: "emerald",
-            name: "Emerald Studio",
-            topColor: UIColor(red: 0.10, green: 0.76, blue: 0.54, alpha: 1),
-            bottomColor: UIColor(red: 0.03, green: 0.24, blue: 0.20, alpha: 1),
-            accentColor: UIColor(red: 0.62, green: 1.0, blue: 0.80, alpha: 1)
-        ),
-        PlaylistCoverPresetStyle(
-            id: "solar",
-            name: "Solar Gold",
-            topColor: UIColor(red: 0.98, green: 0.64, blue: 0.14, alpha: 1),
-            bottomColor: UIColor(red: 0.56, green: 0.18, blue: 0.06, alpha: 1),
-            accentColor: UIColor(red: 1.0, green: 0.90, blue: 0.52, alpha: 1)
-        ),
-        PlaylistCoverPresetStyle(
-            id: "violet",
-            name: "Cyber Violet",
-            topColor: UIColor(red: 0.68, green: 0.22, blue: 0.96, alpha: 1),
-            bottomColor: UIColor(red: 0.22, green: 0.05, blue: 0.42, alpha: 1),
-            accentColor: UIColor(red: 0.96, green: 0.58, blue: 1.0, alpha: 1)
-        ),
-        PlaylistCoverPresetStyle(
-            id: "ocean",
-            name: "Ocean Glass",
-            topColor: UIColor(red: 0.08, green: 0.68, blue: 0.92, alpha: 1),
-            bottomColor: UIColor(red: 0.04, green: 0.18, blue: 0.44, alpha: 1),
-            accentColor: UIColor(red: 0.62, green: 0.94, blue: 1.0, alpha: 1)
-        ),
-        PlaylistCoverPresetStyle(
-            id: "coral",
-            name: "Sunset Coral",
-            topColor: UIColor(red: 1.0, green: 0.38, blue: 0.34, alpha: 1),
-            bottomColor: UIColor(red: 0.52, green: 0.10, blue: 0.34, alpha: 1),
-            accentColor: UIColor(red: 1.0, green: 0.82, blue: 0.64, alpha: 1)
-        ),
-        PlaylistCoverPresetStyle(
-            id: "obsidian",
-            name: "Obsidian Mono",
-            topColor: UIColor(red: 0.26, green: 0.27, blue: 0.31, alpha: 1),
-            bottomColor: UIColor(red: 0.07, green: 0.07, blue: 0.09, alpha: 1),
-            accentColor: UIColor(red: 0.96, green: 0.79, blue: 0.34, alpha: 1)
-        )
-    ]
-
-    static let symbolChoices: [String] = [
-        "music.note.list",
-        "waveform",
-        "headphones",
-        "sparkles",
-        "star.fill",
-        "heart.fill",
-        "flame.fill",
-        "bolt.fill",
-        "moon.stars.fill",
-        "guitars.fill",
-        "pianokeys",
-        "speaker.wave.3.fill"
-    ]
-
-    static func renderStudioCoverJPEG(
-        style: PlaylistCoverPresetStyle,
-        symbolName: String,
-        titleText: String?
-    ) -> Data? {
-        let size: CGFloat = 1200
-        let format = UIGraphicsImageRendererFormat.default()
-        format.scale = 1.0
-        format.opaque = true
-
-        let renderer = UIGraphicsImageRenderer(size: CGSize(width: size, height: size), format: format)
-        let image = renderer.image { ctx in
-            let cg = ctx.cgContext
-            let colorSpace = CGColorSpaceCreateDeviceRGB()
-
-            // 1. Diagonal Rich Gradient Backdrop
-            let gradColors = [style.topColor.cgColor, style.bottomColor.cgColor] as CFArray
-            if let gradient = CGGradient(colorsSpace: colorSpace, colors: gradColors, locations: [0.0, 1.0]) {
-                cg.drawLinearGradient(
-                    gradient,
-                    start: CGPoint(x: 0, y: 0),
-                    end: CGPoint(x: size, y: size),
-                    options: []
-                )
-            }
-
-            // 2. Soft Radial Specular Bloom
-            let bloomColors = [
-                style.accentColor.withAlphaComponent(0.38).cgColor,
-                UIColor.clear.cgColor
-            ] as CFArray
-            if let bloom = CGGradient(colorsSpace: colorSpace, colors: bloomColors, locations: [0.0, 1.0]) {
-                cg.drawRadialGradient(
-                    bloom,
-                    startCenter: CGPoint(x: size * 0.72, y: size * 0.24),
-                    startRadius: 10,
-                    endCenter: CGPoint(x: size * 0.72, y: size * 0.24),
-                    endRadius: size * 0.65,
-                    options: []
-                )
-            }
-
-            // 3. Geometric Prism Accent (Apple Music Editorial Motif)
-            cg.saveGState()
-            cg.translateBy(x: size * 0.18, y: size * 0.52)
-            cg.rotate(by: 0.62)
-            let prismPath = UIBezierPath(
-                roundedRect: CGRect(x: -size * 0.36, y: -size * 0.36, width: size * 0.72, height: size * 0.72),
-                cornerRadius: 110
-            )
-            UIColor.white.withAlphaComponent(0.10).setFill()
-            prismPath.fill()
-            cg.restoreGState()
-
-            // 4. Center or Top-Left SF Symbol Artwork
-            let trimmedTitle = (titleText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let hasTitle = !trimmedTitle.isEmpty
-            let symbolPointSize: CGFloat = hasTitle ? 240 : 340
-            let symbolConfig = UIImage.SymbolConfiguration(pointSize: symbolPointSize, weight: .bold)
-            if let symbolImage = UIImage(systemName: symbolName, withConfiguration: symbolConfig)?
-                .withTintColor(.white, renderingMode: .alwaysOriginal) {
-                let symSize = symbolImage.size
-                let symX = hasTitle ? 96 : (size - symSize.width) / 2
-                let symY = hasTitle ? 110 : (size - symSize.height) / 2
-                symbolImage.draw(in: CGRect(x: symX, y: symY, width: symSize.width, height: symSize.height))
-            }
-
-            // 5. Optional Bold Apple Music Editorial Title Overlay at Bottom-Left
-            if hasTitle {
-                let paragraph = NSMutableParagraphStyle()
-                paragraph.alignment = .left
-                paragraph.lineBreakMode = .byWordWrapping
-
-                let font = UIFont.systemFont(ofSize: 124, weight: .heavy)
-                let attrs: [NSAttributedString.Key: Any] = [
-                    .font: font,
-                    .foregroundColor: UIColor.white,
-                    .paragraphStyle: paragraph
-                ]
-                let textRect = CGRect(x: 92, y: size - 390, width: size - 184, height: 300)
-                (trimmedTitle as NSString).draw(with: textRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: attrs, context: nil)
-            }
-        }
-        return image.jpegData(compressionQuality: 0.92)
-    }
-}
-
 struct PlaylistCoverEditorSection: View {
     @Binding var customArtworkKey: String?
     var fallbackMosaicKeys: [String]
@@ -1998,169 +1691,48 @@ struct PlaylistCoverEditorSection: View {
     @State private var selectedPhotoItem: PhotosPickerItem?
     @State private var showFileImporter: Bool = false
     @State private var croppableItem: CroppableCoverImageItem?
-    @State private var showPresetStudio: Bool = false
-    @State private var selectedPreset: PlaylistCoverPresetStyle = PlaylistCoverPresetStyle.presets[0]
-    @State private var selectedSymbol: String = "music.note.list"
-    @State private var includeTitleOnStudioCover: Bool = true
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 16) {
-                PlaylistMosaicCoverView(
-                    artworkKeys: customArtworkKey.map { [$0] } ?? fallbackMosaicKeys,
-                    cornerRadius: 14,
-                    isSmartPlaylist: isSmartPlaylist
-                )
-                .frame(width: 88, height: 88)
-                .shadow(color: Color.black.opacity(0.18), radius: 10, x: 0, y: 4)
+        HStack(spacing: 16) {
+            PlaylistMosaicCoverView(
+                artworkKeys: customArtworkKey.map { [$0] } ?? fallbackMosaicKeys,
+                cornerRadius: 14,
+                isSmartPlaylist: isSmartPlaylist
+            )
+            .frame(width: 88, height: 88)
+            .shadow(color: Color.black.opacity(0.18), radius: 10, x: 0, y: 4)
 
-                VStack(alignment: .leading, spacing: 8) {
-                    PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
-                        Label("Choose & Crop Photo...", systemImage: "crop")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(AuricTheme.appleMusicRed)
-                    }
-
-                    HStack(spacing: 12) {
-                        Button {
-                            Haptics.selection()
-                            showFileImporter = true
-                        } label: {
-                            Label("From Files", systemImage: "folder")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.primary)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(Color.secondary.opacity(0.14), in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-
-                        if let key = customArtworkKey, !key.isEmpty {
-                            Button {
-                                Haptics.selection()
-                                Task {
-                                    if let existingImage = await ArtworkCache.shared.image(forKey: key, fullResolution: true) {
-                                        await MainActor.run {
-                                            croppableItem = CroppableCoverImageItem(image: existingImage)
-                                        }
-                                    }
-                                }
-                            } label: {
-                                Label("Re-Crop", systemImage: "crop.rotate")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.primary)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 5)
-                                    .background(Color.secondary.opacity(0.14), in: Capsule())
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-
-                    HStack(spacing: 12) {
-                        Button {
-                            Haptics.selection()
-                            withAnimation(.snappy(duration: 0.24)) {
-                                showPresetStudio.toggle()
-                            }
-                        } label: {
-                            Label(
-                                showPresetStudio ? "Hide Cover Studio" : "Cover Studio",
-                                systemImage: "paintbrush.pointed.fill"
-                            )
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(AuricTheme.appleMusicRed)
-                        }
-                        .buttonStyle(.plain)
-
-                        if customArtworkKey != nil {
-                            Button(role: .destructive) {
-                                Haptics.selection()
-                                customArtworkKey = nil
-                            } label: {
-                                Label("Auto Mosaic", systemImage: "square.grid.2x2")
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(.red)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
+            VStack(alignment: .leading, spacing: 10) {
+                PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
+                    Label("Choose Photo...", systemImage: "photo.on.rectangle")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(AuricTheme.appleMusicRed)
                 }
-            }
-            .padding(.vertical, 4)
 
-            if showPresetStudio {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("Apple Music Cover Studio")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(.secondary)
-
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 10) {
-                            ForEach(PlaylistCoverPresetStyle.presets) { preset in
-                                let isSelected = (preset.id == selectedPreset.id)
-                                Button {
-                                    Haptics.selection()
-                                    selectedPreset = preset
-                                    applyStudioCover()
-                                } label: {
-                                    ZStack {
-                                        LinearGradient(
-                                            colors: preset.swiftUIColors,
-                                            startPoint: .topLeading,
-                                            endPoint: .bottomTrailing
-                                        )
-                                        .frame(width: 44, height: 44)
-                                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-
-                                        if isSelected {
-                                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                                .strokeBorder(Color.primary, lineWidth: 2)
-                                                .frame(width: 44, height: 44)
-                                            Image(systemName: "checkmark")
-                                                .font(.caption.weight(.bold))
-                                                .foregroundStyle(.white)
-                                        }
-                                    }
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel(preset.name)
-                            }
-                        }
-                    }
-
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(PlaylistCoverPresetStyle.symbolChoices, id: \.self) { symbol in
-                                let isSelected = (symbol == selectedSymbol)
-                                Button {
-                                    Haptics.selection()
-                                    selectedSymbol = symbol
-                                    applyStudioCover()
-                                } label: {
-                                    Image(systemName: symbol)
-                                        .font(.system(size: 15, weight: .semibold))
-                                        .foregroundStyle(isSelected ? .white : .primary)
-                                        .frame(width: 36, height: 36)
-                                        .background(
-                                            isSelected ? AuricTheme.appleMusicRed : Color.secondary.opacity(0.14),
-                                            in: RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                        )
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
-
-                    Toggle("Include Playlist Title on Studio Cover", isOn: $includeTitleOnStudioCover)
+                Button {
+                    Haptics.selection()
+                    showFileImporter = true
+                } label: {
+                    Label("Choose from Files...", systemImage: "folder")
                         .font(.caption.weight(.medium))
-                        .onChange(of: includeTitleOnStudioCover) { _, _ in
-                            applyStudioCover()
-                        }
+                        .foregroundStyle(.secondary)
                 }
-                .padding(.top, 4)
+                .buttonStyle(.plain)
+
+                if customArtworkKey != nil {
+                    Button(role: .destructive) {
+                        Haptics.selection()
+                        customArtworkKey = nil
+                    } label: {
+                        Label("Restore Default Artwork", systemImage: "arrow.uturn.backward")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.red)
+                    }
+                    .buttonStyle(.plain)
+                }
             }
         }
+        .padding(.vertical, 4)
         .onChange(of: selectedPhotoItem) { _, newItem in
             guard let newItem else { return }
             Task {
@@ -2197,21 +1769,6 @@ struct PlaylistCoverEditorSection: View {
                             Haptics.success()
                         }
                     }
-                }
-            }
-        }
-    }
-
-    private func applyStudioCover() {
-        guard let data = PlaylistCoverPresetStyle.renderStudioCoverJPEG(
-            style: selectedPreset,
-            symbolName: selectedSymbol,
-            titleText: includeTitleOnStudioCover ? playlistTitle : nil
-        ) else { return }
-        Task {
-            if let key = await ArtworkCache.shared.storeArtworkData(data) {
-                await MainActor.run {
-                    customArtworkKey = key
                 }
             }
         }

@@ -262,12 +262,12 @@ struct AppInterfaceSettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
-                Toggle("Animated Motion Artwork", isOn: $appState.animatedArtworkEnabled)
+                Toggle("Animated Artwork", isOn: $appState.animatedArtworkEnabled)
                 Toggle("Show Audio Quality Badge in Player", isOn: $appState.showQualityBadgeInNowPlaying)
             } header: {
                 Text("Now Playing Cover Style")
             } footer: {
-                Text("Immersive Full-Bleed is the default Apple Music layout. Animated Motion Artwork plays local motion cover videos when available in your album folders.")
+                Text("Immersive Full-Bleed is the default Apple Music layout. Animated Artwork plays Apple Music animated HLS album covers and local motion artwork silently on Now Playing and Album screens, and automatically pauses offscreen or when Reduce Motion is enabled.")
             }
 
             Section {

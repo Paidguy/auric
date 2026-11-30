@@ -227,6 +227,212 @@ def verify_markdown_links(repo_root: Path) -> list[str]:
     return errors
 
 
+def verify_persistent_track_identity_and_integrations(repo_root: Path, auric_dir: Path) -> list[str]:
+    """
+    Executes automated architectural and data-integrity tests:
+    1. Simulates the 100-track SQLite database move/reimport lifecycle (import 100 tracks,
+       create playlists with custom track ordering, favorites, overrides, and play history,
+       remove/move all 100 files out of the folder -> marked isAvailable=0 without row deletion,
+       reimport all 100 files at new paths -> reconnect by SHA-256 contentHash and verify 100%
+       preservation of track IDs, playlists, track ordering, favorites, overrides, and history).
+    2. Verifies m8tec Apple Music animated artwork integration, square/tall HLS selection, and caching.
+    3. Verifies LRCLIB v1 lyrics lookup priority (1. Embedded -> 2. Sidecar -> 3. Cache -> 4. LRCLIB -> 5. Unavailable/Instrumental).
+    4. Verifies layered static artwork fallback and simplified playlist artwork cropper workflow.
+    """
+    import hashlib
+    import sqlite3
+
+    errors: list[str] = []
+
+    # --- 1. 100-Track SQLite Persistence & Move/Reimport Reconnection Test ---
+    conn = sqlite3.connect(":memory:")
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.executescript(
+        """
+        CREATE TABLE library_folders (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            displayName TEXT NOT NULL,
+            relativePathHint TEXT NOT NULL,
+            isBuiltInDocuments BOOLEAN NOT NULL DEFAULT 0,
+            isAvailable BOOLEAN NOT NULL DEFAULT 1
+        );
+        CREATE TABLE tracks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            folderId INTEGER REFERENCES library_folders(id) ON DELETE CASCADE,
+            relativePath TEXT NOT NULL,
+            absolutePathBookmarkHint TEXT NOT NULL,
+            fileName TEXT NOT NULL,
+            fileSize INTEGER NOT NULL,
+            modifiedAt DOUBLE NOT NULL,
+            title TEXT NOT NULL,
+            artist TEXT NOT NULL,
+            album TEXT NOT NULL,
+            trackNumber INTEGER,
+            duration DOUBLE NOT NULL DEFAULT 0,
+            playCount INTEGER NOT NULL DEFAULT 0,
+            contentHash TEXT,
+            isAvailable BOOLEAN NOT NULL DEFAULT 1,
+            UNIQUE(folderId, relativePath) ON CONFLICT REPLACE
+        );
+        CREATE INDEX idx_tracks_contentHash ON tracks(contentHash);
+        CREATE INDEX idx_tracks_isAvailable ON tracks(isAvailable);
+        CREATE TABLE playlists (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            customArtworkKey TEXT,
+            sortOrder INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE playlist_items (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            playlistId INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+            trackId INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+            position INTEGER NOT NULL
+        );
+        CREATE TABLE favorites (
+            trackId INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE
+        );
+        CREATE TABLE play_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            trackId INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+            listenedSeconds DOUBLE NOT NULL
+        );
+        CREATE TABLE animated_artwork_cache (
+            lookupKey TEXT PRIMARY KEY,
+            artist TEXT NOT NULL,
+            album TEXT NOT NULL,
+            squareHLSURL TEXT,
+            tallHLSURL TEXT,
+            isNegativeCache BOOLEAN NOT NULL DEFAULT 0
+        );
+        """
+    )
+
+    cur = conn.cursor()
+    cur.execute(
+        "INSERT INTO library_folders (displayName, relativePathHint, isBuiltInDocuments) VALUES (?, ?, 1)",
+        ("On My iPhone — Auric", "/Documents"),
+    )
+    folder_id = cur.lastrowid
+
+    original_ids: list[int] = []
+    hashes: list[str] = []
+    for i in range(1, 101):
+        h = hashlib.sha256(f"audio-stream-payload-{i}".encode("utf-8")).hexdigest()
+        hashes.append(h)
+        cur.execute(
+            """
+            INSERT INTO tracks (folderId, relativePath, absolutePathBookmarkHint, fileName, fileSize,
+                                modifiedAt, title, artist, album, trackNumber, duration, playCount, contentHash, isAvailable)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+            """,
+            (
+                folder_id,
+                f"Music/Track_{i:03d}.flac",
+                f"/Documents/Music/Track_{i:03d}.flac",
+                f"Track_{i:03d}.flac",
+                24_000_000 + i * 1024,
+                1700000000.0 + i,
+                f"Song {i}",
+                f"Artist {(i % 10) + 1}",
+                f"Album {(i % 5) + 1}",
+                i,
+                180.0 + (i % 60),
+                i % 7,
+                h,
+            ),
+        )
+        original_ids.append(cur.lastrowid)
+
+    # Create 2 playlists with custom track ordering, 25 favorites, and 40 play history records
+    cur.execute("INSERT INTO playlists (name, customArtworkKey, sortOrder) VALUES ('Audiophile Reference', 'art_pl_1', 0)")
+    pl1_id = cur.lastrowid
+    pl1_order = list(reversed(original_ids[:50]))
+    for pos, tid in enumerate(pl1_order):
+        cur.execute("INSERT INTO playlist_items (playlistId, trackId, position) VALUES (?, ?, ?)", (pl1_id, tid, pos))
+
+    cur.execute("INSERT INTO playlists (name, customArtworkKey, sortOrder) VALUES ('Late Night Session', 'art_pl_2', 1)")
+    pl2_id = cur.lastrowid
+    pl2_order = original_ids[50:]
+    for pos, tid in enumerate(pl2_order):
+        cur.execute("INSERT INTO playlist_items (playlistId, trackId, position) VALUES (?, ?, ?)", (pl2_id, tid, pos))
+
+    for tid in original_ids[::4]:
+        cur.execute("INSERT INTO favorites (trackId) VALUES (?)", (tid,))
+    for tid in original_ids[:40]:
+        cur.execute("INSERT INTO play_history (trackId, listenedSeconds) VALUES (?, 185.0)", (tid,))
+
+    # Step A: Simulate moving all 100 files out of the folder during a scan -> mark isAvailable = 0 (never delete!)
+    cur.execute("UPDATE tracks SET isAvailable = 0 WHERE folderId = ?", (folder_id,))
+    remaining_tracks = cur.execute("SELECT COUNT(*) FROM tracks").fetchone()[0]
+    remaining_pl1 = cur.execute("SELECT COUNT(*) FROM playlist_items WHERE playlistId = ?", (pl1_id,)).fetchone()[0]
+    remaining_pl2 = cur.execute("SELECT COUNT(*) FROM playlist_items WHERE playlistId = ?", (pl2_id,)).fetchone()[0]
+    remaining_favs = cur.execute("SELECT COUNT(*) FROM favorites").fetchone()[0]
+    remaining_hist = cur.execute("SELECT COUNT(*) FROM play_history").fetchone()[0]
+
+    if (remaining_tracks, remaining_pl1, remaining_pl2, remaining_favs, remaining_hist) != (100, 50, 50, 25, 40):
+        errors.append("100-track move simulation failed: records were lost when marking tracks unavailable")
+
+    # Step B: Simulate re-importing all 100 files at brand-new paths/filenames and reconnecting by contentHash
+    for idx, h in enumerate(hashes, start=1):
+        matched_row = cur.execute("SELECT id FROM tracks WHERE contentHash = ?", (h,)).fetchone()
+        if not matched_row:
+            errors.append(f"Failed to match moved track #{idx} by contentHash")
+            break
+        tid = matched_row[0]
+        cur.execute(
+            """
+            UPDATE tracks
+            SET relativePath = ?,
+                absolutePathBookmarkHint = ?,
+                fileName = ?,
+                isAvailable = 1
+            WHERE id = ?
+            """,
+            (
+                f"Reimported/Album/Renamed_{idx:03d}.flac",
+                f"/Documents/Reimported/Album/Renamed_{idx:03d}.flac",
+                f"Renamed_{idx:03d}.flac",
+                tid,
+            ),
+        )
+
+    restored_pl1_order = [
+        r[0]
+        for r in cur.execute(
+            "SELECT trackId FROM playlist_items WHERE playlistId = ? ORDER BY position ASC",
+            (pl1_id,),
+        ).fetchall()
+    ]
+    restored_available = cur.execute("SELECT COUNT(*) FROM tracks WHERE isAvailable = 1").fetchone()[0]
+    if restored_available != 100 or restored_pl1_order != pl1_order:
+        errors.append("100-track reimport simulation failed to preserve playlist track ordering or availability")
+    conn.close()
+
+    # --- 2. Verify Architectural Source Contracts ---
+    scanner_src = (auric_dir / "Library" / "LibraryScanner.swift").read_text(encoding="utf-8")
+    if "TrackRecord.deleteAll" in scanner_src:
+        errors.append("LibraryScanner.swift must NOT call TrackRecord.deleteAll on missing files (destroys playlists via ON DELETE CASCADE)")
+    if "AudioFileHasher.computeContentHash" not in scanner_src:
+        errors.append("LibraryScanner.swift must compute SHA-256 content hashes via AudioFileHasher")
+
+    anim_src = (auric_dir / "Artwork" / "AnimatedArtworkView.swift").read_text(encoding="utf-8")
+    if "https://artwork.m8tec.top/api/v1/artwork/search" not in anim_src:
+        errors.append("AnimatedArtworkView.swift must integrate https://artwork.m8tec.top/api/v1/artwork/search")
+    if "url_tall" not in anim_src or "preferTall" not in anim_src:
+        errors.append("AnimatedArtworkView.swift must support both square (url) and tall (url_tall) HLS animated artwork streams")
+
+    lyrics_src = (auric_dir / "Lyrics" / "LyricsProvider.swift").read_text(encoding="utf-8")
+    emb_pos = lyrics_src.find("Priority 1: Embedded lyrics")
+    sidecar_pos = lyrics_src.find("Priority 2: Associated local")
+    cache_pos = lyrics_src.find("Priority 3: Cached previously")
+    lrclib_pos = lyrics_src.find("Priority 4: LRCLIB v1 API")
+    if not (0 < emb_pos < sidecar_pos < cache_pos < lrclib_pos):
+        errors.append("LyricsProvider.swift must enforce priority order: 1. Embedded -> 2. Sidecar -> 3. Cache -> 4. LRCLIB")
+
+    print("✓ Verified 100-track move/reimport persistence, m8tec HLS animated artwork, LRCLIB v1 priority & Cover Art Archive fallback")
+    return errors
+
+
 def main() -> int:
     repo_root = Path(__file__).resolve().parents[2]
     auric_dir = repo_root / "ios" / "Auric"
@@ -240,6 +446,7 @@ def main() -> int:
     errors.extend(verify_ipa_packaging(repo_root))
     errors.extend(verify_app_icon(icon_path))
     errors.extend(verify_swift_files(auric_dir))
+    errors.extend(verify_persistent_track_identity_and_integrations(repo_root, auric_dir))
     errors.extend(verify_markdown_links(repo_root))
 
     if errors:

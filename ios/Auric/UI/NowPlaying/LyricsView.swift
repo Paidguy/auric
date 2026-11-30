@@ -28,6 +28,39 @@ struct LyricsView: View {
                         .foregroundStyle(.white.opacity(0.62))
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let doc = document, doc.isInstrumental {
+                VStack(spacing: 14) {
+                    Image(systemName: "waveform")
+                        .font(.system(size: 38, weight: .light))
+                        .foregroundStyle(.white.opacity(0.55))
+
+                    Text("Instrumental Track")
+                        .font(.headline)
+                        .foregroundStyle(.white.opacity(0.90))
+
+                    Text("No vocals or lyrics are associated with this instrumental recording.")
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.56))
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 28)
+
+                    if let onReloadLyrics {
+                        Button {
+                            Haptics.selection()
+                            onReloadLyrics()
+                        } label: {
+                            Label("Recheck Lyrics", systemImage: "arrow.clockwise")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.white.opacity(0.88))
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 8)
+                                .background(Color.white.opacity(0.14), in: Capsule())
+                        }
+                        .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.94))
+                        .padding(.top, 4)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let doc = document, !doc.lines.isEmpty {
                 if doc.isTimeSynced {
                     syncedLyricsList(document: doc)

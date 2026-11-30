@@ -10,12 +10,15 @@ struct MusicBrainzLookupCandidate: Identifiable, Sendable {
     var directArtworkURL: String?
 }
 
-/// Lightweight online metadata and album artwork lookup service (Apple iTunes Search + MusicBrainz fallback).
+/// Online metadata and layered static album artwork lookup service (MusicBrainz Release + Cover Art Archive `front-500` + Apple iTunes catalog).
 actor MusicBrainzService {
     static let shared = MusicBrainzService()
 
     private let userAgent = "Auric/1.0.0 (https://github.com/paidguy/Auric; com.paidguy.auric)"
     private var lastRequestTimestamp: Date = .distantPast
+    private var resolvedAlbumArtworkKeys: [String: String] = [:]
+    private var negativeAlbumLookups: [String: Date] = [:]
+    private let negativeLookupTTL: TimeInterval = 7 * 24 * 3600
 
     private func throttleOneRequestPerSecond() async {
         let elapsed = Date().timeIntervalSince(lastRequestTimestamp)
@@ -53,6 +56,120 @@ actor MusicBrainzService {
         }
 
         return (try? await searchMusicBrainz(title: cleanTitle, artist: cleanArtist)) ?? []
+    }
+
+    /// Resolves and caches missing static album artwork when embedded and local folder artwork are absent.
+    /// Queries MusicBrainz Release Search + Cover Art Archive (`front-500`) and iTunes high-res catalog fallback,
+    /// stores the image in `ArtworkCache`, and persists the resulting `artworkKey` in SQLite.
+    func resolveMissingAlbumArtworkIfNeeded(
+        albumTitle: String,
+        artist: String,
+        trackTitle: String? = nil,
+        database: AppDatabase = .shared,
+        artworkCache: ArtworkCache = .shared
+    ) async -> String? {
+        let cleanAlbum = Self.sanitizeQueryTerm(albumTitle)
+        let cleanArtist = Self.sanitizeQueryTerm(artist)
+
+        guard !cleanAlbum.isEmpty,
+              !cleanArtist.isEmpty,
+              cleanAlbum.lowercased() != "unknown album",
+              cleanArtist.lowercased() != "unknown artist",
+              cleanArtist.lowercased() != "various artists" else {
+            return nil
+        }
+
+        let cacheKey = "\(cleanArtist.lowercased())::\(cleanAlbum.lowercased())"
+        if let existingKey = resolvedAlbumArtworkKeys[cacheKey] {
+            return existingKey
+        }
+        if let failedAt = negativeAlbumLookups[cacheKey],
+           Date().timeIntervalSince(failedAt) < negativeLookupTTL {
+            return nil
+        }
+
+        // 1. Try MusicBrainz Release Search + Cover Art Archive front-500
+        if let releaseMBIDs = try? await searchMusicBrainzReleaseMBIDs(album: cleanAlbum, artist: cleanArtist) {
+            for mbid in releaseMBIDs.prefix(3) {
+                if let imageData = await fetchCoverArtFrontImage(releaseMBID: mbid),
+                   let storedKey = await artworkCache.storeArtworkData(imageData) {
+                    resolvedAlbumArtworkKeys[cacheKey] = storedKey
+                    try? database.updateResolvedArtwork(forAlbumTitle: albumTitle, artist: artist, artworkKey: storedKey)
+                    return storedKey
+                }
+            }
+        }
+
+        // 2. Fallback to iTunes Album/Track high-res catalog artwork with strict artist + album matching
+        let searchTitle = Self.sanitizeQueryTerm(trackTitle ?? cleanAlbum)
+        let candidates = await searchITunes(title: searchTitle, artist: cleanArtist, album: cleanAlbum)
+        for candidate in candidates {
+            let candidateAlbumClean = Self.sanitizeQueryTerm(candidate.album).lowercased()
+            let candidateArtistClean = Self.sanitizeQueryTerm(candidate.artist).lowercased()
+            let artistMatches = candidateArtistClean.contains(cleanArtist.lowercased()) || cleanArtist.lowercased().contains(candidateArtistClean)
+            let albumMatches = candidateAlbumClean.contains(cleanAlbum.lowercased()) || cleanAlbum.lowercased().contains(candidateAlbumClean)
+
+            guard artistMatches && (albumMatches || candidates.count == 1),
+                  let urlStr = candidate.directArtworkURL,
+                  let url = URL(string: urlStr) else {
+                continue
+            }
+
+            var request = URLRequest(url: url)
+            request.timeoutInterval = 10
+            request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+            if let (data, response) = try? await URLSession.shared.data(for: request),
+               let http = response as? HTTPURLResponse,
+               (200...299).contains(http.statusCode),
+               !data.isEmpty,
+               let storedKey = await artworkCache.storeArtworkData(data) {
+                resolvedAlbumArtworkKeys[cacheKey] = storedKey
+                try? database.updateResolvedArtwork(forAlbumTitle: albumTitle, artist: artist, artworkKey: storedKey)
+                return storedKey
+            }
+        }
+
+        negativeAlbumLookups[cacheKey] = Date()
+        return nil
+    }
+
+    private func searchMusicBrainzReleaseMBIDs(album: String, artist: String) async throws -> [String] {
+        await throttleOneRequestPerSecond()
+
+        let luceneQuery = "release:\"\(album)\" AND artist:\"\(artist)\""
+        guard var components = URLComponents(string: "https://musicbrainz.org/ws/2/release") else {
+            return []
+        }
+        components.queryItems = [
+            URLQueryItem(name: "query", value: luceneQuery),
+            URLQueryItem(name: "limit", value: "5"),
+            URLQueryItem(name: "fmt", value: "json")
+        ]
+        guard let url = components.url else { return [] }
+
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 10
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+            return []
+        }
+
+        struct MBReleaseSearchResponse: Decodable {
+            struct ReleaseItem: Decodable {
+                let id: String
+                let title: String
+                let score: Int?
+            }
+            let releases: [ReleaseItem]?
+        }
+
+        let decoded = try JSONDecoder().decode(MBReleaseSearchResponse.self, from: data)
+        return (decoded.releases ?? [])
+            .filter { ($0.score ?? 100) >= 75 }
+            .map(\.id)
     }
 
     private func searchITunes(

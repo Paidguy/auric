@@ -81,6 +81,13 @@ final class AppDatabase: Sendable {
             try fileManager.createDirectory(at: dbDirectory, withIntermediateDirectories: true)
             let dbURL = dbDirectory.appendingPathComponent("auric_library.sqlite")
 
+            // Create a safe pre-migration backup snapshot if the database file already exists
+            if fileManager.fileExists(atPath: dbURL.path) {
+                let backupURL = dbDirectory.appendingPathComponent("auric_library_backup.sqlite")
+                try? fileManager.removeItem(at: backupURL)
+                try? fileManager.copyItem(at: dbURL, to: backupURL)
+            }
+
             var config = Configuration()
             config.prepareDatabase { db in
                 try db.execute(sql: "PRAGMA foreign_keys = ON")
@@ -298,6 +305,37 @@ final class AppDatabase: Sendable {
                 for (index, pid) in ids.enumerated() {
                     try db.execute(sql: "UPDATE playlists SET sortOrder = ? WHERE id = ?", arguments: [index, pid])
                 }
+            }
+        }
+
+        migrator.registerMigration("v4_persistent_track_identity_and_animated_artwork") { db in
+            let trackColumns = try db.columns(in: "tracks").map(\.name)
+            if !trackColumns.contains("contentHash") {
+                try db.alter(table: "tracks") { t in
+                    t.add(column: "contentHash", .text)
+                }
+                try db.create(index: "idx_tracks_contentHash", on: "tracks", columns: ["contentHash"], ifNotExists: true)
+            }
+            if !trackColumns.contains("isAvailable") {
+                try db.alter(table: "tracks") { t in
+                    t.add(column: "isAvailable", .boolean).notNull().defaults(to: true)
+                }
+                try db.create(index: "idx_tracks_isAvailable", on: "tracks", columns: ["isAvailable"], ifNotExists: true)
+            }
+            if !trackColumns.contains("bookmarkData") {
+                try db.alter(table: "tracks") { t in
+                    t.add(column: "bookmarkData", .blob)
+                }
+            }
+
+            try db.create(table: "animated_artwork_cache", ifNotExists: true) { t in
+                t.primaryKey("lookupKey", .text)
+                t.column("artist", .text).notNull()
+                t.column("album", .text).notNull()
+                t.column("squareHLSURL", .text)
+                t.column("tallHLSURL", .text)
+                t.column("isNegativeCache", .boolean).notNull().defaults(to: false)
+                t.column("updatedAt", .datetime).notNull()
             }
         }
 
@@ -862,6 +900,95 @@ final class AppDatabase: Sendable {
                     }
                 }
             }
+        }
+    }
+
+    // MARK: - Persistent Track Relink & Layered Artwork Persistence
+
+    func relinkTrack(
+        trackId: Int64,
+        toFileURL fileURL: URL,
+        folderId: Int64?,
+        relativePath: String,
+        fileSize: Int64,
+        modifiedAt: TimeInterval,
+        contentHash: String?,
+        bookmarkData: Data? = nil
+    ) throws {
+        try dbWriter.write { db in
+            try db.execute(
+                sql: """
+                    UPDATE tracks
+                    SET folderId = ?,
+                        relativePath = ?,
+                        absolutePathBookmarkHint = ?,
+                        fileName = ?,
+                        fileSize = ?,
+                        modifiedAt = ?,
+                        contentHash = COALESCE(?, contentHash),
+                        bookmarkData = COALESCE(?, bookmarkData),
+                        isAvailable = 1
+                    WHERE id = ?
+                """,
+                arguments: [
+                    folderId,
+                    relativePath,
+                    fileURL.path,
+                    fileURL.lastPathComponent,
+                    fileSize,
+                    modifiedAt,
+                    contentHash,
+                    bookmarkData,
+                    trackId
+                ]
+            )
+        }
+        try rebuildAlbumsAndArtists()
+    }
+
+    func updateResolvedArtwork(forAlbumTitle albumTitle: String, artist: String, artworkKey: String) throws {
+        try dbWriter.write { db in
+            try db.execute(
+                sql: """
+                    UPDATE tracks
+                    SET artworkKey = ?
+                    WHERE (artworkKey IS NULL OR artworkKey = '')
+                      AND LOWER(album) = LOWER(?)
+                      AND (LOWER(albumArtist) = LOWER(?) OR LOWER(artist) = LOWER(?))
+                """,
+                arguments: [artworkKey, albumTitle, artist, artist]
+            )
+            try db.execute(
+                sql: """
+                    UPDATE albums
+                    SET artworkKey = ?
+                    WHERE (artworkKey IS NULL OR artworkKey = '')
+                      AND LOWER(title) = LOWER(?)
+                      AND LOWER(albumArtist) = LOWER(?)
+                """,
+                arguments: [artworkKey, albumTitle, artist]
+            )
+            try db.execute(
+                sql: """
+                    UPDATE artists
+                    SET representativeArtworkKey = ?
+                    WHERE (representativeArtworkKey IS NULL OR representativeArtworkKey = '')
+                      AND LOWER(name) = LOWER(?)
+                """,
+                arguments: [artworkKey, artist]
+            )
+        }
+    }
+
+    func fetchAnimatedArtworkCache(lookupKey: String) throws -> AnimatedArtworkCacheRecord? {
+        try dbWriter.read { db in
+            try AnimatedArtworkCacheRecord.fetchOne(db, key: lookupKey)
+        }
+    }
+
+    func saveAnimatedArtworkCache(_ record: AnimatedArtworkCacheRecord) throws {
+        try dbWriter.write { db in
+            try record.save(db)
         }
     }
 }
