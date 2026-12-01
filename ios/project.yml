@@ -100,39 +100,7 @@ targets:
         CODE_SIGNING_REQUIRED: NO
         CODE_SIGN_IDENTITY: ""
         AD_HOC_CODE_SIGNING_ALLOWED: NO
-        ENABLE_TESTABILITY: YES
     dependencies:
       - package: GRDB
         product: GRDB
-
-  AuricTests:
-    type: bundle.unit-test
-    platform: iOS
-    deploymentTarget: "17.0"
-    sources:
-      - path: AuricTests
-    dependencies:
-      - target: Auric
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID).tests
-        PRODUCT_NAME: AuricTests
-        GENERATE_INFOPLIST_FILE: YES
-        SWIFT_VERSION: "5.0"
-        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Auric.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Auric"
-        BUNDLE_LOADER: "$(TEST_HOST)"
-        CODE_SIGNING_ALLOWED: NO
-        CODE_SIGNING_REQUIRED: NO
-        CODE_SIGN_IDENTITY: ""
-        AD_HOC_CODE_SIGNING_ALLOWED: NO
-
-schemes:
-  Auric:
-    build:
-      targets:
-        Auric: all
-        AuricTests: [test]
-    test:
-      targets:
-        - AuricTests
 

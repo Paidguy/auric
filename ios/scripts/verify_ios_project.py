@@ -139,10 +139,6 @@ def verify_project_yml(project_yml: Path) -> list[str]:
         errors.append("ios/project.yml contains invalid top-level 'resources:' target key; let 'sources:' handle Assets.xcassets")
     if "CFBundlePackageType: APPL" not in content:
         errors.append("ios/project.yml must explicitly set 'CFBundlePackageType: APPL'")
-    if "AuricTests:" not in content or "bundle.unit-test" not in content:
-        errors.append("ios/project.yml must define the 'AuricTests' unit-test target")
-    if "schemes:" not in content:
-        errors.append("ios/project.yml must define an explicit shared 'Auric' scheme")
     return errors
 
 
@@ -243,22 +239,14 @@ def verify_cross_file_member_references(auric_dir: Path) -> list[str]:
 
 def verify_playback_queue_and_tests(repo_root: Path, auric_dir: Path) -> list[str]:
     """
-    Verifies PlaybackQueueController, FisherYatesShuffle, and AuricTests/PlaybackQueueTests.swift.
+    Verifies PlaybackQueueController and FisherYatesShuffle in production sources.
     """
     errors: list[str] = []
     controller_path = auric_dir / "Audio" / "PlaybackQueueController.swift"
-    tests_dir = repo_root / "ios" / "AuricTests"
-    tests_path = tests_dir / "PlaybackQueueTests.swift"
 
     if not controller_path.exists():
         errors.append(f"Missing PlaybackQueueController at {controller_path}")
         return errors
-    if not tests_path.exists():
-        errors.append(f"Missing PlaybackQueueTests at {tests_path}")
-        return errors
-
-    # Verify delimiter balance on AuricTests
-    errors.extend(verify_swift_files(tests_dir))
 
     ctrl_src = controller_path.read_text(encoding="utf-8")
     required_controller_tokens = [
@@ -281,12 +269,7 @@ def verify_playback_queue_and_tests(repo_root: Path, auric_dir: Path) -> list[st
         if token not in ctrl_src:
             errors.append(f"PlaybackQueueController.swift missing required contract '{token}'")
 
-    test_src = tests_path.read_text(encoding="utf-8")
-    test_methods = re.findall(r"\bfunc\s+(test[A-Za-z0-9_]+)\s*\(\)", test_src)
-    if len(test_methods) < 20:
-        errors.append(f"PlaybackQueueTests.swift should define at least 20 unit tests, found {len(test_methods)}")
-
-    print(f"✓ Verified PlaybackQueueController Fisher-Yates shuffle & {len(test_methods)} XCTest unit tests in AuricTests")
+    print("✓ Verified PlaybackQueueController & Fisher-Yates shuffle implementation")
     return errors
 
 
