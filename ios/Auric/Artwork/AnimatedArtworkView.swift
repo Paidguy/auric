@@ -326,9 +326,9 @@ enum AnimatedArtworkLocator {
         return nil
     }
 
-    /// Resolves animated artwork in layered order respecting user customization:
+    /// Resolves animated artwork in layered order:
     /// 1. Local sidecar looping video or animated image in the track/album folder
-    /// 2. Cached or live Apple Music HLS animated artwork stream (`m8tec` API) when source mode is `.all`
+    /// 2. Cached or live Apple Music HLS animated artwork stream (`m8tec` API) when enabled
     static func resolveAsset(
         audioFileURL: URL?,
         artistName: String?,
@@ -377,393 +377,122 @@ enum AnimatedArtworkLocator {
     }
 }
 
-// MARK: - Apple Music Style Cover Artwork (Static + Automatic Sidecar & HLS Motion)
+// MARK: - Unified Static + Animated Artwork Rendering Pipeline
+// Both static artwork (UIImageView) and animated artwork (AVPlayerLayer-backed UIView / Animated UIImageView)
+// live inside the exact same UIKit container view and share identical layout bounds, aspect-fill math, and lifecycle.
 
-struct MotionArtworkView: View {
-    let artworkKey: String?
-    let audioFileURL: URL?
-    let albumTitle: String?
-    let albumFolderPath: String?
-    var artistName: String? = nil
-    var trackTitle: String? = nil
-    var hasCustomUserArtwork: Bool = false
-    var cornerRadius: CGFloat = 14
-    var showShadow: Bool = true
-    var ambientShadowColor: Color? = nil
-    var isPlaying: Bool = true
-    var scalesWhenPaused: Bool = false
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage("auric.animatedArtworkEnabled") private var animatedArtworkEnabled: Bool = true
-    @AppStorage("auric.animatedArtworkSourceMode") private var animatedArtworkSourceModeRaw: String = AnimatedArtworkSourceMode.all.rawValue
-    @State private var discoveredAsset: AnimatedArtworkAsset?
-
-    private var isMotionAllowed: Bool {
-        animatedArtworkEnabled
-            && animatedArtworkSourceModeRaw != AnimatedArtworkSourceMode.off.rawValue
-            && !reduceMotion
-    }
-
-    private var resolutionTaskKey: String {
-        "\(audioFileURL?.path ?? "")|\(artistName ?? "")|\(albumTitle ?? "")|\(artworkKey ?? "")|\(hasCustomUserArtwork)|\(animatedArtworkEnabled)|\(animatedArtworkSourceModeRaw)"
-    }
-
-    var body: some View {
-        GeometryReader { geo in
-            let w = max(1, geo.size.width)
-            let h = max(1, geo.size.height)
-
-            ZStack {
-                ArtworkImageView(
-                    artworkKey: artworkKey,
-                    cornerRadius: cornerRadius,
-                    fullResolution: true,
-                    showShadow: false,
-                    showBorder: false
-                )
-                .frame(width: w, height: h)
-
-                if let asset = discoveredAsset, isPlaying && isMotionAllowed {
-                    Group {
-                        switch asset {
-                        case .video(let url), .remoteHLS(let url, _):
-                            SilentLoopingVideoPlayerView(videoURL: url, isPlaying: isPlaying)
-                        case .animatedImage(let url):
-                            AnimatedCGImageSequenceView(imageURL: url)
-                        }
-                    }
-                    .frame(width: w, height: h)
-                    .clipped()
-                    .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-                    .transition(.opacity)
-                }
-            }
-            .frame(width: w, height: h)
-            .clipped()
-            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.65)
-            )
-            .shadow(
-                color: showShadow ? (ambientShadowColor ?? .black).opacity(isPlaying ? 0.36 : 0.16) : .clear,
-                radius: showShadow ? (isPlaying ? 32 : 16) : 0,
-                x: 0,
-                y: showShadow ? (isPlaying ? 16 : 8) : 0
-            )
-            .shadow(
-                color: showShadow ? Color.black.opacity(isPlaying ? 0.44 : 0.24) : .clear,
-                radius: showShadow ? (isPlaying ? 22 : 12) : 0,
-                x: 0,
-                y: showShadow ? (isPlaying ? 12 : 6) : 0
-            )
-            .scaleEffect(scalesWhenPaused ? (isPlaying ? 1.0 : 0.85) : 1.0)
-            .animation(reduceMotion ? nil : .spring(response: 0.44, dampingFraction: 0.76), value: isPlaying)
-        }
-        .aspectRatio(1, contentMode: .fit)
-        .task(id: resolutionTaskKey) {
-            discoveredAsset = nil
-            guard isMotionAllowed else {
-                return
-            }
-            let asset = await AnimatedArtworkLocator.resolveAsset(
-                audioFileURL: audioFileURL,
-                artistName: artistName,
-                albumTitle: albumTitle,
-                trackTitle: trackTitle,
-                albumFolderPath: albumFolderPath,
-                preferTall: false,
-                hasCustomUserArtwork: hasCustomUserArtwork
-            )
-            if !Task.isCancelled {
-                withAnimation(.easeInOut(duration: 0.35)) {
-                    discoveredAsset = asset
-                }
-            }
-        }
-    }
+enum UnifiedArtworkPresentationMode: Equatable {
+    case fullBleedPoster
+    case squareCover
 }
 
-// MARK: - Apple Music Expansive Full-Bleed Progressive-Blur Hero Artwork View
-
-struct AppleMusicImmersiveHeroArtworkView: View {
-    let artworkKey: String?
-    let audioFileURL: URL?
-    let albumTitle: String?
-    let albumFolderPath: String?
-    var artistName: String? = nil
-    var trackTitle: String? = nil
-    var hasCustomUserArtwork: Bool = false
-    let palette: ArtworkPalette
+struct UnifiedArtworkSurfaceView: UIViewRepresentable {
+    let staticImage: UIImage?
+    let animatedAsset: AnimatedArtworkAsset?
     let isPlaying: Bool
-    let containerWidth: CGFloat
-    let heroHeight: CGFloat
+    let isMotionAllowed: Bool
+    let presentationMode: UnifiedArtworkPresentationMode
+    let trackIdentity: String
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage("auric.animatedArtworkEnabled") private var animatedArtworkEnabled: Bool = true
-    @AppStorage("auric.animatedArtworkSourceMode") private var animatedArtworkSourceModeRaw: String = AnimatedArtworkSourceMode.all.rawValue
-    @AppStorage("auric.heroArtworkScalingMode") private var heroScalingModeRaw: String = HeroArtworkScalingMode.smartAspect.rawValue
-
-    @State private var loadedImage: UIImage?
-    @State private var loadedKey: String?
-    @State private var discoveredAsset: AnimatedArtworkAsset?
-
-    private var isMotionAllowed: Bool {
-        animatedArtworkEnabled
-            && animatedArtworkSourceModeRaw != AnimatedArtworkSourceMode.off.rawValue
-            && !reduceMotion
-    }
-
-    private var heroScalingMode: HeroArtworkScalingMode {
-        HeroArtworkScalingMode(rawValue: heroScalingModeRaw) ?? .smartAspect
-    }
-
-    private var displayImage: UIImage? {
-        guard let key = artworkKey, !key.isEmpty else { return nil }
-        if loadedKey == key, let loadedImage {
-            return loadedImage
-        }
-        return ArtworkCache.shared.cachedImage(forKey: key, fullResolution: true)
-            ?? ArtworkCache.shared.cachedImage(forKey: key, fullResolution: false)
-    }
-
-    private var isStaticImagePortrait: Bool {
-        guard let img = displayImage else { return false }
-        let w = max(1, img.size.width)
-        let h = max(1, img.size.height)
-        return (h / w) >= 1.08
-    }
-
-    private var resolutionTaskKey: String {
-        "\(audioFileURL?.path ?? "")|\(artistName ?? "")|\(albumTitle ?? "")|\(artworkKey ?? "")|\(hasCustomUserArtwork)|\(animatedArtworkEnabled)|\(animatedArtworkSourceModeRaw)"
-    }
-
-    /// Authentic Apple Music bottom optical dissolve mask matching IMG_6205.png:
-    /// Crisp artwork across the upper 86% of the hero stage, followed by a smooth 14% dissolve into the palette backdrop
-    /// immediately above the track title row.
-    private var unifiedHeroMask: LinearGradient {
-        LinearGradient(
-            stops: [
-                .init(color: .black, location: 0.0),
-                .init(color: .black, location: 0.85),
-                .init(color: .black.opacity(0.62), location: 0.93),
-                .init(color: .clear, location: 1.0)
-            ],
-            startPoint: .top,
-            endPoint: .bottom
+    func makeUIView(context: Context) -> ArtworkStageContainerView {
+        let view = ArtworkStageContainerView()
+        view.update(
+            staticImage: staticImage,
+            animatedAsset: animatedAsset,
+            isPlaying: isPlaying,
+            isMotionAllowed: isMotionAllowed,
+            presentationMode: presentationMode,
+            trackIdentity: trackIdentity
         )
-    }
-
-    /// Top soft blend mask when a 1:1 square cover is anchored above the track title inside the taller hero stage,
-    /// seamlessly blending its top edge into the blurred top-crown extension behind the Dynamic Island.
-    private var squareSmartAspectMask: LinearGradient {
-        LinearGradient(
-            stops: [
-                .init(color: .clear, location: 0.0),
-                .init(color: .black.opacity(0.68), location: 0.07),
-                .init(color: .black, location: 0.14),
-                .init(color: .black, location: 0.85),
-                .init(color: .black.opacity(0.62), location: 0.93),
-                .init(color: .clear, location: 1.0)
-            ],
-            startPoint: .top,
-            endPoint: .bottom
-        )
-    }
-
-    var body: some View {
-        let safeW = max(100, containerWidth)
-        let safeH = max(180, heroHeight)
-        let useFullPortraitStageForStatic = (heroScalingMode == .fullBleedFill) || isStaticImagePortrait || (safeH <= safeW * 1.04)
-        let squareCoverHeight = min(safeH, max(safeW, safeH * 0.84))
-
-        ZStack(alignment: .bottom) {
-            if let image = displayImage {
-                // 1. Continuous blurred ambient artwork fill across the entire hero stage (`safeW × safeH`)
-                // Guarantees zero empty gap behind the Dynamic Island and a soft optical halo at the bottom transition
-                Image(uiImage: image)
-                    .resizable()
-                    .interpolation(.high)
-                    .scaledToFill()
-                    .frame(width: safeW, height: safeH)
-                    .clipped()
-                    .blur(radius: 28)
-                    .scaleEffect(1.12)
-                    .frame(width: safeW, height: safeH)
-                    .clipped()
-                    .mask(unifiedHeroMask)
-
-                // 2. Crisp primary static artwork:
-                // - Portrait (3:4) or Full-Bleed mode: fills `safeW × safeH` edge-to-edge.
-                // - Square (1:1) in Smart Aspect mode: preserves full horizontal cover composition (`safeW × squareCoverHeight`)
-                //   anchored at the bottom above the Track Title while its top edge blends smoothly into the blurred crown.
-                if useFullPortraitStageForStatic {
-                    Image(uiImage: image)
-                        .resizable()
-                        .interpolation(.high)
-                        .scaledToFill()
-                        .frame(width: safeW, height: safeH, alignment: .center)
-                        .clipped()
-                        .mask(unifiedHeroMask)
-                } else {
-                    Image(uiImage: image)
-                        .resizable()
-                        .interpolation(.high)
-                        .scaledToFill()
-                        .frame(width: safeW, height: squareCoverHeight, alignment: .center)
-                        .clipped()
-                        .mask(squareSmartAspectMask)
-                        .frame(width: safeW, height: safeH, alignment: .bottom)
-                }
-            } else {
-                // Atmospheric fallback when track has no embedded/folder cover art
-                ZStack {
-                    LinearGradient(
-                        colors: [
-                            palette.primary.opacity(0.58),
-                            palette.backgroundTop.opacity(0.85),
-                            .clear
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-
-                    Image(systemName: "music.note")
-                        .font(.system(size: 82, weight: .ultraLight))
-                        .foregroundStyle(.white.opacity(0.28))
-                        .offset(y: -10)
-                }
-                .frame(width: safeW, height: safeH)
-            }
-
-            // 3. Synchronized sidecar motion video or Apple Music HLS animated artwork:
-            // Uses tall full-stage framing (`safeW × safeH`) when the stream is `url_tall` (3:4) or in `.fullBleedFill` mode,
-            // and smart square framing (`safeW × squareCoverHeight`) when the stream is 1:1 square in `.smartAspect` mode.
-            if let asset = discoveredAsset, isPlaying && isMotionAllowed {
-                let useFullPortraitStageForMotion = (heroScalingMode == .fullBleedFill)
-                    || asset.isTallStream
-                    || isStaticImagePortrait
-                    || (safeH <= safeW * 1.04)
-                let motionHeight = useFullPortraitStageForMotion ? safeH : squareCoverHeight
-
-                Group {
-                    switch asset {
-                    case .video(let url), .remoteHLS(let url, _):
-                        SilentLoopingVideoPlayerView(videoURL: url, isPlaying: isPlaying)
-                    case .animatedImage(let url):
-                        AnimatedCGImageSequenceView(imageURL: url)
-                    }
-                }
-                .frame(width: safeW, height: motionHeight)
-                .clipped()
-                .mask(useFullPortraitStageForMotion ? unifiedHeroMask : squareSmartAspectMask)
-                .frame(width: safeW, height: safeH, alignment: .bottom)
-                .transition(.opacity)
-            }
-
-            // 4. Subtle top status-bar legibility gradient so clock, Dynamic Island, battery, and grabber are always crisp
-            VStack(spacing: 0) {
-                LinearGradient(
-                    colors: [
-                        Color.black.opacity(0.22),
-                        Color.black.opacity(0.06),
-                        Color.clear
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .frame(width: safeW, height: 86)
-
-                Spacer(minLength: 0)
-            }
-            .frame(width: safeW, height: safeH)
-            .allowsHitTesting(false)
-        }
-        .frame(width: safeW, height: safeH)
-        .clipped()
-        .task(id: artworkKey ?? "none") {
-            guard let key = artworkKey, !key.isEmpty else {
-                loadedImage = nil
-                loadedKey = nil
-                return
-            }
-            if let memHit = ArtworkCache.shared.cachedImage(forKey: key, fullResolution: true) {
-                loadedImage = memHit
-                loadedKey = key
-                return
-            }
-            let fetched = await ArtworkCache.shared.image(forKey: key, fullResolution: true)
-            if !Task.isCancelled {
-                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.28)) {
-                    loadedImage = fetched
-                    loadedKey = key
-                }
-            }
-        }
-        .task(id: resolutionTaskKey) {
-            discoveredAsset = nil
-            guard isMotionAllowed else {
-                return
-            }
-            let asset = await AnimatedArtworkLocator.resolveAsset(
-                audioFileURL: audioFileURL,
-                artistName: artistName,
-                albumTitle: albumTitle,
-                trackTitle: trackTitle,
-                albumFolderPath: albumFolderPath,
-                preferTall: true,
-                hasCustomUserArtwork: hasCustomUserArtwork
-            )
-            if !Task.isCancelled {
-                withAnimation(.easeInOut(duration: 0.35)) {
-                    discoveredAsset = asset
-                }
-            }
-        }
-    }
-}
-
-// MARK: - Native Silent Looping Video & HLS (.m3u8) Player View
-
-struct SilentLoopingVideoPlayerView: UIViewRepresentable {
-    let videoURL: URL
-    let isPlaying: Bool
-
-    func makeUIView(context: Context) -> LoopingPlayerContainerView {
-        let view = LoopingPlayerContainerView()
-        view.configure(with: videoURL, shouldPlay: isPlaying)
         return view
     }
 
-    func updateUIView(_ uiView: LoopingPlayerContainerView, context: Context) {
-        uiView.updatePlayback(with: videoURL, shouldPlay: isPlaying)
+    func updateUIView(_ uiView: ArtworkStageContainerView, context: Context) {
+        uiView.update(
+            staticImage: staticImage,
+            animatedAsset: animatedAsset,
+            isPlaying: isPlaying,
+            isMotionAllowed: isMotionAllowed,
+            presentationMode: presentationMode,
+            trackIdentity: trackIdentity
+        )
     }
 
-    static func dismantleUIView(_ uiView: LoopingPlayerContainerView, coordinator: ()) {
-        uiView.teardownPlayer()
+    static func dismantleUIView(_ uiView: ArtworkStageContainerView, coordinator: ()) {
+        uiView.teardownAll()
     }
 }
 
-final class LoopingPlayerContainerView: UIView {
-    private let playerLayer = AVPlayerLayer()
-    private var queuePlayer: AVQueuePlayer?
-    private var playerLooper: AVPlayerLooper?
-    private var endObserver: NSObjectProtocol?
-    private var statusObservation: NSKeyValueObservation?
-    private var readyObservation: NSKeyValueObservation?
-    private var currentURL: URL?
-    private var desiredPlayingState: Bool = false
-    private var loadTask: Task<Void, Never>?
+/// CoreAnimation `AVPlayerLayer`-backed view so the video layer IS the view's backing layer.
+/// Eliminates all sublayer frame desynchronization, implicit bounds animations, and layout jumps.
+final class PlayerLayerBackedView: UIView {
+    override class var layerClass: AnyClass {
+        AVPlayerLayer.self
+    }
+
+    var playerLayer: AVPlayerLayer {
+        layer as! AVPlayerLayer
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .clear
         clipsToBounds = true
         layer.masksToBounds = true
-        alpha = 0
         playerLayer.videoGravity = .resizeAspectFill
         playerLayer.masksToBounds = true
-        layer.addSublayer(playerLayer)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+}
+
+final class ArtworkStageContainerView: UIView {
+    private let ambientBackdropImageView = UIImageView()
+    private let blurEffectView = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterialDark))
+    private let primaryStaticImageView = UIImageView()
+    private let videoPlayerView = PlayerLayerBackedView()
+    private let animatedSequenceImageView = UIImageView()
+
+    private var queuePlayer: AVQueuePlayer?
+    private var playerLooper: AVPlayerLooper?
+    private var endObserver: NSObjectProtocol?
+    private var statusObservation: NSKeyValueObservation?
+    private var readyObservation: NSKeyValueObservation?
+    private var loadTask: Task<Void, Never>?
+
+    private var currentTrackIdentity: String = ""
+    private var currentAsset: AnimatedArtworkAsset?
+    private var currentPresentationMode: UnifiedArtworkPresentationMode = .squareCover
+    private var desiredPlayingState: Bool = false
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        clipsToBounds = true
+        layer.masksToBounds = true
+
+        ambientBackdropImageView.contentMode = .scaleAspectFill
+        ambientBackdropImageView.clipsToBounds = true
+        ambientBackdropImageView.isHidden = true
+        addSubview(ambientBackdropImageView)
+
+        blurEffectView.alpha = 0.82
+        blurEffectView.isHidden = true
+        addSubview(blurEffectView)
+
+        primaryStaticImageView.contentMode = .scaleAspectFill
+        primaryStaticImageView.clipsToBounds = true
+        addSubview(primaryStaticImageView)
+
+        videoPlayerView.alpha = 0
+        addSubview(videoPlayerView)
+
+        animatedSequenceImageView.contentMode = .scaleAspectFill
+        animatedSequenceImageView.clipsToBounds = true
+        animatedSequenceImageView.alpha = 0
+        addSubview(animatedSequenceImageView)
     }
 
     required init?(coder: NSCoder) {
@@ -772,11 +501,90 @@ final class LoopingPlayerContainerView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        // Disable implicit CoreAnimation 0.25s position/bounds animations so the video layer never flies across the screen
+        let b = bounds
+        guard b.width > 0, b.height > 0 else { return }
+
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        playerLayer.frame = bounds
+
+        ambientBackdropImageView.frame = b
+        blurEffectView.frame = b
+
+        // Intelligent framing for static image (handles portrait, square, and wide landscape sources cleanly)
+        let targetStaticFrame = computeIntelligentContentFrame(
+            for: primaryStaticImageView.image?.size,
+            in: b,
+            mode: currentPresentationMode
+        )
+        primaryStaticImageView.frame = targetStaticFrame
+
+        // Animated artwork ALWAYS occupies the exact same stage bounds with aspect-fill
+        videoPlayerView.frame = b
+        animatedSequenceImageView.frame = b
+
         CATransaction.commit()
+    }
+
+    /// Computes intelligent isotropic aspect-fill framing without distorting any source image:
+    /// - Portrait images (`h > w * 1.12`) bias vertical focal alignment toward the upper third (`0.24`) so faces/titles near the top are never cut off.
+    /// - Square images (`1:1`) fill the container cleanly with slightly upper-centered vertical alignment (`0.38`).
+    /// - Ultra-wide landscape images (`w > h * 1.28`, e.g., 16:9 video thumbnails) cap horizontal crop in full-bleed poster mode
+    ///   while revealing a seamless blurred ambient extension behind top/bottom edges.
+    private func computeIntelligentContentFrame(
+        for imageSize: CGSize?,
+        in containerBounds: CGRect,
+        mode: UnifiedArtworkPresentationMode
+    ) -> CGRect {
+        let W = containerBounds.width
+        let H = containerBounds.height
+        guard let imgSize = imageSize, imgSize.width > 1, imgSize.height > 1, W > 1, H > 1 else {
+            ambientBackdropImageView.isHidden = true
+            blurEffectView.isHidden = true
+            return containerBounds
+        }
+
+        let imgW = imgSize.width
+        let imgH = imgSize.height
+        let imgAspect = imgW / imgH // > 1 is landscape, == 1 is square, < 1 is portrait
+
+        if mode == .squareCover {
+            ambientBackdropImageView.isHidden = true
+            blurEffectView.isHidden = true
+            let scale = max(W / imgW, H / imgH)
+            let drawW = imgW * scale
+            let drawH = imgH * scale
+            let x = (W - drawW) * 0.5
+            let verticalBias: CGFloat = (imgH > imgW * 1.15) ? 0.25 : 0.5
+            let y = (H - drawH) * verticalBias
+            return CGRect(x: x, y: y, width: drawW, height: drawH)
+        }
+
+        // Full-Bleed Poster Mode (.fullBleedPoster):
+        if imgAspect > 1.28 {
+            // Wide landscape source image (e.g., 16:9): prevent extreme 2.3x horizontal crop
+            ambientBackdropImageView.isHidden = false
+            blurEffectView.isHidden = false
+            let maxAllowedZoom: CGFloat = 1.25
+            let widthFitScale = W / imgW
+            let scale = widthFitScale * maxAllowedZoom
+            let drawW = imgW * scale
+            let drawH = min(H, max(W * 0.88, imgH * scale))
+            let x = (W - drawW) * 0.5
+            let y = (H - drawH) * 0.45
+            return CGRect(x: x, y: y, width: drawW, height: drawH)
+        } else {
+            // Portrait (3:4, 4:5, 9:16) and Square (1:1) images: true full-bleed aspect fill across the entire poster stage
+            ambientBackdropImageView.isHidden = true
+            blurEffectView.isHidden = true
+            let scale = max(W / imgW, H / imgH)
+            let drawW = imgW * scale
+            let drawH = imgH * scale
+            let x = (W - drawW) * 0.5
+            // Bias vertical crop toward upper 24% for tall portraits so heads/typography below Dynamic Island are never clipped
+            let verticalBias: CGFloat = (imgH > imgW * 1.12) ? 0.24 : 0.42
+            let y = (H - drawH) * verticalBias
+            return CGRect(x: x, y: y, width: drawW, height: drawH)
+        }
     }
 
     override func didMoveToWindow() {
@@ -788,37 +596,88 @@ final class LoopingPlayerContainerView: UIView {
         }
     }
 
-    func configure(with url: URL, shouldPlay: Bool) {
-        updatePlayback(with: url, shouldPlay: shouldPlay)
-    }
+    func update(
+        staticImage: UIImage?,
+        animatedAsset: AnimatedArtworkAsset?,
+        isPlaying: Bool,
+        isMotionAllowed: Bool,
+        presentationMode: UnifiedArtworkPresentationMode,
+        trackIdentity: String
+    ) {
+        let trackChanged = (currentTrackIdentity != trackIdentity)
+        currentTrackIdentity = trackIdentity
 
-    func updatePlayback(with url: URL, shouldPlay: Bool) {
-        desiredPlayingState = shouldPlay
-        if currentURL != url {
-            currentURL = url
-            startPlaybackPipeline(for: url, autoPlay: shouldPlay)
+        let modeChanged = (currentPresentationMode != presentationMode)
+        currentPresentationMode = presentationMode
+
+        // 1. Update static artwork immediately on track change or image resolution
+        if primaryStaticImageView.image !== staticImage || trackChanged || modeChanged {
+            primaryStaticImageView.image = staticImage
+            ambientBackdropImageView.image = staticImage
+            setNeedsLayout()
+            layoutIfNeeded()
+        }
+
+        // 2. If track changed, immediately tear down any previous track's animated layer so it never bleeds over
+        if trackChanged {
+            teardownAnimatedMedia()
+        }
+
+        // 3. Manage animated artwork lifecycle in the exact same coordinate container
+        let effectiveAsset: AnimatedArtworkAsset? = isMotionAllowed ? animatedAsset : nil
+        desiredPlayingState = isPlaying && isMotionAllowed && (effectiveAsset != nil)
+
+        if effectiveAsset != currentAsset {
+            currentAsset = effectiveAsset
+            teardownAnimatedMedia(keepCurrentAsset: true)
+            if let asset = effectiveAsset {
+                startAnimatedAsset(asset, autoPlay: desiredPlayingState)
+            }
         } else {
-            if shouldPlay && window != nil {
-                queuePlayer?.play()
+            // Same asset: synchronize playback state without resetting the video player
+            if desiredPlayingState {
+                if window != nil {
+                    queuePlayer?.play()
+                }
+                if case .animatedImage = effectiveAsset {
+                    if animatedSequenceImageView.alpha < 1.0 {
+                        UIView.animate(withDuration: 0.25) {
+                            self.animatedSequenceImageView.alpha = 1.0
+                        }
+                    }
+                } else if videoPlayerView.playerLayer.isReadyForDisplay && videoPlayerView.alpha < 1.0 {
+                    UIView.animate(withDuration: 0.25) {
+                        self.videoPlayerView.alpha = 1.0
+                    }
+                }
             } else {
                 queuePlayer?.pause()
+                if !isMotionAllowed {
+                    videoPlayerView.alpha = 0
+                    animatedSequenceImageView.alpha = 0
+                }
             }
+        }
+    }
+
+    private func startAnimatedAsset(_ asset: AnimatedArtworkAsset, autoPlay: Bool) {
+        switch asset {
+        case .video(let url):
+            if isRemoteHLSStream(url) {
+                configureDirectHLSStream(url: url, autoPlay: autoPlay)
+            } else {
+                loadLocalVideoOnlyComposition(from: url, autoPlay: autoPlay)
+            }
+        case .remoteHLS(let url, _):
+            configureDirectHLSStream(url: url, autoPlay: autoPlay)
+        case .animatedImage(let url):
+            loadAnimatedImageSequence(from: url, autoPlay: autoPlay)
         }
     }
 
     private func isRemoteHLSStream(_ url: URL) -> Bool {
         let scheme = url.scheme?.lowercased() ?? ""
         return scheme == "https" || scheme == "http" || url.pathExtension.lowercased() == "m3u8"
-    }
-
-    private func startPlaybackPipeline(for url: URL, autoPlay: Bool) {
-        teardownPlayer(keepCurrentURL: true)
-
-        if isRemoteHLSStream(url) {
-            configureDirectHLSStream(url: url, autoPlay: autoPlay)
-        } else {
-            loadLocalVideoOnlyComposition(from: url, autoPlay: autoPlay)
-        }
     }
 
     private func configureDirectHLSStream(url: URL, autoPlay: Bool) {
@@ -836,17 +695,19 @@ final class LoopingPlayerContainerView: UIView {
         self.queuePlayer = qPlayer
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        self.playerLayer.frame = self.bounds
-        self.playerLayer.player = qPlayer
+        self.videoPlayerView.frame = self.bounds
+        self.videoPlayerView.playerLayer.player = qPlayer
         CATransaction.commit()
 
-        // Observe when first video frame is ready so we crossfade over static artwork cleanly
-        readyObservation = playerLayer.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self] layer, _ in
+        readyObservation = videoPlayerView.playerLayer.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self] layer, _ in
             guard let self else { return }
             if layer.isReadyForDisplay {
                 DispatchQueue.main.async {
-                    UIView.animate(withDuration: 0.32) {
-                        self.alpha = 1.0
+                    guard self.currentAsset != nil else { return }
+                    self.setNeedsLayout()
+                    self.layoutIfNeeded()
+                    UIView.animate(withDuration: 0.30, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+                        self.videoPlayerView.alpha = 1.0
                     }
                 }
             }
@@ -856,13 +717,12 @@ final class LoopingPlayerContainerView: UIView {
             guard let self else { return }
             if observedItem.status == .failed {
                 DispatchQueue.main.async {
-                    self.alpha = 0.0
+                    self.videoPlayerView.alpha = 0.0
                     self.queuePlayer?.pause()
                 }
             }
         }
 
-        // Seamless infinite loop for HLS .m3u8 streams
         endObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime,
             object: item,
@@ -875,7 +735,7 @@ final class LoopingPlayerContainerView: UIView {
             }
         }
 
-        if autoPlay {
+        if autoPlay && window != nil {
             qPlayer.play()
         }
     }
@@ -915,16 +775,19 @@ final class LoopingPlayerContainerView: UIView {
                 self.playerLooper = looper
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
-                self.playerLayer.frame = self.bounds
-                self.playerLayer.player = qPlayer
+                self.videoPlayerView.frame = self.bounds
+                self.videoPlayerView.playerLayer.player = qPlayer
                 CATransaction.commit()
 
-                self.readyObservation = self.playerLayer.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self] layer, _ in
+                self.readyObservation = self.videoPlayerView.playerLayer.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self] layer, _ in
                     guard let self else { return }
                     if layer.isReadyForDisplay {
                         DispatchQueue.main.async {
-                            UIView.animate(withDuration: 0.28) {
-                                self.alpha = 1.0
+                            guard self.currentAsset != nil else { return }
+                            self.setNeedsLayout()
+                            self.layoutIfNeeded()
+                            UIView.animate(withDuration: 0.28, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+                                self.videoPlayerView.alpha = 1.0
                             }
                         }
                     }
@@ -939,58 +802,23 @@ final class LoopingPlayerContainerView: UIView {
         }
     }
 
-    func teardownPlayer(keepCurrentURL: Bool = false) {
-        loadTask?.cancel()
-        loadTask = nil
-        if let endObserver {
-            NotificationCenter.default.removeObserver(endObserver)
-            self.endObserver = nil
-        }
-        statusObservation?.invalidate()
-        statusObservation = nil
-        readyObservation?.invalidate()
-        readyObservation = nil
-        playerLooper?.disableLooping()
-        playerLooper = nil
-        queuePlayer?.pause()
-        queuePlayer?.removeAllItems()
-        queuePlayer = nil
-        playerLayer.player = nil
-        alpha = 0
-        if !keepCurrentURL {
-            currentURL = nil
+    private func loadAnimatedImageSequence(from url: URL, autoPlay: Bool) {
+        loadTask = Task.detached(priority: .userInitiated) { [weak self] in
+            guard let animated = Self.decodeAnimatedUIImage(from: url), !Task.isCancelled else { return }
+            await MainActor.run { [weak self] in
+                guard let self, self.currentAsset == .animatedImage(url) else { return }
+                self.animatedSequenceImageView.image = animated
+                self.animatedSequenceImageView.frame = self.bounds
+                if autoPlay {
+                    UIView.animate(withDuration: 0.25) {
+                        self.animatedSequenceImageView.alpha = 1.0
+                    }
+                }
+            }
         }
     }
 
-    deinit {
-        loadTask?.cancel()
-        if let endObserver {
-            NotificationCenter.default.removeObserver(endObserver)
-        }
-        statusObservation?.invalidate()
-        readyObservation?.invalidate()
-        queuePlayer?.pause()
-    }
-}
-
-// MARK: - Animated GIF / APNG View via UIImageView
-
-struct AnimatedCGImageSequenceView: UIViewRepresentable {
-    let imageURL: URL
-
-    func makeUIView(context: Context) -> UIImageView {
-        let imageView = UIImageView()
-        imageView.contentMode = .scaleAspectFill
-        imageView.clipsToBounds = true
-        if let animated = Self.loadAnimatedImage(from: imageURL) {
-            imageView.image = animated
-        }
-        return imageView
-    }
-
-    func updateUIView(_ uiView: UIImageView, context: Context) {}
-
-    private static func loadAnimatedImage(from url: URL) -> UIImage? {
+    private nonisolated static func decodeAnimatedUIImage(from url: URL) -> UIImage? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         let count = CGImageSourceGetCount(source)
         guard count > 1 else { return nil }
@@ -1012,5 +840,362 @@ struct AnimatedCGImageSequenceView: UIViewRepresentable {
 
         guard !frames.isEmpty else { return nil }
         return UIImage.animatedImage(with: frames, duration: max(0.8, totalDuration))
+    }
+
+    func teardownAnimatedMedia(keepCurrentAsset: Bool = false) {
+        loadTask?.cancel()
+        loadTask = nil
+        if let endObserver {
+            NotificationCenter.default.removeObserver(endObserver)
+            self.endObserver = nil
+        }
+        statusObservation?.invalidate()
+        statusObservation = nil
+        readyObservation?.invalidate()
+        readyObservation = nil
+        playerLooper?.disableLooping()
+        playerLooper = nil
+        queuePlayer?.pause()
+        queuePlayer?.removeAllItems()
+        queuePlayer = nil
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        videoPlayerView.playerLayer.player = nil
+        videoPlayerView.alpha = 0
+        animatedSequenceImageView.image = nil
+        animatedSequenceImageView.alpha = 0
+        CATransaction.commit()
+
+        if !keepCurrentAsset {
+            currentAsset = nil
+        }
+    }
+
+    func teardownAll() {
+        teardownAnimatedMedia(keepCurrentAsset: false)
+        primaryStaticImageView.image = nil
+        ambientBackdropImageView.image = nil
+    }
+
+    deinit {
+        loadTask?.cancel()
+        if let endObserver {
+            NotificationCenter.default.removeObserver(endObserver)
+        }
+        statusObservation?.invalidate()
+        readyObservation?.invalidate()
+        queuePlayer?.pause()
+    }
+}
+
+// MARK: - Square / Card Cover Artwork View (Shared by Floating Studio Card, Minimal Framed & Album Detail)
+
+struct MotionArtworkView: View {
+    let artworkKey: String?
+    let audioFileURL: URL?
+    let albumTitle: String?
+    let albumFolderPath: String?
+    var artistName: String? = nil
+    var trackTitle: String? = nil
+    var hasCustomUserArtwork: Bool = false
+    var cornerRadius: CGFloat = 16
+    var showShadow: Bool = true
+    var ambientShadowColor: Color? = nil
+    var isPlaying: Bool = true
+    var scalesWhenPaused: Bool = false
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("auric.animatedArtworkEnabled") private var animatedArtworkEnabled: Bool = true
+    @AppStorage("auric.animatedArtworkSourceMode") private var animatedArtworkSourceModeRaw: String = AnimatedArtworkSourceMode.all.rawValue
+
+    @State private var loadedImage: UIImage?
+    @State private var loadedKey: String?
+    @State private var discoveredAsset: AnimatedArtworkAsset?
+
+    private var isMotionAllowed: Bool {
+        animatedArtworkEnabled
+            && animatedArtworkSourceModeRaw != AnimatedArtworkSourceMode.off.rawValue
+            && !reduceMotion
+    }
+
+    private var displayImage: UIImage? {
+        guard let key = artworkKey, !key.isEmpty else { return nil }
+        if loadedKey == key, let loadedImage {
+            return loadedImage
+        }
+        return ArtworkCache.shared.cachedImage(forKey: key, fullResolution: true)
+            ?? ArtworkCache.shared.cachedImage(forKey: key, fullResolution: false)
+    }
+
+    private var trackIdentity: String {
+        "\(audioFileURL?.path ?? "")|\(artistName ?? "")|\(albumTitle ?? "")|\(trackTitle ?? "")|\(artworkKey ?? "none")"
+    }
+
+    private var resolutionTaskKey: String {
+        "\(trackIdentity)|\(hasCustomUserArtwork)|\(animatedArtworkEnabled)|\(animatedArtworkSourceModeRaw)"
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = max(1, geo.size.width)
+            let h = max(1, geo.size.height)
+
+            ZStack {
+                Color(uiColor: .secondarySystemFill)
+
+                if displayImage != nil || discoveredAsset != nil {
+                    UnifiedArtworkSurfaceView(
+                        staticImage: displayImage,
+                        animatedAsset: discoveredAsset,
+                        isPlaying: isPlaying,
+                        isMotionAllowed: isMotionAllowed,
+                        presentationMode: .squareCover,
+                        trackIdentity: trackIdentity
+                    )
+                    .frame(width: w, height: h)
+                } else {
+                    Image(systemName: "music.note")
+                        .font(.system(size: max(18, min(52, min(w, h) * 0.32)), weight: .light))
+                        .foregroundStyle(.secondary.opacity(0.55))
+                }
+            }
+            .frame(width: w, height: h)
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.65)
+            )
+            .shadow(
+                color: showShadow ? (ambientShadowColor ?? .black).opacity(isPlaying ? 0.36 : 0.16) : .clear,
+                radius: showShadow ? (isPlaying ? 32 : 16) : 0,
+                x: 0,
+                y: showShadow ? (isPlaying ? 16 : 8) : 0
+            )
+            .shadow(
+                color: showShadow ? Color.black.opacity(isPlaying ? 0.44 : 0.24) : .clear,
+                radius: showShadow ? (isPlaying ? 22 : 12) : 0,
+                x: 0,
+                y: showShadow ? (isPlaying ? 12 : 6) : 0
+            )
+            .scaleEffect(scalesWhenPaused ? (isPlaying ? 1.0 : 0.86) : 1.0)
+            .animation(reduceMotion ? nil : .spring(response: 0.44, dampingFraction: 0.76), value: isPlaying)
+        }
+        .aspectRatio(1, contentMode: .fit)
+        .task(id: artworkKey ?? "none") {
+            guard let key = artworkKey, !key.isEmpty else {
+                loadedImage = nil
+                loadedKey = nil
+                return
+            }
+            if let memHit = ArtworkCache.shared.cachedImage(forKey: key, fullResolution: true) {
+                loadedImage = memHit
+                loadedKey = key
+                return
+            }
+            let fetched = await ArtworkCache.shared.image(forKey: key, fullResolution: true)
+            if !Task.isCancelled {
+                loadedImage = fetched
+                loadedKey = key
+            }
+        }
+        .task(id: resolutionTaskKey) {
+            discoveredAsset = nil
+            guard isMotionAllowed else { return }
+            let asset = await AnimatedArtworkLocator.resolveAsset(
+                audioFileURL: audioFileURL,
+                artistName: artistName,
+                albumTitle: albumTitle,
+                trackTitle: trackTitle,
+                albumFolderPath: albumFolderPath,
+                preferTall: false,
+                hasCustomUserArtwork: hasCustomUserArtwork
+            )
+            if !Task.isCancelled {
+                discoveredAsset = asset
+            }
+        }
+    }
+}
+
+// MARK: - Apple Music Full-Bleed Immersive Poster Artwork View (Shared Static + Animated Pipeline)
+
+struct AppleMusicImmersiveHeroArtworkView: View {
+    let artworkKey: String?
+    let audioFileURL: URL?
+    let albumTitle: String?
+    let albumFolderPath: String?
+    var artistName: String? = nil
+    var trackTitle: String? = nil
+    var hasCustomUserArtwork: Bool = false
+    let palette: ArtworkPalette
+    let isPlaying: Bool
+    let containerWidth: CGFloat
+    let heroHeight: CGFloat
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("auric.animatedArtworkEnabled") private var animatedArtworkEnabled: Bool = true
+    @AppStorage("auric.animatedArtworkSourceMode") private var animatedArtworkSourceModeRaw: String = AnimatedArtworkSourceMode.all.rawValue
+
+    @State private var loadedImage: UIImage?
+    @State private var loadedKey: String?
+    @State private var discoveredAsset: AnimatedArtworkAsset?
+
+    private var isMotionAllowed: Bool {
+        animatedArtworkEnabled
+            && animatedArtworkSourceModeRaw != AnimatedArtworkSourceMode.off.rawValue
+            && !reduceMotion
+    }
+
+    private var displayImage: UIImage? {
+        guard let key = artworkKey, !key.isEmpty else { return nil }
+        if loadedKey == key, let loadedImage {
+            return loadedImage
+        }
+        return ArtworkCache.shared.cachedImage(forKey: key, fullResolution: true)
+            ?? ArtworkCache.shared.cachedImage(forKey: key, fullResolution: false)
+    }
+
+    private var trackIdentity: String {
+        "\(audioFileURL?.path ?? "")|\(artistName ?? "")|\(albumTitle ?? "")|\(trackTitle ?? "")|\(artworkKey ?? "none")"
+    }
+
+    private var resolutionTaskKey: String {
+        "\(trackIdentity)|\(hasCustomUserArtwork)|\(animatedArtworkEnabled)|\(animatedArtworkSourceModeRaw)"
+    }
+
+    /// Apple Music full-bleed optical dissolve mask:
+    /// Crisp full-bleed artwork from physical y = 0 (behind Dynamic Island) across the upper 80% of the poster stage,
+    /// followed by a smooth multi-stop optical fade into the blurred artwork halo and ambient palette backdrop behind the Track Title.
+    private var fullBleedPosterMask: LinearGradient {
+        LinearGradient(
+            stops: [
+                .init(color: .black, location: 0.0),
+                .init(color: .black, location: 0.78),
+                .init(color: .black.opacity(0.68), location: 0.87),
+                .init(color: .black.opacity(0.28), location: 0.94),
+                .init(color: .clear, location: 1.0)
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+    }
+
+    var body: some View {
+        let safeW = max(100, containerWidth)
+        let safeH = max(200, heroHeight)
+
+        ZStack(alignment: .top) {
+            if displayImage != nil || discoveredAsset != nil {
+                // 1. Soft progressive bottom halo derived from the static artwork so the lower edge melts into the backdrop
+                if let image = displayImage {
+                    Color.clear
+                        .frame(width: safeW, height: safeH)
+                        .overlay {
+                            Image(uiImage: image)
+                                .resizable()
+                                .interpolation(.high)
+                                .scaledToFill()
+                        }
+                        .clipped()
+                        .blur(radius: 32)
+                        .scaleEffect(1.10)
+                        .frame(width: safeW, height: safeH)
+                        .clipped()
+                        .mask(
+                            LinearGradient(
+                                stops: [
+                                    .init(color: .clear, location: 0.0),
+                                    .init(color: .clear, location: 0.62),
+                                    .init(color: .black.opacity(0.85), location: 0.82),
+                                    .init(color: .black.opacity(0.45), location: 0.93),
+                                    .init(color: .clear, location: 1.0)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                }
+
+                // 2. Unified UIKit-backed static + animated poster surface (100% identical bounds & aspect-fill pipeline)
+                UnifiedArtworkSurfaceView(
+                    staticImage: displayImage,
+                    animatedAsset: discoveredAsset,
+                    isPlaying: isPlaying,
+                    isMotionAllowed: isMotionAllowed,
+                    presentationMode: .fullBleedPoster,
+                    trackIdentity: trackIdentity
+                )
+                .frame(width: safeW, height: safeH)
+                .mask(fullBleedPosterMask)
+            } else {
+                // Atmospheric fallback when track has no embedded or folder cover art
+                ZStack {
+                    LinearGradient(
+                        colors: [
+                            palette.primary.opacity(0.58),
+                            palette.backgroundTop.opacity(0.85),
+                            .clear
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+
+                    Image(systemName: "music.note")
+                        .font(.system(size: 82, weight: .ultraLight))
+                        .foregroundStyle(.white.opacity(0.28))
+                        .offset(y: -14)
+                }
+                .frame(width: safeW, height: safeH)
+            }
+
+            // 3. Subtle top status-bar legibility scrim so clock, Dynamic Island, battery, and grabber remain crisp over bright covers
+            LinearGradient(
+                colors: [
+                    Color.black.opacity(0.22),
+                    Color.black.opacity(0.06),
+                    Color.clear
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .frame(width: safeW, height: 88)
+            .allowsHitTesting(false)
+        }
+        .frame(width: safeW, height: safeH, alignment: .top)
+        .clipped()
+        .task(id: artworkKey ?? "none") {
+            guard let key = artworkKey, !key.isEmpty else {
+                loadedImage = nil
+                loadedKey = nil
+                return
+            }
+            if let memHit = ArtworkCache.shared.cachedImage(forKey: key, fullResolution: true) {
+                loadedImage = memHit
+                loadedKey = key
+                return
+            }
+            let fetched = await ArtworkCache.shared.image(forKey: key, fullResolution: true)
+            if !Task.isCancelled {
+                loadedImage = fetched
+                loadedKey = key
+            }
+        }
+        .task(id: resolutionTaskKey) {
+            discoveredAsset = nil
+            guard isMotionAllowed else { return }
+            let asset = await AnimatedArtworkLocator.resolveAsset(
+                audioFileURL: audioFileURL,
+                artistName: artistName,
+                albumTitle: albumTitle,
+                trackTitle: trackTitle,
+                albumFolderPath: albumFolderPath,
+                preferTall: true,
+                hasCustomUserArtwork: hasCustomUserArtwork
+            )
+            if !Task.isCancelled {
+                discoveredAsset = asset
+            }
+        }
     }
 }

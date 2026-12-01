@@ -30,17 +30,8 @@ private struct MiniPlayerProgressLine: View {
 
 private struct MiniPlayerContextMenuItems: View {
     let engine: AudioPlayerEngine
-    let onExpand: () -> Void
 
     var body: some View {
-        Button {
-            onExpand()
-        } label: {
-            Label("Open Now Playing", systemImage: "chevron.up.circle")
-        }
-
-        Divider()
-
         Button {
             engine.togglePlayPause()
         } label: {
@@ -73,15 +64,6 @@ private struct MiniPlayerContextMenuItems: View {
             Label("Repeat: \(engine.repeatMode.label)", systemImage: engine.repeatMode.systemImage)
         }
 
-        Button {
-            engine.bitPerfectMode.toggle()
-        } label: {
-            Label(
-                engine.bitPerfectMode ? "Bit-Perfect Mode: On" : "Bit-Perfect Mode: Off",
-                systemImage: engine.bitPerfectMode ? "checkmark.seal.fill" : "waveform.path.ecg"
-            )
-        }
-
         if engine.queue.count > 1 {
             Divider()
             Button(role: .destructive) {
@@ -104,18 +86,12 @@ struct LiquidGlassMiniPlayerAccessory: View {
     let onExpand: () -> Void
 
     @Environment(\.tabViewBottomAccessoryPlacement) private var placement
-    @AppStorage("auric.showSkipForwardInMiniPlayer") private var showSkipForwardInMiniPlayer: Bool = true
-    @AppStorage("auric.miniPlayerStyle") private var miniPlayerStyleRaw: String = MiniPlayerStyleOption.compact.rawValue
     @State private var dragOffset: CGFloat = 0
     @State private var lockedAxis: Axis? = nil
 
-    private var isProminentStyle: Bool {
-        miniPlayerStyleRaw == MiniPlayerStyleOption.prominentArtwork.rawValue
-    }
-
     var body: some View {
         let isInline = (placement == .inline)
-        let coverSize: CGFloat = isInline ? 28 : (isProminentStyle ? 44 : 38)
+        let coverSize: CGFloat = isInline ? 28 : 40
 
         HStack(spacing: isInline ? 6 : 8) {
             Button {
@@ -126,7 +102,7 @@ struct LiquidGlassMiniPlayerAccessory: View {
                 HStack(spacing: isInline ? 8 : 10) {
                     ArtworkImageView(
                         artworkKey: engine.currentTrack?.artworkKey,
-                        cornerRadius: isInline ? 6 : (isProminentStyle ? 10 : 8),
+                        cornerRadius: isInline ? 6 : 8,
                         fullResolution: false
                     )
                     .frame(width: coverSize, height: coverSize)
@@ -184,7 +160,7 @@ struct LiquidGlassMiniPlayerAccessory: View {
             .disabled(engine.currentTrack == nil)
             .accessibilityLabel(engine.isPlaying ? "Pause" : "Play")
 
-            if !isInline && showSkipForwardInMiniPlayer {
+            if !isInline {
                 Button {
                     guard engine.currentTrack != nil else { return }
                     Haptics.lightImpact()
@@ -212,7 +188,7 @@ struct LiquidGlassMiniPlayerAccessory: View {
         }
         .contextMenu {
             if engine.currentTrack != nil {
-                MiniPlayerContextMenuItems(engine: engine, onExpand: onExpand)
+                MiniPlayerContextMenuItems(engine: engine)
             }
         }
         .animation(.spring(response: 0.34, dampingFraction: 0.86), value: isInline)
@@ -263,17 +239,11 @@ struct MiniPlayerView: View {
     let engine: AudioPlayerEngine
     let onExpand: () -> Void
 
-    @AppStorage("auric.showSkipForwardInMiniPlayer") private var showSkipForwardInMiniPlayer: Bool = true
-    @AppStorage("auric.miniPlayerStyle") private var miniPlayerStyleRaw: String = MiniPlayerStyleOption.compact.rawValue
     @State private var dragOffset: CGFloat = 0
     @State private var lockedAxis: Axis? = nil
 
-    private var isProminentStyle: Bool {
-        miniPlayerStyleRaw == MiniPlayerStyleOption.prominentArtwork.rawValue
-    }
-
     var body: some View {
-        let coverSize: CGFloat = isProminentStyle ? 46 : 40
+        let coverSize: CGFloat = 42
         if let track = engine.currentTrack {
             HStack(spacing: 6) {
                 Button {
@@ -283,7 +253,7 @@ struct MiniPlayerView: View {
                     HStack(spacing: 11) {
                         ArtworkImageView(
                             artworkKey: track.artworkKey,
-                            cornerRadius: isProminentStyle ? 10 : 8,
+                            cornerRadius: 8,
                             fullResolution: false
                         )
                         .frame(width: coverSize, height: coverSize)
@@ -329,20 +299,18 @@ struct MiniPlayerView: View {
                 .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.86))
                 .accessibilityLabel(engine.isPlaying ? "Pause" : "Play")
 
-                if showSkipForwardInMiniPlayer {
-                    Button {
-                        Haptics.lightImpact()
-                        engine.skipToNext()
-                    } label: {
-                        Image(systemName: "forward.fill")
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(.primary)
-                            .frame(width: 42, height: 42)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.86))
-                    .accessibilityLabel("Next")
+                Button {
+                    Haptics.lightImpact()
+                    engine.skipToNext()
+                } label: {
+                    Image(systemName: "forward.fill")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .frame(width: 42, height: 42)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.86))
+                .accessibilityLabel("Next")
             }
             .padding(.leading, 10)
             .padding(.trailing, 8)
@@ -354,7 +322,7 @@ struct MiniPlayerView: View {
             }
             .auricGlassCapsule()
             .contextMenu {
-                MiniPlayerContextMenuItems(engine: engine, onExpand: onExpand)
+                MiniPlayerContextMenuItems(engine: engine)
             }
             .simultaneousGesture(
                 DragGesture(minimumDistance: 14)

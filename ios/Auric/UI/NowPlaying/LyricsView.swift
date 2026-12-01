@@ -392,52 +392,6 @@ struct LyricsView: View {
                         systemImage: "character.book.closed"
                     )
                 }
-
-                if document.isTimeSynced {
-                    Button {
-                        Haptics.selection()
-                        showInstrumentalInterludeDots.toggle()
-                    } label: {
-                        Label(
-                            showInstrumentalInterludeDots ? "Hide Instrumental Dots" : "Show Instrumental Dots",
-                            systemImage: "ellipsis"
-                        )
-                    }
-                }
-            }
-
-            if document.isTimeSynced {
-                Section("Inactive Lines & Scroll Focus") {
-                    ForEach(LyricsInactiveLineStyle.allCases) { style in
-                        Button {
-                            Haptics.selection()
-                            withAnimation(.snappy(duration: 0.22)) {
-                                lyricsInactiveLineStyleRaw = style.rawValue
-                            }
-                        } label: {
-                            HStack {
-                                Text(style.displayName)
-                                if activeInactiveLineStyle == style {
-                                    Image(systemName: "checkmark")
-                                }
-                            }
-                        }
-                    }
-
-                    ForEach(LyricsAutoScrollAnchorOption.allCases) { anchorOpt in
-                        Button {
-                            Haptics.selection()
-                            lyricsAutoScrollAnchorRaw = anchorOpt.rawValue
-                        } label: {
-                            HStack {
-                                Text("Focus: \(anchorOpt.shortLabel)")
-                                if activeAnchorOption == anchorOpt {
-                                    Image(systemName: "checkmark")
-                                }
-                            }
-                        }
-                    }
-                }
             }
         } label: {
             HStack(spacing: 4) {

@@ -26,7 +26,6 @@ struct AuricApp: App {
 struct AuricRootTabView: View {
     @Bindable var appState: AppState
     @State private var selectedTab: AuricTab = .home
-    @State private var showSettings = false
     @Namespace private var nowPlayingNamespace
 
     private let nowPlayingTransitionID = "auricNowPlayingDock"
@@ -54,24 +53,12 @@ struct AuricRootTabView: View {
         .animation(.spring(response: 0.34, dampingFraction: 0.85), value: appState.audioEngine.playbackErrorBanner)
         .animation(.spring(response: 0.34, dampingFraction: 0.85), value: appState.scanProgress.isScanning)
         .fullScreenCover(isPresented: $appState.isNowPlayingPresented) {
-            ZStack(alignment: .top) {
-                if #available(iOS 18.0, *) {
-                    NowPlayingView(appState: appState)
-                        .navigationTransition(.zoom(sourceID: nowPlayingTransitionID, in: nowPlayingNamespace))
-                } else {
-                    NowPlayingView(appState: appState)
-                }
-
-                topHUDToastOverlay
-                    .padding(.top, 12)
-                    .padding(.horizontal, 18)
-                    .zIndex(60)
+            if #available(iOS 18.0, *) {
+                NowPlayingView(appState: appState)
+                    .navigationTransition(.zoom(sourceID: nowPlayingTransitionID, in: nowPlayingNamespace))
+            } else {
+                NowPlayingView(appState: appState)
             }
-            .animation(.spring(response: 0.34, dampingFraction: 0.85), value: appState.activeToast)
-            .animation(.spring(response: 0.34, dampingFraction: 0.85), value: appState.audioEngine.playbackErrorBanner)
-        }
-        .sheet(isPresented: $showSettings) {
-            SettingsView(appState: appState)
         }
     }
 
@@ -164,7 +151,7 @@ struct AuricRootTabView: View {
     private var liquidGlassTabView: some View {
         TabView(selection: $selectedTab) {
             Tab("Home", systemImage: "house.fill", value: AuricTab.home) {
-                HomeView(appState: appState, showSettings: $showSettings)
+                HomeView(appState: appState)
             }
 
             Tab("Library", systemImage: "square.stack.fill", value: AuricTab.library) {
@@ -195,7 +182,7 @@ struct AuricRootTabView: View {
     private var legacyTabContainer: some View {
         ZStack(alignment: .bottom) {
             TabView(selection: $selectedTab) {
-                HomeView(appState: appState, showSettings: $showSettings)
+                HomeView(appState: appState)
                     .tabItem {
                         Label("Home", systemImage: "house.fill")
                     }

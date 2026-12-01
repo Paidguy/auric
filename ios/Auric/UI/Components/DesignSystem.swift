@@ -453,11 +453,14 @@ struct ArtworkImageView: View {
                 }
 
                 if let image = activeImage {
-                    Image(uiImage: image)
-                        .resizable()
-                        .interpolation(.high)
-                        .aspectRatio(contentMode: contentMode)
+                    Color.clear
                         .frame(width: w, height: h)
+                        .overlay {
+                            Image(uiImage: image)
+                                .resizable()
+                                .interpolation(.high)
+                                .aspectRatio(contentMode: contentMode)
+                        }
                         .clipped()
                 } else if showPlaceholderIcon {
                     Image(systemName: "music.note")

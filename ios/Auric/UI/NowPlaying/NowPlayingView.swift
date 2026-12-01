@@ -43,8 +43,12 @@ struct NowPlayingView: View {
     @MainActor
     private static var windowSafeAreaInsets: UIEdgeInsets {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        if let keyWindow = scenes.flatMap(\.windows).first(where: \.isKeyWindow) {
-            return keyWindow.safeAreaInsets
+        let allWindows = scenes.flatMap(\.windows)
+        if let keyWin = allWindows.first(where: { $0.isKeyWindow && $0.safeAreaInsets.top > 0 }) {
+            return keyWin.safeAreaInsets
+        }
+        if let topWin = allWindows.first(where: { $0.safeAreaInsets.top > 0 }) {
+            return topWin.safeAreaInsets
         }
         return UIEdgeInsets(top: 54, left: 0, bottom: 34, right: 0)
     }
@@ -65,103 +69,87 @@ struct NowPlayingView: View {
     }
 
     var body: some View {
-        ZStack {
-            // Safe-area probe (never ignores safe area) keeps top/bottom insets exact on rotation & all iPhones
-            Color.clear
-                .background(
-                    GeometryReader { safeGeo in
-                        Color.clear
-                            .onAppear {
-                                if safeGeo.safeAreaInsets.top > 0 {
-                                    safeAreaTopInset = safeGeo.safeAreaInsets.top
-                                }
-                                safeAreaBottomInset = safeGeo.safeAreaInsets.bottom
-                            }
-                            .onChange(of: safeGeo.safeAreaInsets.top) { _, newTop in
-                                if newTop > 0 { safeAreaTopInset = newTop }
-                            }
-                            .onChange(of: safeGeo.safeAreaInsets.bottom) { _, newBottom in
-                                safeAreaBottomInset = newBottom
-                            }
-                    }
-                )
-                .allowsHitTesting(false)
+        GeometryReader { fullGeo in
+            let screenWidth = max(320, fullGeo.size.width)
+            let fullHeight = max(560, fullGeo.size.height)
+            let hwInsets = Self.windowSafeAreaInsets
+            let safeTop = max(20, safeAreaTopInset > 0 ? safeAreaTopInset : hwInsets.top)
+            let safeBottom = max(0, safeAreaBottomInset > 0 ? safeAreaBottomInset : hwInsets.bottom)
 
-            // Unified full-display canvas spanning physical (0, 0) to (screenWidth, fullHeight)
-            GeometryReader { fullGeo in
-                let screenWidth = max(320, fullGeo.size.width)
-                let fullHeight = max(560, fullGeo.size.height)
-                let safeTop = safeAreaTopInset
-                let safeBottom = safeAreaBottomInset
+            ZStack {
+                Color.black.opacity(max(0, 0.58 - Double(dismissDragOffset) / 700.0))
 
-                ZStack {
-                    Color.black.opacity(max(0, 0.58 - Double(dismissDragOffset) / 700.0))
+                ZStack(alignment: .top) {
+                    NowPlayingReactiveBackdrop(
+                        palette: palette,
+                        artworkKey: currentTrack?.artworkKey,
+                        engine: engine
+                    )
+                    .frame(width: screenWidth, height: fullHeight)
 
-                    ZStack(alignment: .top) {
-                        NowPlayingReactiveBackdrop(
-                            palette: palette,
-                            artworkKey: currentTrack?.artworkKey,
-                            engine: engine
-                        )
-                        .frame(width: screenWidth, height: fullHeight)
-
-                        if let track = currentTrack {
-                            switch displayMode {
-                            case .artwork:
-                                immersiveArtworkPrimaryLayout(
-                                    track: track,
-                                    screenWidth: screenWidth,
-                                    fullHeight: fullHeight,
-                                    safeTop: safeTop,
-                                    safeBottom: safeBottom
-                                )
-                            case .lyrics:
-                                VStack(spacing: 0) {
-                                    grabberBar
-                                        .padding(.top, safeTop + 2)
-                                    inlineLyricsSection(track: track)
-                                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                    pinnedPlaybackFooter(track: track)
-                                }
-                                .padding(.horizontal, 24)
-                                .padding(.bottom, max(14, safeBottom + 6))
-                                .frame(width: screenWidth, height: fullHeight, alignment: .top)
-                            case .queue:
-                                VStack(spacing: 0) {
-                                    grabberBar
-                                        .padding(.top, safeTop + 2)
-                                    inlineQueueSection(track: track)
-                                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                    pinnedPlaybackFooter(track: track)
-                                }
-                                .padding(.horizontal, 24)
-                                .padding(.bottom, max(14, safeBottom + 6))
-                                .frame(width: screenWidth, height: fullHeight, alignment: .top)
+                    if let track = currentTrack {
+                        switch displayMode {
+                        case .artwork:
+                            immersiveArtworkPrimaryLayout(
+                                track: track,
+                                screenWidth: screenWidth,
+                                fullHeight: fullHeight,
+                                safeTop: safeTop,
+                                safeBottom: safeBottom
+                            )
+                        case .lyrics:
+                            VStack(spacing: 0) {
+                                grabberBar
+                                    .padding(.top, safeTop + 2)
+                                inlineLyricsSection(track: track)
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                pinnedPlaybackFooter(track: track)
                             }
-                        } else {
-                            emptyNowPlayingView
-                                .frame(width: screenWidth, height: fullHeight)
+                            .padding(.horizontal, 24)
+                            .padding(.bottom, max(14, safeBottom + 6))
+                            .frame(width: screenWidth, height: fullHeight, alignment: .top)
+                        case .queue:
+                            VStack(spacing: 0) {
+                                grabberBar
+                                    .padding(.top, safeTop + 2)
+                                inlineQueueSection(track: track)
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                pinnedPlaybackFooter(track: track)
+                            }
+                            .padding(.horizontal, 24)
+                            .padding(.bottom, max(14, safeBottom + 6))
+                            .frame(width: screenWidth, height: fullHeight, alignment: .top)
                         }
+                    } else {
+                        emptyNowPlayingView
+                            .frame(width: screenWidth, height: fullHeight)
                     }
-                    .frame(width: screenWidth, height: fullHeight, alignment: .top)
-                    .clipped()
-                    .offset(y: max(0, dismissDragOffset))
-                    .scaleEffect(dismissDragOffset > 0 ? max(0.92, 1.0 - dismissDragOffset / 2200) : 1.0)
                 }
                 .frame(width: screenWidth, height: fullHeight, alignment: .top)
+                .clipped()
+                .offset(y: max(0, dismissDragOffset))
+                .scaleEffect(dismissDragOffset > 0 ? max(0.92, 1.0 - dismissDragOffset / 2200) : 1.0)
             }
-            .ignoresSafeArea()
+            .frame(width: screenWidth, height: fullHeight, alignment: .top)
         }
+        .ignoresSafeArea()
+        .background(
+            GeometryReader { safeGeo in
+                Color.clear
+                    .onAppear {
+                        let hw = Self.windowSafeAreaInsets
+                        safeAreaTopInset = max(safeGeo.safeAreaInsets.top, hw.top)
+                        safeAreaBottomInset = max(safeGeo.safeAreaInsets.bottom, hw.bottom)
+                    }
+                    .onChange(of: safeGeo.safeAreaInsets.top) { _, newTop in
+                        if newTop > 0 { safeAreaTopInset = newTop }
+                    }
+                    .onChange(of: safeGeo.safeAreaInsets.bottom) { _, newBottom in
+                        if newBottom >= 0 { safeAreaBottomInset = newBottom }
+                    }
+            }
+        )
         .preferredColorScheme(.dark)
-        .onAppear {
-            UIApplication.shared.isIdleTimerDisabled = appState.keepScreenAwakeInNowPlaying
-        }
-        .onDisappear {
-            UIApplication.shared.isIdleTimerDisabled = false
-        }
-        .onChange(of: appState.keepScreenAwakeInNowPlaying) { _, keepAwake in
-            UIApplication.shared.isIdleTimerDisabled = keepAwake
-        }
         .task(id: currentTrack?.id) {
             await loadPaletteAndLyrics()
         }
@@ -394,7 +382,7 @@ struct NowPlayingView: View {
         }
     }
 
-    // MARK: - Mode 1: Unified Primary Artwork Layout (Single Deterministic Coordinate System)
+    // MARK: - Mode 1: Unified Primary Artwork Layout (Single Deterministic Full-Screen Coordinate System)
 
     private func immersiveArtworkPrimaryLayout(
         track: EffectiveTrack,
@@ -405,17 +393,19 @@ struct NowPlayingView: View {
     ) -> some View {
         let resolvedURL = appState.bookmarkManager.resolveTrackURL(for: track.raw)
         let folderPath = appState.albums.first(where: { $0.id == track.raw.albumId })?.folderPath
-        let cornerRadius = appState.coverCornerRadiusPreset.radiusPoints
+        let cornerRadius: CGFloat = 16
         let hasCustomArt = (track.overrideRecord?.customArtworkKey?.isEmpty == false)
-        let useCircleButtons = (appState.nowPlayingActionButtonStyle == .translucentCircles)
 
         return VStack(spacing: 0) {
             // 1. Unified Upper Artwork Stage (occupies exact space from physical y = 0 down to Track Title)
+            // In Full-Bleed Poster mode (.immersiveHero), the poster extends 54pt past stageH behind the Track Title & Artist row
+            // so the optical dissolve melts seamlessly behind the typography rather than stopping at a box boundary above it.
             GeometryReader { stageGeo in
                 let stageW = max(240, stageGeo.size.width)
                 let stageH = max(220, stageGeo.size.height)
-                let topSafeClearance = safeTop + 38
-                let safeStageHeight = max(168, stageH - topSafeClearance - 14)
+                let topSafeClearance = safeTop + 36
+                let safeStageHeight = max(168, stageH - topSafeClearance - 16)
+                let fullBleedPosterHeight = stageH + 54
 
                 ZStack(alignment: .top) {
                     switch appState.nowPlayingCoverStyle {
@@ -431,11 +421,14 @@ struct NowPlayingView: View {
                             palette: palette,
                             isPlaying: engine.isPlaying,
                             containerWidth: stageW,
-                            heroHeight: stageH
+                            heroHeight: fullBleedPosterHeight
                         )
-                        .frame(width: stageW, height: stageH, alignment: .top)
+                        .frame(width: stageW, height: fullBleedPosterHeight, alignment: .top)
                         .offset(x: artworkSwipeOffset)
-                        .overlay { favoriteStarBurstOverlay }
+                        .overlay(alignment: .center) {
+                            favoriteStarBurstOverlay
+                                .offset(y: -20)
+                        }
 
                     case .floatingCard:
                         let cardSide = max(180, min(stageW - 48, safeStageHeight))
@@ -458,7 +451,7 @@ struct NowPlayingView: View {
                             .frame(width: cardSide, height: cardSide)
                             .overlay { favoriteStarBurstOverlay }
                             .offset(x: artworkSwipeOffset)
-                            Spacer(minLength: 14)
+                            Spacer(minLength: 16)
                         }
                         .frame(width: stageW, height: stageH)
 
@@ -496,7 +489,7 @@ struct NowPlayingView: View {
                             .scaleEffect(appState.scaleArtworkWhenPaused ? (engine.isPlaying ? 1.0 : 0.90) : 1.0)
                             .animation(reduceMotion ? nil : .spring(response: 0.44, dampingFraction: 0.76), value: engine.isPlaying)
                             .offset(x: artworkSwipeOffset)
-                            Spacer(minLength: 14)
+                            Spacer(minLength: 16)
                         }
                         .frame(width: stageW, height: stageH)
                     }
@@ -506,16 +499,14 @@ struct NowPlayingView: View {
                         .padding(.top, safeTop + 2)
                 }
                 .frame(width: stageW, height: stageH, alignment: .top)
-                .clipped()
                 .contentShape(Rectangle())
                 .onTapGesture(count: 2) {
-                    if appState.doubleTapArtworkToFavorite {
-                        triggerDoubleTapFavorite(for: track)
-                    }
+                    triggerDoubleTapFavorite(for: track)
                 }
                 .gesture(axisLockedArtworkCanvasGesture)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .zIndex(0)
 
             // 2. Balanced Lower Control Deck (Track Title & Artist + Scrubber + Transport + Volume + Bottom Bar)
             VStack(spacing: 0) {
@@ -546,10 +537,10 @@ struct NowPlayingView: View {
                         .buttonStyle(.plain)
                     }
 
-                    trackActionButtons(track: track, enclosedInCircles: useCircleButtons)
+                    trackActionButtons(track: track)
                 }
-                .padding(.top, 8)
-                .padding(.bottom, 12)
+                .padding(.top, 6)
+                .padding(.bottom, 14)
                 .contentShape(Rectangle())
                 .simultaneousGesture(verticalDismissGesture)
 
@@ -557,6 +548,7 @@ struct NowPlayingView: View {
             }
             .padding(.horizontal, 24)
             .padding(.bottom, max(14, safeBottom + 6))
+            .zIndex(1)
         }
         .frame(width: screenWidth, height: fullHeight, alignment: .top)
     }
@@ -919,34 +911,27 @@ struct NowPlayingView: View {
             }
             .buttonStyle(.plain)
 
-            trackActionButtons(
-                track: track,
-                enclosedInCircles: appState.nowPlayingActionButtonStyle == .translucentCircles
-            )
+            trackActionButtons(track: track)
         }
         .simultaneousGesture(verticalDismissGesture)
     }
 
-    // MARK: - Clean Apple Music Favorite (☆) & Structured More Menu (•••)
+    // MARK: - Clean Apple Music Favorite (☆) & Streamlined More Menu (•••)
 
-    private func trackActionButtons(track: EffectiveTrack, enclosedInCircles: Bool = false) -> some View {
-        let skipSec = appState.skipIntervalSeconds.rawValue
-
-        return HStack(spacing: enclosedInCircles ? 10 : 8) {
+    private func trackActionButtons(track: EffectiveTrack) -> some View {
+        HStack(spacing: 10) {
             Button {
                 Haptics.lightImpact()
                 appState.toggleFavorite(for: track)
             } label: {
                 Image(systemName: track.isFavorite ? "star.fill" : "star")
-                    .font(.system(size: enclosedInCircles ? 15 : 21, weight: enclosedInCircles ? .semibold : .medium))
-                    .foregroundStyle(track.isFavorite ? (enclosedInCircles ? .white : AuricTheme.appleMusicRed) : .white.opacity(0.92))
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(track.isFavorite ? .white : .white.opacity(0.92))
                     .frame(width: 44, height: 44)
                     .background {
-                        if enclosedInCircles {
-                            Circle()
-                                .fill(track.isFavorite ? AuricTheme.appleMusicRed.opacity(0.88) : Color.white.opacity(0.16))
-                                .frame(width: 36, height: 36)
-                        }
+                        Circle()
+                            .fill(track.isFavorite ? AuricTheme.appleMusicRed.opacity(0.88) : Color.white.opacity(0.16))
+                            .frame(width: 36, height: 36)
                     }
                     .contentShape(Rectangle())
             }
@@ -955,44 +940,6 @@ struct NowPlayingView: View {
 
             Menu {
                 Section {
-                    Button {
-                        Haptics.lightImpact()
-                        appState.toggleFavorite(for: track)
-                    } label: {
-                        Label(
-                            track.isFavorite ? "Undo Favorite" : "Favorite",
-                            systemImage: track.isFavorite ? "star.slash" : "star"
-                        )
-                    }
-
-                    Button {
-                        Haptics.selection()
-                        engine.seekRelative(by: -TimeInterval(skipSec))
-                    } label: {
-                        Label("Rewind \(skipSec) Seconds", systemImage: "gobackward.\(skipSec)")
-                    }
-
-                    Button {
-                        Haptics.selection()
-                        engine.seekRelative(by: TimeInterval(skipSec))
-                    } label: {
-                        Label("Fast-Forward \(skipSec) Seconds", systemImage: "goforward.\(skipSec)")
-                    }
-
-                    if let fileURL = appState.bookmarkManager.resolveTrackURL(for: track.raw) {
-                        ShareLink(item: fileURL) {
-                            Label("Share Song...", systemImage: "square.and.arrow.up")
-                        }
-                    }
-                }
-
-                Section {
-                    Button {
-                        showTrackInfoSheet = true
-                    } label: {
-                        Label("View Credits & Info", systemImage: "info.circle")
-                    }
-
                     Button {
                         showAddToPlaylistSheet = true
                     } label: {
@@ -1014,9 +961,41 @@ struct NowPlayingView: View {
                             Label("Go to Artist", systemImage: "music.mic")
                         }
                     }
+
+                    Button {
+                        showTrackInfoSheet = true
+                    } label: {
+                        Label("View Credits & Info", systemImage: "info.circle")
+                    }
+
+                    if let fileURL = appState.bookmarkManager.resolveTrackURL(for: track.raw) {
+                        ShareLink(item: fileURL) {
+                            Label("Share Song...", systemImage: "square.and.arrow.up")
+                        }
+                    }
                 }
 
-                Section("Audio & Playback Tools") {
+                Section {
+                    Menu {
+                        ForEach(NowPlayingCoverStyle.allCases) { style in
+                            Button {
+                                Haptics.selection()
+                                withAnimation(.spring(response: 0.38, dampingFraction: 0.84)) {
+                                    appState.nowPlayingCoverStyle = style
+                                }
+                            } label: {
+                                HStack {
+                                    Label(style.displayName, systemImage: style.systemImage)
+                                    if appState.nowPlayingCoverStyle == style {
+                                        Image(systemName: "checkmark")
+                                    }
+                                }
+                            }
+                        }
+                    } label: {
+                        Label("Cover Style", systemImage: appState.nowPlayingCoverStyle.systemImage)
+                    }
+
                     Button {
                         showQualitySheet = true
                     } label: {
@@ -1039,165 +1018,6 @@ struct NowPlayingView: View {
                             systemImage: "moon.zzz"
                         )
                     }
-
-                    Menu {
-                        Button {
-                            Haptics.selection()
-                            engine.setABLoopStart()
-                        } label: {
-                            Label(
-                                engine.abLoopStart.map { "Loop Start (A): \(Formatters.formatDuration($0))" } ?? "Set Loop Start (A)",
-                                systemImage: "a.circle"
-                            )
-                        }
-
-                        Button {
-                            Haptics.selection()
-                            engine.setABLoopEnd()
-                        } label: {
-                            Label(
-                                engine.abLoopEnd.map { "Loop End (B): \(Formatters.formatDuration($0))" } ?? "Set Loop End (B)",
-                                systemImage: "b.circle"
-                            )
-                        }
-
-                        if engine.abLoopStart != nil || engine.abLoopEnd != nil {
-                            Divider()
-                            Button(role: .destructive) {
-                                Haptics.selection()
-                                engine.clearABLoop()
-                            } label: {
-                                Label("Clear A–B Loop", systemImage: "xmark.circle")
-                            }
-                        }
-                    } label: {
-                        Label(
-                            engine.isABLoopActive ? "A–B Section Loop (Active)" : "A–B Section Loop",
-                            systemImage: engine.isABLoopActive ? "repeat.circle.fill" : "repeat.circle"
-                        )
-                    }
-                }
-
-                Section("Player Customization") {
-                    Menu {
-                        ForEach(NowPlayingCoverStyle.allCases) { style in
-                            Button {
-                                Haptics.selection()
-                                withAnimation(.spring(response: 0.38, dampingFraction: 0.84)) {
-                                    appState.nowPlayingCoverStyle = style
-                                }
-                            } label: {
-                                HStack {
-                                    Label(style.displayName, systemImage: style.systemImage)
-                                    if appState.nowPlayingCoverStyle == style {
-                                        Image(systemName: "checkmark")
-                                    }
-                                }
-                            }
-                        }
-                    } label: {
-                        Label("Cover Style", systemImage: appState.nowPlayingCoverStyle.systemImage)
-                    }
-
-                    if appState.nowPlayingCoverStyle == .immersiveHero {
-                        Menu {
-                            ForEach(HeroArtworkScalingMode.allCases) { mode in
-                                Button {
-                                    Haptics.selection()
-                                    withAnimation(.snappy(duration: 0.25)) {
-                                        appState.heroArtworkScalingMode = mode
-                                    }
-                                } label: {
-                                    HStack {
-                                        Label(mode.displayName, systemImage: mode.systemImage)
-                                        if appState.heroArtworkScalingMode == mode {
-                                            Image(systemName: "checkmark")
-                                        }
-                                    }
-                                }
-                            }
-                        } label: {
-                            Label("Hero Framing", systemImage: appState.heroArtworkScalingMode.systemImage)
-                        }
-                    }
-
-                    Menu {
-                        ForEach(NowPlayingBackdropStyle.allCases) { style in
-                            Button {
-                                Haptics.selection()
-                                withAnimation(.easeInOut(duration: 0.35)) {
-                                    appState.nowPlayingBackdropStyle = style
-                                }
-                            } label: {
-                                HStack {
-                                    Label(style.displayName, systemImage: style.systemImage)
-                                    if appState.nowPlayingBackdropStyle == style {
-                                        Image(systemName: "checkmark")
-                                    }
-                                }
-                            }
-                        }
-                    } label: {
-                        Label("Backdrop Style", systemImage: appState.nowPlayingBackdropStyle.systemImage)
-                    }
-
-                    Menu {
-                        ForEach(LyricsDisplayType.allCases) { mode in
-                            Button {
-                                Haptics.selection()
-                                appState.lyricsDisplayType = mode
-                            } label: {
-                                HStack {
-                                    Label(mode.displayName, systemImage: mode.systemImage)
-                                    if appState.lyricsDisplayType == mode {
-                                        Image(systemName: "checkmark")
-                                    }
-                                }
-                            }
-                        }
-                    } label: {
-                        Label("Lyrics Mode", systemImage: appState.lyricsDisplayType.systemImage)
-                    }
-
-                    Menu {
-                        ForEach(AnimatedArtworkSourceMode.allCases) { mode in
-                            Button {
-                                Haptics.selection()
-                                appState.animatedArtworkSourceMode = mode
-                            } label: {
-                                HStack {
-                                    Label(mode.displayName, systemImage: mode.systemImage)
-                                    if appState.animatedArtworkSourceMode == mode {
-                                        Image(systemName: "checkmark")
-                                    }
-                                }
-                            }
-                        }
-                    } label: {
-                        Label("Animated Artwork", systemImage: appState.animatedArtworkSourceMode.systemImage)
-                    }
-                }
-
-                Section {
-                    Button {
-                        Haptics.selection()
-                        engine.toggleShuffle()
-                    } label: {
-                        Label(
-                            engine.isShuffleEnabled ? "Turn Off Shuffle" : "Shuffle Queue",
-                            systemImage: "shuffle"
-                        )
-                    }
-
-                    Button {
-                        Haptics.selection()
-                        engine.cycleRepeatMode()
-                    } label: {
-                        Label(
-                            "Repeat: \(engine.repeatMode.label)",
-                            systemImage: engine.repeatMode.systemImage
-                        )
-                    }
                 }
 
                 Section {
@@ -1209,15 +1029,13 @@ struct NowPlayingView: View {
                 }
             } label: {
                 Image(systemName: "ellipsis")
-                    .font(.system(size: enclosedInCircles ? 15 : 21, weight: .bold))
+                    .font(.system(size: 16, weight: .bold))
                     .foregroundStyle(.white.opacity(0.92))
                     .frame(width: 44, height: 44)
                     .background {
-                        if enclosedInCircles {
-                            Circle()
-                                .fill(Color.white.opacity(0.16))
-                                .frame(width: 36, height: 36)
-                        }
+                        Circle()
+                            .fill(Color.white.opacity(0.16))
+                            .frame(width: 36, height: 36)
                     }
                     .contentShape(Rectangle())
             }
@@ -1228,11 +1046,8 @@ struct NowPlayingView: View {
     // MARK: - Pinned Unified Playback Footer (Scrubber + Transport + Volume + Bottom Bar)
 
     private func pinnedPlaybackFooter(track: EffectiveTrack) -> some View {
-        let skipSec = appState.skipIntervalSeconds.rawValue
-        let showSkipBtns = appState.showSkipButtonsInNowPlaying
-
-        return VStack(spacing: 18) {
-            // Isolated 30Hz Scrubber + Timestamps + Quality / A-B Loop / Sleep Timer Badge
+        VStack(spacing: 18) {
+            // Isolated 30Hz Scrubber + Timestamps + Quality / Sleep Timer Badge
             NowPlayingScrubberSectionView(
                 appState: appState,
                 track: track,
@@ -1240,34 +1055,19 @@ struct NowPlayingView: View {
                 onShowSleepTimerSheet: { showSleepTimerSheet = true }
             )
 
-            // Authentic Apple Music Transport Controls with Optional ±Skip Interval Buttons
-            HStack(spacing: showSkipBtns ? 20 : 48) {
-                if showSkipBtns {
-                    Button {
-                        Haptics.selection()
-                        engine.seekRelative(by: -TimeInterval(skipSec))
-                    } label: {
-                        Image(systemName: "gobackward.\(skipSec)")
-                            .font(.system(size: 21, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.84))
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.86))
-                    .accessibilityLabel("Rewind \(skipSec) Seconds")
-                }
-
+            // Authentic Apple Music Transport Controls
+            HStack(spacing: 48) {
                 Button {
                     Haptics.lightImpact()
                     engine.skipToPrevious()
                 } label: {
                     Image(systemName: "backward.fill")
-                        .font(.system(size: showSkipBtns ? 28 : 32, weight: .bold))
+                        .font(.system(size: 32, weight: .bold))
                         .foregroundStyle(.white)
-                        .frame(width: showSkipBtns ? 56 : 64, height: 64)
+                        .frame(width: 64, height: 64)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(AppleMusicTransportButtonStyle(haloDiameter: showSkipBtns ? 56 : 62, scaleAmount: 0.84))
+                .buttonStyle(AppleMusicTransportButtonStyle(haloDiameter: 62, scaleAmount: 0.84))
                 .accessibilityLabel("Previous Track")
 
                 Button {
@@ -1275,13 +1075,13 @@ struct NowPlayingView: View {
                     engine.togglePlayPause()
                 } label: {
                     Image(systemName: engine.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: showSkipBtns ? 42 : 46, weight: .bold))
+                        .font(.system(size: 46, weight: .bold))
                         .foregroundStyle(.white)
                         .contentTransition(.symbolEffect(.replace))
-                        .frame(width: showSkipBtns ? 70 : 76, height: 70)
+                        .frame(width: 76, height: 70)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(AppleMusicTransportButtonStyle(haloDiameter: showSkipBtns ? 70 : 76, scaleAmount: 0.86))
+                .buttonStyle(AppleMusicTransportButtonStyle(haloDiameter: 76, scaleAmount: 0.86))
                 .accessibilityLabel(engine.isPlaying ? "Pause" : "Play")
 
                 Button {
@@ -1289,28 +1089,13 @@ struct NowPlayingView: View {
                     engine.skipToNext()
                 } label: {
                     Image(systemName: "forward.fill")
-                        .font(.system(size: showSkipBtns ? 28 : 32, weight: .bold))
+                        .font(.system(size: 32, weight: .bold))
                         .foregroundStyle(.white)
-                        .frame(width: showSkipBtns ? 56 : 64, height: 64)
+                        .frame(width: 64, height: 64)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(AppleMusicTransportButtonStyle(haloDiameter: showSkipBtns ? 56 : 62, scaleAmount: 0.84))
+                .buttonStyle(AppleMusicTransportButtonStyle(haloDiameter: 62, scaleAmount: 0.84))
                 .accessibilityLabel("Next Track")
-
-                if showSkipBtns {
-                    Button {
-                        Haptics.selection()
-                        engine.seekRelative(by: TimeInterval(skipSec))
-                    } label: {
-                        Image(systemName: "goforward.\(skipSec)")
-                            .font(.system(size: 21, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.84))
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.86))
-                    .accessibilityLabel("Fast-Forward \(skipSec) Seconds")
-                }
             }
 
             // Knobless Expanding Hardware Volume Bar
