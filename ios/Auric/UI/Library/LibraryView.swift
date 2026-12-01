@@ -264,10 +264,11 @@ struct LibraryView: View {
     @Bindable var appState: AppState
     @State private var showEditCategoriesSheet = false
 
-    private let recentColumns = [
-        GridItem(.flexible(), spacing: 16),
-        GridItem(.flexible(), spacing: 16)
-    ]
+    private var recentColumns: [GridItem] {
+        let count = appState.albumGridColumns.rawValue
+        let spacing: CGFloat = count == 3 ? 12 : 16
+        return Array(repeating: GridItem(.flexible(), spacing: spacing), count: count)
+    }
 
     var body: some View {
         NavigationStack {
@@ -470,10 +471,11 @@ struct RecentlyAddedBrowserView: View {
     @Bindable var appState: AppState
     @State private var selectedSegment: Int = 0
 
-    private let columns = [
-        GridItem(.flexible(), spacing: 16),
-        GridItem(.flexible(), spacing: 16)
-    ]
+    private var columns: [GridItem] {
+        let count = appState.albumGridColumns.rawValue
+        let spacing: CGFloat = count == 3 ? 12 : 16
+        return Array(repeating: GridItem(.flexible(), spacing: spacing), count: count)
+    }
 
     var body: some View {
         Group {
@@ -770,10 +772,11 @@ struct AlbumsBrowserView: View {
     @Bindable var appState: AppState
     @State private var filterText: String = ""
 
-    private let columns = [
-        GridItem(.flexible(), spacing: 16),
-        GridItem(.flexible(), spacing: 16)
-    ]
+    private var columns: [GridItem] {
+        let count = appState.albumGridColumns.rawValue
+        let spacing: CGFloat = count == 3 ? 12 : 16
+        return Array(repeating: GridItem(.flexible(), spacing: spacing), count: count)
+    }
 
     private var sortOrder: AlbumSortOrder {
         appState.defaultAlbumSortOrder
@@ -874,6 +877,24 @@ struct AlbumsBrowserView: View {
                                 Text(sortOrder.directionLabel(ascending: false))
                                 if !sortAscending {
                                     Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+
+                    Section("Grid Layout") {
+                        ForEach(AlbumGridColumnCount.allCases) { colOpt in
+                            Button {
+                                Haptics.selection()
+                                withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) {
+                                    appState.albumGridColumns = colOpt
+                                }
+                            } label: {
+                                HStack {
+                                    Label(colOpt.displayName, systemImage: colOpt.systemImage)
+                                    if appState.albumGridColumns == colOpt {
+                                        Image(systemName: "checkmark")
+                                    }
                                 }
                             }
                         }
@@ -1094,14 +1115,22 @@ struct ArtistsBrowserView: View {
                 .accessibilityLabel("Sort artists by \(sortOrder.rawValue)")
             }
         }
+        .task {
+            if appState.onlineArtistInfoEnabled {
+                appState.resolveMissingArtistProfilesInBackground()
+            }
+        }
     }
 
     private func artistRow(_ artist: ArtistRecord) -> some View {
-        NavigationLink {
+        let profile = appState.artistProfile(for: artist.name)
+        let artworkKey = profile?.portraitArtworkKey ?? artist.representativeArtworkKey
+
+        return NavigationLink {
             ArtistDetailView(artist: artist, appState: appState)
         } label: {
             HStack(spacing: 14) {
-                ArtworkImageView(artworkKey: artist.representativeArtworkKey, cornerRadius: 24)
+                ArtworkImageView(artworkKey: artworkKey, cornerRadius: 24)
                     .frame(width: 48, height: 48)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(artist.name)

@@ -429,44 +429,51 @@ struct ArtworkImageView: View {
     }
 
     var body: some View {
-        Color.clear
-            .overlay {
-                ZStack {
-                    Color(uiColor: .secondarySystemFill)
+        GeometryReader { geo in
+            let w = max(1, geo.size.width)
+            let h = max(1, geo.size.height)
 
-                    if let image = activeImage {
-                        Image(uiImage: image)
-                            .resizable()
-                            .scaledToFill()
-                    } else {
-                        Image(systemName: "music.note")
-                            .font(.system(size: max(16, min(38, cornerRadius * 1.4)), weight: .medium))
-                            .foregroundStyle(.secondary.opacity(0.55))
-                    }
+            ZStack {
+                Color(uiColor: .secondarySystemFill)
+
+                if let image = activeImage {
+                    Image(uiImage: image)
+                        .resizable()
+                        .interpolation(.high)
+                        .scaledToFill()
+                        .frame(width: w, height: h)
+                        .clipped()
+                } else {
+                    Image(systemName: "music.note")
+                        .font(.system(size: max(14, min(38, min(w, h) * 0.34)), weight: .medium))
+                        .foregroundStyle(.secondary.opacity(0.55))
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
-            )
-            .shadow(
-                color: showShadow ? Color.black.opacity(0.32) : .clear,
-                radius: showShadow ? 24 : 0,
-                x: 0,
-                y: showShadow ? 14 : 0
-            )
-            .task(id: "\(artworkKey ?? "none")_\(fullResolution)") {
-                guard let key = artworkKey, !key.isEmpty else {
-                    loadedImage = nil
-                    return
-                }
-                if let memoryHit = ArtworkCache.shared.cachedImage(forKey: key, fullResolution: fullResolution) {
-                    loadedImage = memoryHit
-                    return
-                }
-                loadedImage = await ArtworkCache.shared.image(forKey: key, fullResolution: fullResolution)
+            .frame(width: w, height: h)
+            .clipped()
+        }
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+        )
+        .shadow(
+            color: showShadow ? Color.black.opacity(0.32) : .clear,
+            radius: showShadow ? 24 : 0,
+            x: 0,
+            y: showShadow ? 14 : 0
+        )
+        .task(id: "\(artworkKey ?? "none")_\(fullResolution)") {
+            guard let key = artworkKey, !key.isEmpty else {
+                loadedImage = nil
+                return
             }
+            if let memoryHit = ArtworkCache.shared.cachedImage(forKey: key, fullResolution: fullResolution) {
+                loadedImage = memoryHit
+                return
+            }
+            loadedImage = await ArtworkCache.shared.image(forKey: key, fullResolution: fullResolution)
+        }
     }
 }
 
@@ -856,13 +863,14 @@ struct AppleMusicMarqueeText: View {
     var spacing: CGFloat = 44
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("auric.marqueeScrollingTitlesEnabled") private var marqueeEnabled: Bool = true
     @State private var containerWidth: CGFloat = 0
     @State private var textWidth: CGFloat = 0
     @State private var offset: CGFloat = 0
     @State private var animationTask: Task<Void, Never>?
 
     private var shouldScroll: Bool {
-        !reduceMotion && textWidth > containerWidth + 2 && containerWidth > 20
+        marqueeEnabled && !reduceMotion && textWidth > containerWidth + 2 && containerWidth > 20
     }
 
     var body: some View {
@@ -1248,70 +1256,101 @@ struct DynamicArtworkBackdropView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage("auric.nowPlayingBackdropStyle") private var backdropStyleRaw: String = NowPlayingBackdropStyle.dynamicMesh.rawValue
     @State private var isLowPowerMode: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled
 
+    private var backdropStyle: NowPlayingBackdropStyle {
+        NowPlayingBackdropStyle(rawValue: backdropStyleRaw) ?? .dynamicMesh
+    }
+
     private var shouldAnimate: Bool {
-        isPlaying && !reduceMotion && !isLowPowerMode && scenePhase == .active
+        backdropStyle == .dynamicMesh && isPlaying && !reduceMotion && !isLowPowerMode && scenePhase == .active
     }
 
     var body: some View {
         ZStack {
-            palette.backgroundBottom
+            if backdropStyle == .oledDark {
+                Color(red: 0.03, green: 0.03, blue: 0.04)
 
-            TimelineView(.animation(minimumInterval: 1.0 / 12.0, paused: !shouldAnimate)) { timeline in
-                let t = shouldAnimate ? timeline.date.timeIntervalSinceReferenceDate : 0
-                let dx = Float(sin(t * 0.22) * 0.14)
-                let dy = Float(cos(t * 0.17) * 0.14)
+                LinearGradient(
+                    colors: [
+                        palette.backgroundTop.opacity(0.32),
+                        Color(red: 0.04, green: 0.04, blue: 0.05),
+                        Color.black
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            } else {
+                palette.backgroundBottom
 
-                if #available(iOS 18.0, *) {
-                    MeshGradient(
-                        width: 3,
-                        height: 3,
-                        points: [
-                            .init(0.0, 0.0), .init(0.5 + dx * 0.35, 0.0), .init(1.0, 0.0),
-                            .init(0.0, 0.5 + dy * 0.35), .init(0.5 + dx, 0.5 + dy), .init(1.0, 0.5 - dy * 0.35),
-                            .init(0.0, 1.0), .init(0.5 - dx * 0.35, 1.0), .init(1.0, 1.0)
-                        ],
-                        colors: [
-                            palette.backgroundTop, palette.primary.opacity(0.72), palette.backgroundTop,
-                            palette.secondary.opacity(0.84), palette.backgroundTop.opacity(0.92), palette.secondary.opacity(0.76),
-                            palette.backgroundBottom, palette.backgroundBottom.opacity(0.96), palette.backgroundBottom
-                        ]
-                    )
+                if backdropStyle == .dynamicMesh {
+                    TimelineView(.animation(minimumInterval: 1.0 / 12.0, paused: !shouldAnimate)) { timeline in
+                        let t = shouldAnimate ? timeline.date.timeIntervalSinceReferenceDate : 0
+                        let dx = Float(sin(t * 0.22) * 0.14)
+                        let dy = Float(cos(t * 0.17) * 0.14)
+
+                        if #available(iOS 18.0, *) {
+                            MeshGradient(
+                                width: 3,
+                                height: 3,
+                                points: [
+                                    .init(0.0, 0.0), .init(0.5 + dx * 0.35, 0.0), .init(1.0, 0.0),
+                                    .init(0.0, 0.5 + dy * 0.35), .init(0.5 + dx, 0.5 + dy), .init(1.0, 0.5 - dy * 0.35),
+                                    .init(0.0, 1.0), .init(0.5 - dx * 0.35, 1.0), .init(1.0, 1.0)
+                                ],
+                                colors: [
+                                    palette.backgroundTop, palette.primary.opacity(0.72), palette.backgroundTop,
+                                    palette.secondary.opacity(0.84), palette.backgroundTop.opacity(0.92), palette.secondary.opacity(0.76),
+                                    palette.backgroundBottom, palette.backgroundBottom.opacity(0.96), palette.backgroundBottom
+                                ]
+                            )
+                        } else {
+                            LinearGradient(
+                                colors: [
+                                    palette.backgroundTop,
+                                    palette.secondary.opacity(0.85),
+                                    palette.backgroundBottom
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        }
+                    }
                 } else {
                     LinearGradient(
                         colors: [
                             palette.backgroundTop,
-                            palette.secondary.opacity(0.85),
+                            palette.secondary.opacity(0.80),
                             palette.backgroundBottom
                         ],
                         startPoint: .top,
                         endPoint: .bottom
                     )
                 }
-            }
 
-            // Static GPU-cached blurred artwork layer (never re-rasterized on animation ticks)
-            if let artworkKey {
-                ArtworkImageView(artworkKey: artworkKey, cornerRadius: 0)
-                    .blur(radius: 68)
-                    .scaleEffect(1.38)
-                    .opacity(0.54)
-                    .saturation(1.22)
-                    .drawingGroup()
-            }
+                // Static GPU-cached blurred artwork layer (never re-rasterized on animation ticks)
+                if let artworkKey {
+                    ArtworkImageView(artworkKey: artworkKey, cornerRadius: 0)
+                        .blur(radius: 68)
+                        .scaleEffect(1.38)
+                        .opacity(backdropStyle == .softArtworkBlur ? 0.64 : 0.54)
+                        .saturation(1.22)
+                        .drawingGroup()
+                }
 
-            // Subtle deep atmospheric gradient in the lower control deck for crisp white contrast without grey muddiness
-            LinearGradient(
-                stops: [
-                    .init(color: Color.black.opacity(0.06), location: 0.0),
-                    .init(color: Color.black.opacity(0.14), location: 0.48),
-                    .init(color: palette.backgroundBottom.opacity(0.78), location: 0.72),
-                    .init(color: Color.black.opacity(0.32), location: 1.0)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
+                // Subtle deep atmospheric gradient in the lower control deck for crisp white contrast without grey muddiness
+                LinearGradient(
+                    stops: [
+                        .init(color: Color.black.opacity(0.06), location: 0.0),
+                        .init(color: Color.black.opacity(0.14), location: 0.48),
+                        .init(color: palette.backgroundBottom.opacity(0.78), location: 0.72),
+                        .init(color: Color.black.opacity(0.32), location: 1.0)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            }
         }
         .ignoresSafeArea()
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.75), value: palette)

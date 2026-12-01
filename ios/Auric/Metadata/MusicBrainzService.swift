@@ -172,6 +172,300 @@ actor MusicBrainzService {
             .map(\.id)
     }
 
+    // MARK: - Artist Imagery & Biography Resolution (TheAudioDB + Deezer + MusicBrainz)
+
+    /// Resolves and persists artist portrait imagery, biography, genre, country, and formed year
+    /// when enabled. Prioritizes existing local artist portraits unless `forceRefresh` is requested.
+    func resolveArtistProfileIfNeeded(
+        artistName: String,
+        existingArtworkKey: String? = nil,
+        preferArtistPortraitOverAlbumCover: Bool = true,
+        forceRefresh: Bool = false,
+        database: AppDatabase = .shared,
+        artworkCache: ArtworkCache = .shared
+    ) async -> ArtistProfileRecord? {
+        let cleanArtist = Self.sanitizeQueryTerm(artistName)
+        let normalized = cleanArtist.lowercased()
+
+        guard !cleanArtist.isEmpty,
+              normalized != "unknown artist",
+              normalized != "various artists",
+              normalized != "untitled" else {
+            return nil
+        }
+
+        if !forceRefresh, let cached = try? database.fetchArtistProfile(normalizedName: normalized) {
+            if cached.isNegativeCache {
+                if Date().timeIntervalSince(cached.updatedAt) < negativeLookupTTL {
+                    return cached
+                }
+            } else {
+                return cached
+            }
+        }
+
+        var resolvedBio: String? = nil
+        var resolvedGenre: String? = nil
+        var resolvedCountry: String? = nil
+        var resolvedFormedYear: Int? = nil
+        var resolvedMBID: String? = nil
+        var portraitURLString: String? = nil
+        var bannerURLString: String? = nil
+
+        // 1. Query TheAudioDB v1 public API (biography, formed year, country, strArtistThumb, strArtistFanart)
+        if let audioDBInfo = await fetchTheAudioDBArtist(artistName: cleanArtist) {
+            resolvedBio = audioDBInfo.biography
+            resolvedGenre = audioDBInfo.genre
+            resolvedCountry = audioDBInfo.country
+            resolvedFormedYear = audioDBInfo.formedYear
+            resolvedMBID = audioDBInfo.musicBrainzArtistId
+            portraitURLString = audioDBInfo.thumbURL
+            bannerURLString = audioDBInfo.bannerURL
+        }
+
+        // 2. Fallback to Deezer public Artist Search API for high-res 1000x1000 artist portrait if needed
+        if portraitURLString == nil {
+            if let deezerPortrait = await fetchDeezerArtistPortraitURL(artistName: cleanArtist) {
+                portraitURLString = deezerPortrait
+            }
+        }
+
+        // 3. Fallback to MusicBrainz Artist entity search for country/formedYear/MBID if biography/metadata still sparse
+        if resolvedMBID == nil && resolvedCountry == nil {
+            if let mbArtist = try? await fetchMusicBrainzArtistMetadata(artistName: cleanArtist) {
+                resolvedMBID = resolvedMBID ?? mbArtist.id
+                resolvedCountry = resolvedCountry ?? mbArtist.country
+                resolvedFormedYear = resolvedFormedYear ?? mbArtist.formedYear
+                if resolvedBio == nil, let disambiguation = mbArtist.disambiguation, !disambiguation.isEmpty {
+                    resolvedBio = disambiguation
+                }
+            }
+        }
+
+        // Download & store portrait image in ArtworkCache
+        var storedPortraitKey: String? = nil
+        if let urlStr = portraitURLString, let url = URL(string: urlStr) {
+            if let data = await downloadImageData(from: url),
+               let key = await artworkCache.storeArtworkData(data) {
+                storedPortraitKey = key
+            }
+        }
+
+        var storedBannerKey: String? = nil
+        if let bannerStr = bannerURLString, let url = URL(string: bannerStr) {
+            if let data = await downloadImageData(from: url),
+               let key = await artworkCache.storeArtworkData(data) {
+                storedBannerKey = key
+            }
+        }
+
+        let hasUsefulData = (storedPortraitKey != nil)
+            || (resolvedBio?.isEmpty == false)
+            || (resolvedCountry?.isEmpty == false)
+            || (resolvedFormedYear != nil)
+
+        let record = ArtistProfileRecord(
+            normalizedName: normalized,
+            displayName: artistName,
+            biography: resolvedBio,
+            genre: resolvedGenre,
+            country: resolvedCountry,
+            formedYear: resolvedFormedYear,
+            portraitArtworkKey: storedPortraitKey ?? existingArtworkKey,
+            bannerArtworkKey: storedBannerKey,
+            musicBrainzArtistId: resolvedMBID,
+            isNegativeCache: !hasUsefulData,
+            updatedAt: Date()
+        )
+
+        let shouldUpdateArtistCover = preferArtistPortraitOverAlbumCover || (existingArtworkKey ?? "").isEmpty
+        try? database.saveArtistProfile(record, overwriteArtistPortrait: shouldUpdateArtistCover)
+        return record
+    }
+
+    private struct AudioDBArtistResult {
+        var biography: String?
+        var genre: String?
+        var country: String?
+        var formedYear: Int?
+        var thumbURL: String?
+        var bannerURL: String?
+        var musicBrainzArtistId: String?
+    }
+
+    private func fetchTheAudioDBArtist(artistName: String) async -> AudioDBArtistResult? {
+        guard var components = URLComponents(string: "https://www.theaudiodb.com/api/v1/json/2/search.php") else {
+            return nil
+        }
+        components.queryItems = [URLQueryItem(name: "s", value: artistName)]
+        guard let url = components.url else { return nil }
+
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 8
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+
+        struct AudioDBResponse: Decodable {
+            struct ArtistItem: Decodable {
+                let strArtist: String?
+                let intFormedYear: String?
+                let strGenre: String?
+                let strBiographyEN: String?
+                let strCountry: String?
+                let strArtistThumb: String?
+                let strArtistFanart: String?
+                let strMusicBrainzID: String?
+            }
+            let artists: [ArtistItem]?
+        }
+
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return nil }
+            let decoded = try JSONDecoder().decode(AudioDBResponse.self, from: data)
+            guard let match = (decoded.artists ?? []).first(where: { item in
+                guard let name = item.strArtist else { return false }
+                return Self.sanitizeQueryTerm(name).caseInsensitiveCompare(artistName) == .orderedSame
+                    || name.localizedCaseInsensitiveContains(artistName)
+            }) else {
+                return nil
+            }
+
+            let yearInt = match.intFormedYear.flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+            let cleanBio = match.strBiographyEN?
+                .replacingOccurrences(of: "\r\n", with: "\n")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+
+            return AudioDBArtistResult(
+                biography: (cleanBio?.isEmpty == false) ? cleanBio : nil,
+                genre: (match.strGenre?.isEmpty == false) ? match.strGenre : nil,
+                country: (match.strCountry?.isEmpty == false) ? match.strCountry : nil,
+                formedYear: (yearInt ?? 0) > 1000 ? yearInt : nil,
+                thumbURL: (match.strArtistThumb?.isEmpty == false) ? match.strArtistThumb : nil,
+                bannerURL: (match.strArtistFanart?.isEmpty == false) ? match.strArtistFanart : nil,
+                musicBrainzArtistId: (match.strMusicBrainzID?.isEmpty == false) ? match.strMusicBrainzID : nil
+            )
+        } catch {
+            return nil
+        }
+    }
+
+    private func fetchDeezerArtistPortraitURL(artistName: String) async -> String? {
+        guard var components = URLComponents(string: "https://api.deezer.com/search/artist") else {
+            return nil
+        }
+        components.queryItems = [
+            URLQueryItem(name: "q", value: artistName),
+            URLQueryItem(name: "limit", value: "5")
+        ]
+        guard let url = components.url else { return nil }
+
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 8
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+
+        struct DeezerArtistResponse: Decodable {
+            struct Item: Decodable {
+                let name: String?
+                let picture_xl: String?
+                let picture_big: String?
+            }
+            let data: [Item]?
+        }
+
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return nil }
+            let decoded = try JSONDecoder().decode(DeezerArtistResponse.self, from: data)
+            let normalizedTarget = artistName.lowercased()
+
+            for item in decoded.data ?? [] {
+                guard let candidateName = item.name else { continue }
+                let cleanedCandidate = Self.sanitizeQueryTerm(candidateName).lowercased()
+                if cleanedCandidate == normalizedTarget || cleanedCandidate.contains(normalizedTarget) {
+                    if let xl = item.picture_xl, !xl.isEmpty, !xl.contains("/images/artist//") {
+                        return xl
+                    }
+                    if let big = item.picture_big, !big.isEmpty, !big.contains("/images/artist//") {
+                        return big
+                    }
+                }
+            }
+            return nil
+        } catch {
+            return nil
+        }
+    }
+
+    private func fetchMusicBrainzArtistMetadata(artistName: String) async throws -> (id: String, country: String?, formedYear: Int?, disambiguation: String?)? {
+        await throttleOneRequestPerSecond()
+
+        guard var components = URLComponents(string: "https://musicbrainz.org/ws/2/artist") else {
+            return nil
+        }
+        components.queryItems = [
+            URLQueryItem(name: "query", value: "artist:\"\(artistName)\""),
+            URLQueryItem(name: "limit", value: "3"),
+            URLQueryItem(name: "fmt", value: "json")
+        ]
+        guard let url = components.url else { return nil }
+
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 9
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+
+        struct MBArtistSearchResponse: Decodable {
+            struct LifeSpan: Decodable {
+                let begin: String?
+            }
+            struct ArtistNode: Decodable {
+                let id: String
+                let name: String
+                let country: String?
+                let disambiguation: String?
+                let score: Int?
+                let lifeSpan: LifeSpan?
+
+                enum CodingKeys: String, CodingKey {
+                    case id, name, country, disambiguation, score
+                    case lifeSpan = "life-span"
+                }
+            }
+            let artists: [ArtistNode]?
+        }
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return nil }
+        let decoded = try JSONDecoder().decode(MBArtistSearchResponse.self, from: data)
+        guard let best = (decoded.artists ?? []).first(where: { ($0.score ?? 100) >= 85 }) else {
+            return nil
+        }
+        let year = best.lifeSpan?.begin.flatMap { Int($0.prefix(4)) }
+        return (best.id, best.country, year, best.disambiguation)
+    }
+
+    private func downloadImageData(from url: URL) async -> Data? {
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 10
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse,
+                  (200 ... 299).contains(http.statusCode),
+                  !data.isEmpty else {
+                return nil
+            }
+            return data
+        } catch {
+            return nil
+        }
+    }
+
+    func clearInMemoryCaches() {
+        resolvedAlbumArtworkKeys.removeAll()
+        negativeAlbumLookups.removeAll()
+    }
+
     private func searchITunes(
         title: String,
         artist: String,

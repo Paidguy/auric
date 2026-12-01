@@ -13,9 +13,32 @@ struct LyricsView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("auric.wordByWordLyricsEnabled") private var wordByWordEnabled: Bool = true
+    @AppStorage("auric.lyricsDisplayType") private var lyricsDisplayTypeRaw: String = LyricsDisplayType.wordByWord.rawValue
+    @AppStorage("auric.lyricsFontSizePreset") private var lyricsFontSizePresetRaw: String = LyricsFontSizePreset.standard.rawValue
+    @AppStorage("auric.lyricsTextAlignment") private var lyricsTextAlignmentRaw: String = LyricsTextAlignmentOption.leading.rawValue
+    @AppStorage("auric.showLyricsTranslations") private var showLyricsTranslations: Bool = true
+    @AppStorage("auric.showInstrumentalInterludeDots") private var showInstrumentalInterludeDots: Bool = true
+
     @State private var userIsScrollingManually = false
     @State private var showSyncControls = false
     @State private var manualScrollResetTask: Task<Void, Never>?
+
+    private var activeDisplayType: LyricsDisplayType {
+        LyricsDisplayType(rawValue: lyricsDisplayTypeRaw) ?? (wordByWordEnabled ? .wordByWord : .lineByLine)
+    }
+
+    private var activeFontSizePreset: LyricsFontSizePreset {
+        LyricsFontSizePreset(rawValue: lyricsFontSizePresetRaw) ?? .standard
+    }
+
+    private var activeAlignmentOption: LyricsTextAlignmentOption {
+        LyricsTextAlignmentOption(rawValue: lyricsTextAlignmentRaw) ?? .leading
+    }
+
+    private func setDisplayType(_ mode: LyricsDisplayType) {
+        lyricsDisplayTypeRaw = mode.rawValue
+        wordByWordEnabled = (mode == .wordByWord)
+    }
 
     var body: some View {
         Group {
@@ -62,7 +85,7 @@ struct LyricsView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let doc = document, !doc.lines.isEmpty {
-                if doc.isTimeSynced {
+                if doc.isTimeSynced && activeDisplayType != .plainText {
                     syncedLyricsList(document: doc)
                 } else {
                     plainLyricsScroll(document: doc)
@@ -117,13 +140,17 @@ struct LyricsView: View {
             outputLatency: outputLatency
         )
         let effectiveWordsTime = currentTime - min(0.45, max(0, outputLatency)) + syncOffset + 0.045
-        let useWordSync = document.isWordSynced && wordByWordEnabled
+        let useWordSync = document.isWordSynced && (activeDisplayType == .wordByWord)
+        let fontPreset = activeFontSizePreset
+        let alignOpt = activeAlignmentOption
+        let showTrans = showLyricsTranslations
+        let showDots = showInstrumentalInterludeDots
 
         return ScrollViewReader { proxy in
             ZStack(alignment: .bottom) {
                 ScrollView(.vertical, showsIndicators: false) {
-                    LazyVStack(alignment: .leading, spacing: 22) {
-                        // Top metadata, word-sync toggle & timing sync bar
+                    LazyVStack(alignment: alignOpt == .center ? .center : .leading, spacing: fontPreset.lineSpacing) {
+                        // Top metadata, mode picker, appearance menu & timing sync bar
                         lyricsToolbarRow(document: document)
                             .padding(.top, 8)
 
@@ -133,7 +160,8 @@ struct LyricsView: View {
                             let isPast = activeIdx.map { index < $0 } ?? false
 
                             // Apple Music 3-dot instrumental interlude indicator before lines with long instrumental breaks
-                            if line.hasPrecedingInstrumentalGap,
+                            if showDots,
+                               line.hasPrecedingInstrumentalGap,
                                let gap = activeGap,
                                gap.targetLineIndex == index {
                                 InstrumentalInterludeDotsView(progress: gap.progress)
@@ -150,6 +178,10 @@ struct LyricsView: View {
                                 isPlaying: isPlaying,
                                 activeWordTime: (isActive && useWordSync) ? effectiveWordsTime : -1,
                                 reduceMotion: reduceMotion,
+                                primaryFontSize: fontPreset.primaryFontSize,
+                                secondaryFontSize: fontPreset.secondaryFontSize,
+                                centerAligned: alignOpt == .center,
+                                showTranslations: showTrans,
                                 onTapLine: {
                                     Haptics.selection()
                                     let targetSeek = max(0, line.startTime - syncOffset)
@@ -258,21 +290,118 @@ struct LyricsView: View {
     }
 
     @ViewBuilder
+    private func lyricsAppearanceMenu(document: LyricsDocument) -> some View {
+        Menu {
+            Section("Lyrics Mode") {
+                ForEach(LyricsDisplayType.allCases) { mode in
+                    Button {
+                        Haptics.selection()
+                        withAnimation(.snappy(duration: 0.22)) {
+                            setDisplayType(mode)
+                        }
+                    } label: {
+                        HStack {
+                            Label(mode.displayName, systemImage: mode.systemImage)
+                            if activeDisplayType == mode {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                }
+            }
+
+            Section("Text Size") {
+                ForEach(LyricsFontSizePreset.allCases) { preset in
+                    Button {
+                        Haptics.selection()
+                        withAnimation(.snappy(duration: 0.22)) {
+                            lyricsFontSizePresetRaw = preset.rawValue
+                        }
+                    } label: {
+                        HStack {
+                            Text(preset.displayName)
+                            if activeFontSizePreset == preset {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                }
+            }
+
+            Section("Alignment & Details") {
+                ForEach(LyricsTextAlignmentOption.allCases) { align in
+                    Button {
+                        Haptics.selection()
+                        withAnimation(.snappy(duration: 0.22)) {
+                            lyricsTextAlignmentRaw = align.rawValue
+                        }
+                    } label: {
+                        HStack {
+                            Label(align.displayName, systemImage: align.systemImage)
+                            if activeAlignmentOption == align {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                }
+
+                Button {
+                    Haptics.selection()
+                    showLyricsTranslations.toggle()
+                } label: {
+                    Label(
+                        showLyricsTranslations ? "Hide Translations" : "Show Translations",
+                        systemImage: "character.book.closed"
+                    )
+                }
+
+                if document.isTimeSynced {
+                    Button {
+                        Haptics.selection()
+                        showInstrumentalInterludeDots.toggle()
+                    } label: {
+                        Label(
+                            showInstrumentalInterludeDots ? "Hide Instrumental Dots" : "Show Instrumental Dots",
+                            systemImage: "ellipsis"
+                        )
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "textformat.size")
+                    .font(.system(size: 10, weight: .semibold))
+                Text(activeDisplayType.shortBadge)
+                    .font(.system(size: 11, weight: .bold))
+            }
+            .foregroundStyle(.white.opacity(0.88))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(Color.white.opacity(0.16), in: Capsule())
+        }
+        .accessibilityLabel("Lyrics Display Options")
+    }
+
+    @ViewBuilder
     private func lyricsToolbarRow(document: LyricsDocument) -> some View {
         let modeBadgeLabel: String = {
-            if !wordByWordEnabled {
+            switch activeDisplayType {
+            case .plainText:
+                return "Plain Lyrics · \(document.source.rawValue)"
+            case .lineByLine:
                 return "Line Sync · \(document.source.rawValue)"
+            case .wordByWord:
+                if document.isEstimatedTiming {
+                    return "Word Sync (Cadence) · \(document.source.rawValue)"
+                }
+                return "Word-Synced · \(document.source.rawValue)"
             }
-            if document.isEstimatedTiming {
-                return "Word Sync (Cadence) · \(document.source.rawValue)"
-            }
-            return "Word-Synced · \(document.source.rawValue)"
         }()
 
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 HStack(spacing: 5) {
-                    Image(systemName: wordByWordEnabled ? "waveform.badge.mic" : "text.quote")
+                    Image(systemName: activeDisplayType.systemImage)
                         .font(.system(size: 10, weight: .bold))
                     Text(modeBadgeLabel)
                         .font(.system(size: 11, weight: .semibold))
@@ -282,28 +411,9 @@ struct LyricsView: View {
 
                 Spacer(minLength: 4)
 
-                // Word-by-Word vs Line-by-Line Karaoke Mode Toggle
-                Button {
-                    Haptics.selection()
-                    withAnimation(.snappy(duration: 0.22)) {
-                        wordByWordEnabled.toggle()
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: wordByWordEnabled ? "character.cursor.ibeam" : "text.alignleft")
-                            .font(.system(size: 10, weight: .semibold))
-                        Text(wordByWordEnabled ? "Word" : "Line")
-                            .font(.system(size: 11, weight: .bold))
-                    }
-                    .foregroundStyle(wordByWordEnabled ? .white : .white.opacity(0.70))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(Color.white.opacity(wordByWordEnabled ? 0.22 : 0.11), in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(wordByWordEnabled ? "Word-by-Word Sync Enabled" : "Line Sync Enabled")
+                lyricsAppearanceMenu(document: document)
 
-                if onAdjustSyncOffset != nil {
+                if onAdjustSyncOffset != nil && activeDisplayType != .plainText {
                     Button {
                         Haptics.selection()
                         withAnimation(.snappy(duration: 0.22)) {
@@ -396,13 +506,19 @@ struct LyricsView: View {
     }
 
     private func plainLyricsScroll(document: LyricsDocument) -> some View {
-        ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 14) {
+        let fontPreset = activeFontSizePreset
+        let isCentered = (activeAlignmentOption == .center)
+
+        return ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: isCentered ? .center : .leading, spacing: 14) {
                 HStack {
-                    Text("Unsynced Lyrics · \(document.source.rawValue)")
+                    Text("\(document.isTimeSynced ? "Plain View" : "Unsynced Lyrics") · \(document.source.rawValue)")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.54))
                     Spacer()
+
+                    lyricsAppearanceMenu(document: document)
+
                     if let onReloadLyrics {
                         Button {
                             Haptics.selection()
@@ -420,12 +536,22 @@ struct LyricsView: View {
                 .padding(.top, 8)
 
                 ForEach(document.lines) { line in
-                    Text(line.text)
-                        .font(.system(size: 22, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.90))
-                        .lineSpacing(6)
-                        .multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    VStack(alignment: isCentered ? .center : .leading, spacing: 4) {
+                        Text(line.text)
+                            .font(.system(size: fontPreset.plainTextFontSize, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.90))
+                            .lineSpacing(6)
+                            .multilineTextAlignment(isCentered ? .center : .leading)
+                            .frame(maxWidth: .infinity, alignment: isCentered ? .center : .leading)
+
+                        if showLyricsTranslations, let translation = line.translationText, !translation.isEmpty {
+                            Text(translation)
+                                .font(.system(size: fontPreset.secondaryFontSize, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.58))
+                                .multilineTextAlignment(isCentered ? .center : .leading)
+                                .frame(maxWidth: .infinity, alignment: isCentered ? .center : .leading)
+                        }
+                    }
                 }
 
                 Spacer(minLength: 90)
@@ -446,6 +572,10 @@ private struct SyncedLyricLineRow: View, Equatable {
     let isPlaying: Bool
     let activeWordTime: TimeInterval
     let reduceMotion: Bool
+    let primaryFontSize: CGFloat
+    let secondaryFontSize: CGFloat
+    let centerAligned: Bool
+    let showTranslations: Bool
     let onTapLine: () -> Void
 
     static func == (lhs: SyncedLyricLineRow, rhs: SyncedLyricLineRow) -> Bool {
@@ -455,7 +585,10 @@ private struct SyncedLyricLineRow: View, Equatable {
               lhs.distanceBand == rhs.distanceBand,
               lhs.isWordSyncedDocument == rhs.isWordSyncedDocument,
               lhs.isPlaying == rhs.isPlaying,
-              lhs.reduceMotion == rhs.reduceMotion else {
+              lhs.reduceMotion == rhs.reduceMotion,
+              lhs.primaryFontSize == rhs.primaryFontSize,
+              lhs.centerAligned == rhs.centerAligned,
+              lhs.showTranslations == rhs.showTranslations else {
             return false
         }
         // Only update the single active word-synced row when playback time progresses
@@ -474,9 +607,10 @@ private struct SyncedLyricLineRow: View, Equatable {
     }
 
     var body: some View {
-        let horizontalAlignment: HorizontalAlignment = line.isRightAlignedDuet ? .trailing : .leading
-        let textAlignment: TextAlignment = line.isRightAlignedDuet ? .trailing : .leading
-        let frameAlignment: Alignment = line.isRightAlignedDuet ? .trailing : .leading
+        let horizontalAlignment: HorizontalAlignment = centerAligned ? .center : (line.isRightAlignedDuet ? .trailing : .leading)
+        let textAlignment: TextAlignment = centerAligned ? .center : (line.isRightAlignedDuet ? .trailing : .leading)
+        let frameAlignment: Alignment = centerAligned ? .center : (line.isRightAlignedDuet ? .trailing : .leading)
+        let scaleAnchor: UnitPoint = centerAligned ? .center : (line.isRightAlignedDuet ? .trailing : .leading)
 
         Button(action: onTapLine) {
             VStack(alignment: horizontalAlignment, spacing: 5) {
@@ -493,23 +627,23 @@ private struct SyncedLyricLineRow: View, Equatable {
                             .foregroundStyle(isActive ? Color.white : Color.white.opacity(inactiveOpacity))
                     }
                 }
-                .font(.system(size: line.isBackgroundVocal ? 20 : 27, weight: .bold))
+                .font(.system(size: line.isBackgroundVocal ? max(17, primaryFontSize - 6) : primaryFontSize, weight: .bold))
                 .tracking(-0.3)
                 .lineSpacing(4)
 
-                if let translation = line.translationText, !translation.isEmpty {
+                if showTranslations, let translation = line.translationText, !translation.isEmpty {
                     Text(translation)
-                        .font(.system(size: 16, weight: .medium))
+                        .font(.system(size: secondaryFontSize, weight: .medium))
                         .foregroundStyle(isActive ? Color.white.opacity(0.78) : Color.white.opacity(0.28))
                 }
 
                 if let bgVocal = line.backgroundVocalText, !bgVocal.isEmpty {
                     Text(bgVocal)
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.system(size: max(13, secondaryFontSize - 1), weight: .semibold))
                         .foregroundStyle(isActive ? Color.white.opacity(0.66) : Color.white.opacity(0.24))
                 }
             }
-            .scaleEffect(isActive ? 1.0 : 0.96, anchor: line.isRightAlignedDuet ? .trailing : .leading)
+            .scaleEffect(isActive ? 1.0 : 0.96, anchor: scaleAnchor)
             .multilineTextAlignment(textAlignment)
             .frame(maxWidth: .infinity, alignment: frameAlignment)
             .padding(.vertical, 2)

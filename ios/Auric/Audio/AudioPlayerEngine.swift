@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import ImageIO
 import MediaPlayer
 import Observation
 import UIKit
@@ -1431,6 +1432,8 @@ final class AudioPlayerEngine {
                 saveQueueState()
             }
 
+            tickLockScreenAnimatedArtwork(dt: dt)
+
             // 5. True Dual-Deck Equal-Power Overlap Crossfade (or fallback fade when sample rates differ)
             if !bitPerfectMode && crossfadeEnabled && duration > crossfadeSeconds * 2.0 {
                 let remaining = duration - clampedTime
@@ -1537,32 +1540,219 @@ final class AudioPlayerEngine {
             }
             return .success
         }
+
+        let initialSkipSeconds = max(5.0, Double(UserDefaults.standard.integer(forKey: "auric.skipIntervalSeconds") == 0 ? 15 : UserDefaults.standard.integer(forKey: "auric.skipIntervalSeconds")))
+        center.skipForwardCommand.isEnabled = true
+        center.skipForwardCommand.preferredIntervals = [NSNumber(value: initialSkipSeconds)]
+        center.skipForwardCommand.addTarget { [weak self] event in
+            let interval = (event as? MPSkipIntervalCommandEvent)?.interval ?? initialSkipSeconds
+            Task { @MainActor [weak self] in
+                self?.seekRelative(by: interval)
+            }
+            return .success
+        }
+
+        center.skipBackwardCommand.isEnabled = true
+        center.skipBackwardCommand.preferredIntervals = [NSNumber(value: initialSkipSeconds)]
+        center.skipBackwardCommand.addTarget { [weak self] event in
+            let interval = (event as? MPSkipIntervalCommandEvent)?.interval ?? initialSkipSeconds
+            Task { @MainActor [weak self] in
+                self?.seekRelative(by: -interval)
+            }
+            return .success
+        }
     }
 
-    private func updateNowPlayingInfo() {
+    func updateSkipIntervalSeconds(_ seconds: Double) {
+        let clamped = max(5.0, min(60.0, seconds))
+        let center = MPRemoteCommandCenter.shared()
+        center.skipForwardCommand.preferredIntervals = [NSNumber(value: clamped)]
+        center.skipBackwardCommand.preferredIntervals = [NSNumber(value: clamped)]
+    }
+
+    // MARK: - Lock Screen Animated Artwork & MPNowPlayingInfoCenter Sync
+
+    private var lockScreenArtworkTask: Task<Void, Never>?
+    private var lockScreenAnimatedFrames: [UIImage] = []
+    private var lockScreenFrameIndex: Int = 0
+    private var lockScreenFrameTickAccum: Double = 0
+    private var lockScreenResolvedTrackId: Int64?
+
+    /// Updates Lock Screen artwork with either the active animated frame or the high-resolution static fallback
+    /// using public `MPNowPlayingInfoCenter` and `MPMediaItemArtwork` APIs without touching private APIs or the audio session.
+    func updateNowPlayingInfo(overrideArtwork: UIImage? = nil) {
         guard let track = currentTrack else {
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            stopLockScreenAnimatedArtworkSession()
             return
+        }
+
+        if lockScreenResolvedTrackId != track.id {
+            lockScreenResolvedTrackId = track.id
+            prepareLockScreenAnimatedArtworkIfEnabled(for: track)
         }
 
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: track.title,
             MPMediaItemPropertyArtist: track.artist,
             MPMediaItemPropertyAlbumTitle: track.album,
+            MPMediaItemPropertyAlbumArtist: track.albumArtist,
             MPMediaItemPropertyPlaybackDuration: duration,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: currentTime,
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
             MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
             MPNowPlayingInfoPropertyPlaybackQueueIndex: max(0, currentIndex),
-            MPNowPlayingInfoPropertyPlaybackQueueCount: queue.count
+            MPNowPlayingInfoPropertyPlaybackQueueCount: queue.count,
+            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue
         ]
 
-        if let image = currentArtworkImage {
-            let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+        if let trackNum = track.trackNumber {
+            info[MPMediaItemPropertyAlbumTrackNumber] = trackNum
+        }
+
+        let effectiveArtwork = overrideArtwork
+            ?? (isPlaying && !lockScreenAnimatedFrames.isEmpty
+                ? lockScreenAnimatedFrames[lockScreenFrameIndex % lockScreenAnimatedFrames.count]
+                : currentArtworkImage)
+            ?? currentArtworkImage
+
+        if let image = effectiveArtwork {
+            let bounds = CGSize(
+                width: max(600, image.size.width),
+                height: max(600, image.size.height)
+            )
+            let artwork = MPMediaItemArtwork(boundsSize: bounds) { _ in image }
             info[MPMediaItemPropertyArtwork] = artwork
         }
 
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+
+    private func stopLockScreenAnimatedArtworkSession() {
+        lockScreenArtworkTask?.cancel()
+        lockScreenArtworkTask = nil
+        lockScreenAnimatedFrames.removeAll()
+        lockScreenFrameIndex = 0
+        lockScreenFrameTickAccum = 0
+        lockScreenResolvedTrackId = nil
+    }
+
+    private func prepareLockScreenAnimatedArtworkIfEnabled(for track: EffectiveTrack) {
+        lockScreenArtworkTask?.cancel()
+        lockScreenAnimatedFrames.removeAll()
+        lockScreenFrameIndex = 0
+        lockScreenFrameTickAccum = 0
+
+        let defaults = UserDefaults.standard
+        let animEnabled = defaults.object(forKey: "auric.animatedArtworkEnabled") == nil ? true : defaults.bool(forKey: "auric.animatedArtworkEnabled")
+        let lockAnimEnabled = defaults.object(forKey: "auric.lockScreenAnimatedArtworkEnabled") == nil ? true : defaults.bool(forKey: "auric.lockScreenAnimatedArtworkEnabled")
+        let sourceModeRaw = defaults.string(forKey: "auric.animatedArtworkSourceMode") ?? AnimatedArtworkSourceMode.all.rawValue
+
+        guard animEnabled,
+              lockAnimEnabled,
+              sourceModeRaw != AnimatedArtworkSourceMode.off.rawValue,
+              !ProcessInfo.processInfo.isLowPowerModeEnabled else {
+            return
+        }
+
+        let trackId = track.id
+        let artist = track.albumArtist.isEmpty ? track.artist : track.albumArtist
+        let album = track.album
+        let title = track.title
+        let resolvedAudioURL = onResolveTrackURL?(track.raw) ?? fallbackURL(for: track.raw)
+
+        lockScreenArtworkTask = Task.detached(priority: .utility) { [weak self] in
+            var candidateAsset: AnimatedArtworkAsset? = nil
+
+            // 1. Check local folder motion artwork first
+            if let sidecar = AnimatedArtworkLocator.findSidecarAsset(
+                audioFileURL: resolvedAudioURL,
+                albumTitle: album
+            ) {
+                candidateAsset = sidecar
+            } else if sourceModeRaw == AnimatedArtworkSourceMode.all.rawValue {
+                // 2. Check Apple Music animated HLS stream (square 1:1 variant for Lock Screen)
+                if let remoteURL = await AnimatedArtworkService.shared.resolveAnimatedArtwork(
+                    artist: artist,
+                    album: album,
+                    trackTitle: title,
+                    preferTall: false
+                ) {
+                    candidateAsset = .remoteHLS(remoteURL)
+                }
+            }
+
+            guard !Task.isCancelled, let candidateAsset else { return }
+            let frames = await Self.extractLockScreenKeyframes(from: candidateAsset)
+            guard !Task.isCancelled, !frames.isEmpty else { return }
+
+            await MainActor.run { [weak self] in
+                guard let self, self.currentTrack?.id == trackId else { return }
+                self.lockScreenAnimatedFrames = frames
+                self.lockScreenFrameIndex = 0
+                self.updateNowPlayingInfo()
+            }
+        }
+    }
+
+    /// Advances Lock Screen animated artwork frames when playing without disturbing audio buffers.
+    fileprivate func tickLockScreenAnimatedArtwork(dt: Double) {
+        guard isPlaying,
+              !lockScreenAnimatedFrames.isEmpty,
+              !ProcessInfo.processInfo.isLowPowerModeEnabled else {
+            return
+        }
+        lockScreenFrameTickAccum += dt
+        // Cycle keyframes smoothly every 0.85s so MPNowPlayingInfoCenter stays responsive and battery-friendly
+        if lockScreenFrameTickAccum >= 0.85 {
+            lockScreenFrameTickAccum = 0
+            lockScreenFrameIndex = (lockScreenFrameIndex + 1) % lockScreenAnimatedFrames.count
+            let frame = lockScreenAnimatedFrames[lockScreenFrameIndex]
+            updateNowPlayingInfo(overrideArtwork: frame)
+        }
+    }
+
+    private nonisolated static func extractLockScreenKeyframes(from asset: AnimatedArtworkAsset) async -> [UIImage] {
+        switch asset {
+        case .animatedImage(let url):
+            guard let data = try? Data(contentsOf: url),
+                  let source = CGImageSourceCreateWithData(data as CFData, nil) else {
+                return []
+            }
+            let total = CGImageSourceGetCount(source)
+            guard total > 1 else { return [] }
+            let step = max(1, total / 8)
+            var frames: [UIImage] = []
+            for idx in stride(from: 0, to: total, by: step) {
+                if let cg = CGImageSourceCreateImageAtIndex(source, idx, nil) {
+                    frames.append(UIImage(cgImage: cg))
+                    if frames.count >= 8 { break }
+                }
+            }
+            return frames
+
+        case .video(let url), .remoteHLS(let url):
+            let avAsset = AVURLAsset(url: url)
+            let generator = AVAssetImageGenerator(asset: avAsset)
+            generator.appliesPreferredTrackTransform = true
+            generator.maximumSize = CGSize(width: 720, height: 720)
+            generator.requestedTimeToleranceBefore = CMTime(seconds: 0.5, preferredTimescale: 600)
+            generator.requestedTimeToleranceAfter = CMTime(seconds: 0.5, preferredTimescale: 600)
+
+            let durationSeconds: Double = (try? await avAsset.load(.duration).seconds) ?? 6.0
+            let validSpan = (durationSeconds.isFinite && durationSeconds > 1.2) ? min(durationSeconds, 10.0) : 6.0
+            let sampleCount = 6
+            var extracted: [UIImage] = []
+
+            for i in 0 ..< sampleCount {
+                if Task.isCancelled { break }
+                let t = CMTime(seconds: (Double(i) / Double(sampleCount)) * validSpan, preferredTimescale: 600)
+                if let (cgImage, _) = try? await generator.image(at: t) {
+                    extracted.append(UIImage(cgImage: cgImage))
+                }
+            }
+            return extracted
+        }
     }
 
     // MARK: - Audio Session & Hardware DAC Hot-Plug Notifications

@@ -238,6 +238,10 @@ actor AnimatedArtworkService: AnimatedArtworkProviding {
             return nil
         }
     }
+
+    func clearMemoryCache() {
+        memoryCache.removeAll()
+    }
 }
 
 enum AnimatedArtworkLocator {
@@ -292,9 +296,9 @@ enum AnimatedArtworkLocator {
         return nil
     }
 
-    /// Resolves animated artwork in layered order:
+    /// Resolves animated artwork in layered order respecting user customization:
     /// 1. Local sidecar looping video or animated image in the track/album folder
-    /// 2. Cached or live Apple Music HLS animated artwork stream (`m8tec` API)
+    /// 2. Cached or live Apple Music HLS animated artwork stream (`m8tec` API) when source mode is `.all`
     static func resolveAsset(
         audioFileURL: URL?,
         artistName: String?,
@@ -303,12 +307,24 @@ enum AnimatedArtworkLocator {
         albumFolderPath: String?,
         preferTall: Bool
     ) async -> AnimatedArtworkAsset? {
+        let isEnabled = (UserDefaults.standard.object(forKey: "auric.animatedArtworkEnabled") as? Bool) ?? true
+        let modeRaw = UserDefaults.standard.string(forKey: "auric.animatedArtworkSourceMode") ?? AnimatedArtworkSourceMode.all.rawValue
+        let sourceMode = AnimatedArtworkSourceMode(rawValue: modeRaw) ?? .all
+
+        guard isEnabled, sourceMode != .off else {
+            return nil
+        }
+
         if let local = findSidecarAsset(
             audioFileURL: audioFileURL,
             albumTitle: albumTitle,
             albumFolderPath: albumFolderPath
         ) {
             return local
+        }
+
+        guard sourceMode == .all else {
+            return nil
         }
 
         if let remoteURL = await AnimatedArtworkService.shared.resolveAnimatedArtwork(
@@ -346,55 +362,72 @@ struct MotionArtworkView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("auric.animatedArtworkEnabled") private var animatedArtworkEnabled: Bool = true
+    @AppStorage("auric.animatedArtworkSourceMode") private var animatedArtworkSourceModeRaw: String = AnimatedArtworkSourceMode.all.rawValue
     @State private var discoveredAsset: AnimatedArtworkAsset?
 
+    private var isMotionAllowed: Bool {
+        animatedArtworkEnabled
+            && animatedArtworkSourceModeRaw != AnimatedArtworkSourceMode.off.rawValue
+            && !reduceMotion
+    }
+
     private var resolutionTaskKey: String {
-        "\(audioFileURL?.path ?? "")|\(artistName ?? "")|\(albumTitle ?? "")|\(artworkKey ?? "")|\(animatedArtworkEnabled)"
+        "\(audioFileURL?.path ?? "")|\(artistName ?? "")|\(albumTitle ?? "")|\(artworkKey ?? "")|\(animatedArtworkEnabled)|\(animatedArtworkSourceModeRaw)"
     }
 
     var body: some View {
-        ZStack {
-            ArtworkImageView(
-                artworkKey: artworkKey,
-                cornerRadius: cornerRadius,
-                fullResolution: true,
-                showShadow: false
-            )
+        GeometryReader { geo in
+            let w = max(1, geo.size.width)
+            let h = max(1, geo.size.height)
 
-            if let asset = discoveredAsset, isPlaying && !reduceMotion && animatedArtworkEnabled {
-                switch asset {
-                case .video(let url), .remoteHLS(let url):
-                    SilentLoopingVideoPlayerView(videoURL: url, isPlaying: isPlaying)
-                        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-                        .transition(.opacity)
-                case .animatedImage(let url):
-                    AnimatedCGImageSequenceView(imageURL: url)
-                        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-                        .transition(.opacity)
+            ZStack {
+                ArtworkImageView(
+                    artworkKey: artworkKey,
+                    cornerRadius: cornerRadius,
+                    fullResolution: true,
+                    showShadow: false
+                )
+                .frame(width: w, height: h)
+
+                if let asset = discoveredAsset, isPlaying && isMotionAllowed {
+                    Group {
+                        switch asset {
+                        case .video(let url), .remoteHLS(let url):
+                            SilentLoopingVideoPlayerView(videoURL: url, isPlaying: isPlaying)
+                        case .animatedImage(let url):
+                            AnimatedCGImageSequenceView(imageURL: url)
+                        }
+                    }
+                    .frame(width: w, height: h)
+                    .clipped()
+                    .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                    .transition(.opacity)
                 }
             }
+            .frame(width: w, height: h)
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.65)
+            )
+            .shadow(
+                color: showShadow ? (ambientShadowColor ?? .black).opacity(isPlaying ? 0.36 : 0.16) : .clear,
+                radius: showShadow ? (isPlaying ? 32 : 16) : 0,
+                x: 0,
+                y: showShadow ? (isPlaying ? 16 : 8) : 0
+            )
+            .shadow(
+                color: showShadow ? Color.black.opacity(isPlaying ? 0.44 : 0.24) : .clear,
+                radius: showShadow ? (isPlaying ? 22 : 12) : 0,
+                x: 0,
+                y: showShadow ? (isPlaying ? 12 : 6) : 0
+            )
+            .scaleEffect(scalesWhenPaused ? (isPlaying ? 1.0 : 0.85) : 1.0)
+            .animation(reduceMotion ? nil : .spring(response: 0.44, dampingFraction: 0.76), value: isPlaying)
         }
-        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.6)
-        )
-        .shadow(
-            color: showShadow ? (ambientShadowColor ?? .black).opacity(isPlaying ? 0.36 : 0.16) : .clear,
-            radius: showShadow ? (isPlaying ? 34 : 16) : 0,
-            x: 0,
-            y: showShadow ? (isPlaying ? 18 : 8) : 0
-        )
-        .shadow(
-            color: showShadow ? Color.black.opacity(isPlaying ? 0.44 : 0.24) : .clear,
-            radius: showShadow ? (isPlaying ? 24 : 12) : 0,
-            x: 0,
-            y: showShadow ? (isPlaying ? 14 : 6) : 0
-        )
-        .scaleEffect(scalesWhenPaused ? (isPlaying ? 1.0 : 0.81) : 1.0)
-        .animation(reduceMotion ? nil : .spring(response: 0.46, dampingFraction: 0.74), value: isPlaying)
+        .aspectRatio(1, contentMode: .fit)
         .task(id: resolutionTaskKey) {
-            guard animatedArtworkEnabled && !reduceMotion else {
+            guard isMotionAllowed else {
                 discoveredAsset = nil
                 return
             }
@@ -431,8 +464,15 @@ struct AppleMusicImmersiveHeroArtworkView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("auric.animatedArtworkEnabled") private var animatedArtworkEnabled: Bool = true
+    @AppStorage("auric.animatedArtworkSourceMode") private var animatedArtworkSourceModeRaw: String = AnimatedArtworkSourceMode.all.rawValue
     @State private var loadedImage: UIImage?
     @State private var discoveredAsset: AnimatedArtworkAsset?
+
+    private var isMotionAllowed: Bool {
+        animatedArtworkEnabled
+            && animatedArtworkSourceModeRaw != AnimatedArtworkSourceMode.off.rawValue
+            && !reduceMotion
+    }
 
     private var displayImage: UIImage? {
         if let loadedImage {
@@ -442,38 +482,45 @@ struct AppleMusicImmersiveHeroArtworkView: View {
             ?? ArtworkCache.shared.cachedImage(forKey: artworkKey, fullResolution: false)
     }
 
-    private var isTallArtwork: Bool {
-        guard let img = displayImage, img.size.width > 0 else { return false }
-        return (img.size.height / img.size.width) >= 1.14
+    private var resolutionTaskKey: String {
+        "\(audioFileURL?.path ?? "")|\(artistName ?? "")|\(albumTitle ?? "")|\(artworkKey ?? "")|\(animatedArtworkEnabled)|\(animatedArtworkSourceModeRaw)"
     }
 
-    private var resolutionTaskKey: String {
-        "\(audioFileURL?.path ?? "")|\(artistName ?? "")|\(albumTitle ?? "")|\(artworkKey ?? "")|\(animatedArtworkEnabled)"
+    private var unifiedHeroMask: LinearGradient {
+        LinearGradient(
+            stops: [
+                .init(color: .black, location: 0.0),
+                .init(color: .black, location: 0.74),
+                .init(color: .black.opacity(0.54), location: 0.89),
+                .init(color: .clear, location: 1.0)
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
     }
 
     var body: some View {
         let safeW = max(100, containerWidth)
         let safeH = max(180, heroHeight)
-        let topExtension = isTallArtwork ? 0 : max(0, min(64, safeH - safeW))
 
         ZStack(alignment: .top) {
             if let image = displayImage {
-                // 1. Progressive optical depth-of-field blur continuation layer extending into metadata zone
+                // 1. Progressive optical depth-of-field blur continuation layer extending smoothly below the hero edge
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFill()
-                    .frame(width: safeW, height: safeH + 44)
+                    .frame(width: safeW, height: safeH + 36)
                     .clipped()
                     .blur(radius: 26)
                     .scaleEffect(1.08)
-                    .frame(width: safeW, height: safeH + 44)
+                    .frame(width: safeW, height: safeH + 36)
                     .clipped()
                     .mask(
                         LinearGradient(
                             stops: [
                                 .init(color: .black, location: 0.0),
                                 .init(color: .black, location: 0.72),
-                                .init(color: .black.opacity(0.65), location: 0.88),
+                                .init(color: .black.opacity(0.62), location: 0.88),
                                 .init(color: .clear, location: 1.0)
                             ],
                             startPoint: .top,
@@ -481,35 +528,15 @@ struct AppleMusicImmersiveHeroArtworkView: View {
                         )
                     )
 
-                // 2. Crisp uncropped primary artwork with soft optical dissolve at bottom (and top status-bar blend for 1:1 covers)
+                // 2. Crisp primary artwork filling the exact hero stage (`safeW × safeH`) so square and portrait covers align identically
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFill()
-                    .frame(width: safeW, height: isTallArtwork ? safeH : min(safeW, safeH))
+                    .frame(width: safeW, height: safeH, alignment: .center)
                     .clipped()
-                    .mask(
-                        LinearGradient(
-                            stops: topExtension > 6
-                                ? [
-                                    .init(color: .clear, location: 0.0),
-                                    .init(color: .black, location: 0.08),
-                                    .init(color: .black, location: 0.75),
-                                    .init(color: .black.opacity(0.55), location: 0.88),
-                                    .init(color: .clear, location: 1.0)
-                                ]
-                                : [
-                                    .init(color: .black, location: 0.0),
-                                    .init(color: .black, location: 0.75),
-                                    .init(color: .black.opacity(0.55), location: 0.88),
-                                    .init(color: .clear, location: 1.0)
-                                ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
-                    .padding(.top, topExtension)
+                    .mask(unifiedHeroMask)
             } else {
-                // Expansive atmospheric fallback when track has no embedded/folder cover art
+                // Atmospheric fallback when track has no embedded/folder cover art
                 ZStack {
                     LinearGradient(
                         colors: [
@@ -522,15 +549,15 @@ struct AppleMusicImmersiveHeroArtworkView: View {
                     )
 
                     Image(systemName: "music.note")
-                        .font(.system(size: 86, weight: .ultraLight))
+                        .font(.system(size: 82, weight: .ultraLight))
                         .foregroundStyle(.white.opacity(0.28))
-                        .offset(y: -12)
+                        .offset(y: -10)
                 }
                 .frame(width: safeW, height: safeH)
             }
 
-            // 3. Optional sidecar motion video or Apple Music HLS tall/square animated artwork overlay
-            if let asset = discoveredAsset, isPlaying && !reduceMotion && animatedArtworkEnabled {
+            // 3. Synchronized sidecar motion video or Apple Music HLS animated artwork in the exact same `safeW × safeH` frame
+            if let asset = discoveredAsset, isPlaying && isMotionAllowed {
                 Group {
                     switch asset {
                     case .video(let url), .remoteHLS(let url):
@@ -541,25 +568,14 @@ struct AppleMusicImmersiveHeroArtworkView: View {
                 }
                 .frame(width: safeW, height: safeH)
                 .clipped()
-                .mask(
-                    LinearGradient(
-                        stops: [
-                            .init(color: .black, location: 0.0),
-                            .init(color: .black, location: 0.75),
-                            .init(color: .black.opacity(0.52), location: 0.88),
-                            .init(color: .clear, location: 1.0)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
+                .mask(unifiedHeroMask)
                 .transition(.opacity)
             }
 
             // 4. Subtle top status-bar legibility gradient so clock, battery, and grabber are always crisp
             LinearGradient(
                 colors: [
-                    Color.black.opacity(0.22),
+                    Color.black.opacity(0.24),
                     Color.black.opacity(0.06),
                     Color.clear
                 ],
@@ -569,6 +585,7 @@ struct AppleMusicImmersiveHeroArtworkView: View {
             .frame(width: safeW, height: 84)
         }
         .frame(width: safeW, height: safeH, alignment: .top)
+        .clipped()
         .task(id: artworkKey ?? "none") {
             guard let key = artworkKey, !key.isEmpty else {
                 loadedImage = nil
@@ -580,7 +597,7 @@ struct AppleMusicImmersiveHeroArtworkView: View {
             }
         }
         .task(id: resolutionTaskKey) {
-            guard animatedArtworkEnabled && !reduceMotion else {
+            guard isMotionAllowed else {
                 discoveredAsset = nil
                 return
             }

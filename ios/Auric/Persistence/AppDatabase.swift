@@ -339,6 +339,22 @@ final class AppDatabase: Sendable {
             }
         }
 
+        migrator.registerMigration("v5_artist_profiles") { db in
+            try db.create(table: "artist_profiles", ifNotExists: true) { t in
+                t.primaryKey("normalizedName", .text)
+                t.column("displayName", .text).notNull()
+                t.column("biography", .text)
+                t.column("genre", .text)
+                t.column("country", .text)
+                t.column("formedYear", .integer)
+                t.column("portraitArtworkKey", .text)
+                t.column("bannerArtworkKey", .text)
+                t.column("musicBrainzArtistId", .text)
+                t.column("isNegativeCache", .boolean).notNull().defaults(to: false)
+                t.column("updatedAt", .datetime).notNull()
+            }
+        }
+
         return migrator
     }
 
@@ -822,10 +838,19 @@ final class AppDatabase: Sendable {
                 artistGroups[primaryArtist, default: []].append(track)
             }
 
+            let existingArtistProfiles = (try? ArtistProfileRecord.fetchAll(db)) ?? []
+            let portraitByNormalizedArtist = Dictionary(
+                uniqueKeysWithValues: existingArtistProfiles.compactMap { profile -> (String, String)? in
+                    guard let key = profile.portraitArtworkKey, !key.isEmpty else { return nil }
+                    return (profile.normalizedName, key)
+                }
+            )
+
             var artistIdByName: [String: Int64] = [:]
             for (artistName, group) in artistGroups {
                 let uniqueAlbums = Set(group.map { $0.album })
-                let artKey = group.compactMap { $0.artworkKey }.first
+                let normalized = artistName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                let artKey = portraitByNormalizedArtist[normalized] ?? group.compactMap { $0.artworkKey }.first
                 let mbArtist = group.compactMap { $0.raw.musicBrainzArtistId }.first
                 var record = ArtistRecord(
                     id: nil,
@@ -989,6 +1014,60 @@ final class AppDatabase: Sendable {
     func saveAnimatedArtworkCache(_ record: AnimatedArtworkCacheRecord) throws {
         try dbWriter.write { db in
             try record.save(db)
+        }
+    }
+
+    func clearAnimatedArtworkCache() throws {
+        try dbWriter.write { db in
+            try db.execute(sql: "DELETE FROM animated_artwork_cache")
+        }
+    }
+
+    func fetchArtistProfile(normalizedName: String) throws -> ArtistProfileRecord? {
+        try dbWriter.read { db in
+            try ArtistProfileRecord.fetchOne(db, key: normalizedName)
+        }
+    }
+
+    func fetchAllArtistProfiles() throws -> [String: ArtistProfileRecord] {
+        try dbWriter.read { db in
+            let all = try ArtistProfileRecord.fetchAll(db)
+            return Dictionary(uniqueKeysWithValues: all.map { ($0.normalizedName, $0) })
+        }
+    }
+
+    func saveArtistProfile(_ record: ArtistProfileRecord, overwriteArtistPortrait: Bool = true) throws {
+        try dbWriter.write { db in
+            try record.save(db)
+            if let portraitKey = record.portraitArtworkKey, !portraitKey.isEmpty {
+                if overwriteArtistPortrait {
+                    try db.execute(
+                        sql: """
+                            UPDATE artists
+                            SET representativeArtworkKey = ?,
+                                musicBrainzArtistId = COALESCE(?, musicBrainzArtistId)
+                            WHERE LOWER(name) = LOWER(?)
+                        """,
+                        arguments: [portraitKey, record.musicBrainzArtistId, record.displayName]
+                    )
+                } else {
+                    try db.execute(
+                        sql: """
+                            UPDATE artists
+                            SET representativeArtworkKey = COALESCE(NULLIF(representativeArtworkKey, ''), ?),
+                                musicBrainzArtistId = COALESCE(?, musicBrainzArtistId)
+                            WHERE LOWER(name) = LOWER(?)
+                        """,
+                        arguments: [portraitKey, record.musicBrainzArtistId, record.displayName]
+                    )
+                }
+            }
+        }
+    }
+
+    func clearArtistProfilesCache() throws {
+        try dbWriter.write { db in
+            try db.execute(sql: "DELETE FROM artist_profiles")
         }
     }
 }

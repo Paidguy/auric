@@ -71,20 +71,36 @@ struct SettingsView: View {
 
         NavigationStack {
             Form {
-                // MARK: - 1. App Interface
+                // MARK: - 1. Interface & Customization
 
                 Section {
                     NavigationLink {
                         AppInterfaceSettingsView(appState: appState)
                     } label: {
                         LabeledContent {
-                            Text(appState.appearanceMode.displayName)
+                            Text(appState.nowPlayingCoverStyle.displayName)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        } label: {
+                            Label {
+                                Text("Now Playing & Appearance")
+                            } icon: {
+                                AuricSettingsIconBadge(systemName: "paintbrush.fill", color: .pink)
+                            }
+                        }
+                    }
+
+                    NavigationLink {
+                        LyricsAndArtworkSettingsView(appState: appState)
+                    } label: {
+                        LabeledContent {
+                            Text(appState.lyricsDisplayType.shortBadge)
                                 .foregroundStyle(.secondary)
                         } label: {
                             Label {
-                                Text("App Interface")
+                                Text("Lyrics & Artwork")
                             } icon: {
-                                AuricSettingsIconBadge(systemName: "paintbrush.fill", color: .pink)
+                                AuricSettingsIconBadge(systemName: "quote.bubble.fill", color: .purple)
                             }
                         }
                     }
@@ -97,19 +113,19 @@ struct SettingsView: View {
                                 .foregroundStyle(.secondary)
                         } label: {
                             Label {
-                                Text("Home Screen")
+                                Text("Home Screen Layout")
                             } icon: {
                                 AuricSettingsIconBadge(systemName: "house.fill", color: AuricTheme.appleMusicRed)
                             }
                         }
                     }
                 } header: {
-                    Text("Interface")
+                    Text("Interface & Customization")
                 } footer: {
-                    Text("Customize theme appearance and choose which sections appear on your Home screen.")
+                    Text("Customize player cover styles, backdrop rendering, lyrics mode and typography, animated artwork, Lock Screen motion sync, and Home screen sections.")
                 }
 
-                // MARK: - 2. Playback & Audio
+                // MARK: - 2. Playback & Audio Engine
 
                 Section {
                     NavigationLink {
@@ -120,7 +136,7 @@ struct SettingsView: View {
                                 .foregroundStyle(.secondary)
                         } label: {
                             Label {
-                                Text("Playback & Audio")
+                                Text("Playback & Audio Engine")
                             } icon: {
                                 AuricSettingsIconBadge(systemName: "waveform", color: .orange)
                             }
@@ -135,14 +151,14 @@ struct SettingsView: View {
                                 .foregroundStyle(.secondary)
                         } label: {
                             Label {
-                                Text("Equalizer")
+                                Text("Parametric Equalizer")
                             } icon: {
                                 AuricSettingsIconBadge(systemName: "slider.vertical.3", color: .blue)
                             }
                         }
                     }
                 } header: {
-                    Text("Playback")
+                    Text("Playback & Audio")
                 }
 
                 // MARK: - 3. Library & Storage
@@ -156,7 +172,7 @@ struct SettingsView: View {
                                 .foregroundStyle(.secondary)
                         } label: {
                             Label {
-                                Text("Library")
+                                Text("Library & Sorting")
                             } icon: {
                                 AuricSettingsIconBadge(systemName: "square.stack.fill", color: .indigo)
                             }
@@ -212,7 +228,7 @@ struct SettingsView: View {
                     Haptics.success()
                 }
             } message: {
-                Text("This restores appearance, Home screen sections, library organization, and audio preferences to their default values.")
+                Text("This restores appearance, cover styles, lyrics preferences, Home screen sections, library sorting, and audio settings to their default values.")
             }
             .task {
                 cacheSizeBytes = await ArtworkCache.shared.cacheSizeBytes()
@@ -221,7 +237,7 @@ struct SettingsView: View {
     }
 }
 
-// MARK: - 1A. App Interface Submenu
+// MARK: - 1A. Now Playing & Appearance Submenu
 
 struct AppInterfaceSettingsView: View {
     @Bindable var appState: AppState
@@ -237,7 +253,7 @@ struct AppInterfaceSettingsView: View {
                 .pickerStyle(.inline)
                 .labelsHidden()
             } header: {
-                Text("Appearance")
+                Text("App Theme")
             } footer: {
                 Text("Choose whether Auric follows your iOS system appearance or stays in Light or Dark mode.")
             }
@@ -262,43 +278,145 @@ struct AppInterfaceSettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
-                Toggle("Animated Artwork", isOn: $appState.animatedArtworkEnabled)
-                Toggle("Show Audio Quality Badge in Player", isOn: $appState.showQualityBadgeInNowPlaying)
+                if appState.nowPlayingCoverStyle != .immersiveHero {
+                    Picker("Cover Corner Radius", selection: $appState.coverCornerRadiusPreset) {
+                        ForEach(CoverCornerRadiusPreset.allCases) { preset in
+                            Text(preset.displayName).tag(preset)
+                        }
+                    }
+
+                    Toggle("Shrink Cover When Paused", isOn: $appState.scaleArtworkWhenPaused)
+                }
+
+                Toggle("Double-Tap Cover to Favorite", isOn: $appState.doubleTapArtworkToFavorite)
             } header: {
                 Text("Now Playing Cover Style")
             } footer: {
-                Text("Immersive Full-Bleed is the default Apple Music layout. Animated Artwork plays Apple Music animated HLS album covers and local motion artwork silently on Now Playing and Album screens, and automatically pauses offscreen or when Reduce Motion is enabled.")
+                Text("Immersive Full-Bleed extends the cover to the top edge with a progressive optical blur dissolve. Floating Studio Card and Minimal Framed center a 1:1 square cover with customizable corner radius and pause scaling.")
             }
 
             Section {
+                Picker("Backdrop Style", selection: $appState.nowPlayingBackdropStyle) {
+                    ForEach(NowPlayingBackdropStyle.allCases) { style in
+                        Label(style.displayName, systemImage: style.systemImage).tag(style)
+                    }
+                }
+
+                Text(appState.nowPlayingBackdropStyle.subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } header: {
+                Text("Now Playing Backdrop")
+            }
+
+            Section {
+                Toggle("Marquee Scrolling for Long Titles", isOn: $appState.marqueeScrollingTitlesEnabled)
+                Toggle("Show Audio Quality Badge in Player", isOn: $appState.showQualityBadgeInNowPlaying)
+                Toggle("Show ±\(appState.skipIntervalSeconds.rawValue)s Skip Buttons in Now Playing", isOn: $appState.showSkipButtonsInNowPlaying)
+                Toggle("Show Next Track Button in Mini Player", isOn: $appState.showSkipForwardInMiniPlayer)
                 Toggle("Haptic Feedback", isOn: $appState.hapticsEnabled)
             } header: {
-                Text("Haptics")
+                Text("Player Controls & Haptics")
             } footer: {
-                Text("Provides subtle tactile feedback for playback controls, scrubbing, favorites, and queue actions.")
+                Text("Customize scrolling track titles, inline ±skip buttons, Mini Player controls, and tactile haptic feedback across the app.")
+            }
+        }
+        .navigationTitle("Now Playing & Appearance")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+// MARK: - 1B. Dedicated Lyrics & Artwork Submenu
+
+struct LyricsAndArtworkSettingsView: View {
+    @Bindable var appState: AppState
+    @State private var isRefreshingOnlineAssets = false
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("Lyrics Mode", selection: $appState.lyricsDisplayType) {
+                    ForEach(LyricsDisplayType.allCases) { mode in
+                        Label(mode.displayName, systemImage: mode.systemImage).tag(mode)
+                    }
+                }
+
+                Text(appState.lyricsDisplayType.subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                Picker("Font Size", selection: $appState.lyricsFontSizePreset) {
+                    ForEach(LyricsFontSizePreset.allCases) { preset in
+                        Text(preset.displayName).tag(preset)
+                    }
+                }
+
+                Picker("Text Alignment", selection: $appState.lyricsTextAlignment) {
+                    ForEach(LyricsTextAlignmentOption.allCases) { align in
+                        Label(align.displayName, systemImage: align.systemImage).tag(align)
+                    }
+                }
+
+                Toggle("Show Translations & Romanization", isOn: $appState.showLyricsTranslations)
+                Toggle("Show Instrumental Interlude Dots", isOn: $appState.showInstrumentalInterludeDots)
+                Toggle("Online Synced Lyrics Lookup (LRCLIB)", isOn: $appState.onlineLyricsEnabled)
+            } header: {
+                Text("Lyrics Presentation")
+            } footer: {
+                Text("Auric always checks embedded lyrics and sidecar .lrc / .ttml files first. When Online Synced Lyrics Lookup is enabled, missing lyrics are automatically fetched and cached for offline use.")
             }
 
             Section {
-                NavigationLink {
-                    HomeCustomizationSettingsView(appState: appState)
-                } label: {
-                    LabeledContent("Home Screen Sections", value: "\(appState.visibleHomeSections.count) of \(HomeScreenSection.allCases.count)")
+                Picker("Animated Artwork", selection: $appState.animatedArtworkSourceMode) {
+                    ForEach(AnimatedArtworkSourceMode.allCases) { mode in
+                        Label(mode.displayName, systemImage: mode.systemImage).tag(mode)
+                    }
                 }
 
-                NavigationLink {
-                    LibraryCategoriesCustomizationView(appState: appState)
-                } label: {
-                    LabeledContent("Library Categories", value: "\(appState.visibleLibrarySections.count) of \(LibrarySection.allCases.count)")
-                }
+                Text(appState.animatedArtworkSourceMode.subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
 
-                Toggle("Show Format Badges in Song Lists", isOn: $appState.showTrackQualityInLists)
+                Toggle("Sync Animated Artwork to Lock Screen", isOn: $appState.lockScreenAnimatedArtworkEnabled)
+                    .disabled(appState.animatedArtworkSourceMode == .off)
             } header: {
-                Text("Home & Lists")
+                Text("Animated Album Artwork")
             } footer: {
-                Text("Enable or reorder Home screen sections and optionally display Lossless / Hi-Res badges on song rows.")
+                Text("Animated covers play silently on the Now Playing and Album screens. When Lock Screen sync is enabled, Auric extracts motion keyframes and updates the iOS Lock Screen and Control Center artwork while playing.")
+            }
+
+            Section {
+                Toggle("Online Album Cover Fallback", isOn: $appState.onlineArtworkFallbackEnabled)
+                Toggle("Online Artist Photos & Biographies", isOn: $appState.onlineArtistInfoEnabled)
+
+                Button {
+                    Haptics.selection()
+                    guard !isRefreshingOnlineAssets else { return }
+                    isRefreshingOnlineAssets = true
+                    appState.showToast("Fetching Missing Covers & Artist Info...", systemImage: "arrow.triangle.2.circlepath")
+                    appState.resolveMissingArtworkInBackground()
+                    appState.resolveMissingArtistProfilesInBackground(forceRefresh: true)
+                    Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 1_500_000_000)
+                        isRefreshingOnlineAssets = false
+                    }
+                } label: {
+                    HStack {
+                        Label("Fetch Missing Album & Artist Artwork Now", systemImage: "sparkles.rectangle.stack")
+                        if isRefreshingOnlineAssets {
+                            Spacer()
+                            ProgressView()
+                        }
+                    }
+                }
+                .disabled(isRefreshingOnlineAssets)
+            } header: {
+                Text("Artist Imagery & Album Covers")
+            } footer: {
+                Text("Local embedded tags and folder artwork always take priority. When online lookups are enabled, Auric automatically retrieves missing album covers (Cover Art Archive / iTunes) and artist portraits & biographies (Deezer / TheAudioDB / MusicBrainz) and caches them locally.")
             }
         }
-        .navigationTitle("App Interface")
+        .navigationTitle("Lyrics & Artwork")
         .navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -438,7 +556,7 @@ struct NowPlayingCoverStylePreviewCard: View {
     }
 }
 
-// MARK: - 1B. Dedicated Home Screen Customization Submenu
+// MARK: - 1C. Dedicated Home Screen Customization Submenu
 
 struct HomeCustomizationSettingsView: View {
     @Bindable var appState: AppState
@@ -567,6 +685,21 @@ struct PlaybackSettingsView: View {
                 } else {
                     Text("Dual-Deck Crossfade overlaps the outgoing and incoming tracks with an equal-power sine/cosine curve.")
                 }
+            }
+
+            Section {
+                Picker("Skip Forward / Backward Interval", selection: $appState.skipIntervalSeconds) {
+                    ForEach(SkipIntervalOption.allCases) { opt in
+                        Text(opt.displayName).tag(opt)
+                    }
+                }
+
+                Toggle("Show ±\(appState.skipIntervalSeconds.rawValue)s Skip Buttons in Now Playing", isOn: $appState.showSkipButtonsInNowPlaying)
+                Toggle("Show Next Track Button in Mini Player", isOn: $appState.showSkipForwardInMiniPlayer)
+            } header: {
+                Text("Transport & Skip Controls")
+            } footer: {
+                Text("Configures the skip duration used by the Now Playing skip buttons, the Now Playing menu, and iOS Lock Screen / headphone skip commands.")
             }
 
             Section {
@@ -912,18 +1045,48 @@ struct LibraryOrganizationSettingsView: View {
                 .disabled(appState.scanProgress.isScanning)
             }
 
-            Section("Sorting & Display") {
+            Section("Layout & Display") {
+                Picker("Album Grid Columns", selection: $appState.albumGridColumns) {
+                    ForEach(AlbumGridColumnCount.allCases) { col in
+                        Label(col.displayName, systemImage: col.systemImage).tag(col)
+                    }
+                }
+
+                Toggle("Show Recently Added in Library", isOn: $appState.showRecentlyAddedInLibrary)
+                Toggle("Show Format Badges in Song Lists", isOn: $appState.showTrackQualityInLists)
+
+                NavigationLink {
+                    LibraryCategoriesCustomizationView(appState: appState)
+                } label: {
+                    LabeledContent(
+                        "Visible Library Categories",
+                        value: "\(appState.visibleLibrarySections.count) of \(LibrarySection.allCases.count)"
+                    )
+                }
+            }
+
+            Section("Default Sorting") {
                 Picker("Default Song Sort", selection: $appState.defaultTrackSortOrder) {
                     ForEach(TrackSortOrder.allCases) { order in
                         Text(order.rawValue).tag(order)
                     }
                 }
 
+                Toggle(
+                    "Songs Order: \(appState.defaultTrackSortOrder.directionLabel(ascending: appState.defaultTrackSortAscending))",
+                    isOn: $appState.defaultTrackSortAscending
+                )
+
                 Picker("Default Album Sort", selection: $appState.defaultAlbumSortOrder) {
                     ForEach(AlbumSortOrder.allCases) { order in
                         Text(order.rawValue).tag(order)
                     }
                 }
+
+                Toggle(
+                    "Albums Order: \(appState.defaultAlbumSortOrder.directionLabel(ascending: appState.defaultAlbumSortAscending))",
+                    isOn: $appState.defaultAlbumSortAscending
+                )
 
                 Picker("Default Artist Sort", selection: $appState.defaultArtistSortOrder) {
                     ForEach(ArtistSortOrder.allCases) { order in
@@ -936,19 +1099,6 @@ struct LibraryOrganizationSettingsView: View {
                         Text(order.rawValue).tag(order)
                     }
                 }
-
-                Toggle("Show Recently Added in Library", isOn: $appState.showRecentlyAddedInLibrary)
-            }
-
-            Section("Library Categories") {
-                NavigationLink {
-                    LibraryCategoriesCustomizationView(appState: appState)
-                } label: {
-                    LabeledContent(
-                        "Visible Categories",
-                        value: "\(appState.visibleLibrarySections.count) of \(LibrarySection.allCases.count)"
-                    )
-                }
             }
 
             if !appState.recentlyPlayedTracks.isEmpty {
@@ -959,7 +1109,7 @@ struct LibraryOrganizationSettingsView: View {
                 }
             }
         }
-        .navigationTitle("Library")
+        .navigationTitle("Library & Sorting")
         .navigationBarTitleDisplayMode(.inline)
         .confirmationDialog(
             "Clear Listening History?",
@@ -1122,6 +1272,22 @@ struct StorageAndCacheSettingsView: View {
                 }
                 .foregroundStyle(AuricTheme.appleMusicRed)
 
+                Button("Reset Animated Artwork & Artist Profile Cache") {
+                    Task {
+                        await AnimatedArtworkService.shared.clearMemoryCache()
+                        await MusicBrainzService.shared.clearInMemoryCaches()
+                        try? AppDatabase.shared.clearAnimatedArtworkCache()
+                        try? AppDatabase.shared.clearArtistProfilesCache()
+                        await appState.reloadFromDatabase()
+                        Haptics.success()
+                        appState.showToast("Motion & Artist Cache Reset", systemImage: "arrow.triangle.2.circlepath")
+                        if appState.onlineArtistInfoEnabled {
+                            appState.resolveMissingArtistProfilesInBackground(forceRefresh: true)
+                        }
+                    }
+                }
+                .foregroundStyle(AuricTheme.appleMusicRed)
+
                 if cacheSizeBytes > 0 {
                     Button("Rebuild Disk Artwork Cache...", role: .destructive) {
                         showClearCacheConfirmation = true
@@ -1130,7 +1296,7 @@ struct StorageAndCacheSettingsView: View {
             } header: {
                 Text("Cache Management")
             } footer: {
-                Text("Artwork thumbnails are cached locally for instant scrolling. Rebuilding clears cached thumbnails and re-extracts covers on the next library scan.")
+                Text("Artwork thumbnails, animated HLS stream lookups, and online artist profiles are cached locally for instant offline access.")
             }
         }
         .navigationTitle("Local Files & Storage")

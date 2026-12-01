@@ -256,6 +256,26 @@ struct AnimatedArtworkCacheRecord: Codable, FetchableRecord, PersistableRecord, 
     var id: String { lookupKey }
 }
 
+// MARK: - Artist Profile & Portrait Cache Record
+
+struct ArtistProfileRecord: Codable, FetchableRecord, PersistableRecord, Identifiable, Hashable, Sendable {
+    static let databaseTableName = "artist_profiles"
+
+    var normalizedName: String
+    var displayName: String
+    var biography: String?
+    var genre: String?
+    var country: String?
+    var formedYear: Int?
+    var portraitArtworkKey: String?
+    var bannerArtworkKey: String?
+    var musicBrainzArtistId: String?
+    var isNegativeCache: Bool
+    var updatedAt: Date
+
+    var id: String { normalizedName }
+}
+
 // MARK: - Effective Track (Merged with Overrides & Favorite state)
 
 struct EffectiveTrack: Identifiable, Hashable, Sendable {

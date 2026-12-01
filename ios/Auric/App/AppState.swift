@@ -175,6 +175,224 @@ enum NowPlayingCoverStyle: String, CaseIterable, Identifiable, Codable, Sendable
     }
 }
 
+// MARK: - Lyrics, Artwork & Now Playing Customization Enums
+
+enum LyricsDisplayType: String, CaseIterable, Identifiable, Codable, Sendable {
+    case wordByWord = "wordByWord"
+    case lineByLine = "lineByLine"
+    case plainText = "plainText"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .wordByWord: return "Word-by-Word Karaoke"
+        case .lineByLine: return "Line-by-Line Synced"
+        case .plainText: return "Static Plain Text"
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .wordByWord: return "Word Sync"
+        case .lineByLine: return "Line Sync"
+        case .plainText: return "Plain Text"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .wordByWord: return "60fps progressive character sweep across active vocals"
+        case .lineByLine: return "Auto-scrolling time-synced lines without sub-word sweep"
+        case .plainText: return "Static readable lyrics sheet without auto-scroll"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .wordByWord: return "waveform.badge.mic"
+        case .lineByLine: return "text.quote"
+        case .plainText: return "doc.plaintext"
+        }
+    }
+}
+
+enum LyricsFontSizePreset: String, CaseIterable, Identifiable, Codable, Sendable {
+    case compact = "compact"
+    case standard = "standard"
+    case large = "large"
+    case extraLarge = "extraLarge"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .compact: return "Compact"
+        case .standard: return "Standard"
+        case .large: return "Large"
+        case .extraLarge: return "Extra Large"
+        }
+    }
+
+    var primaryPointSize: CGFloat {
+        switch self {
+        case .compact: return 22
+        case .standard: return 27
+        case .large: return 32
+        case .extraLarge: return 36
+        }
+    }
+
+    var backgroundVocalPointSize: CGFloat {
+        switch self {
+        case .compact: return 17
+        case .standard: return 20
+        case .large: return 23
+        case .extraLarge: return 26
+        }
+    }
+
+    var translationPointSize: CGFloat {
+        switch self {
+        case .compact: return 14
+        case .standard: return 16
+        case .large: return 18
+        case .extraLarge: return 20
+        }
+    }
+}
+
+enum LyricsTextAlignmentOption: String, CaseIterable, Identifiable, Codable, Sendable {
+    case leading = "leading"
+    case center = "center"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .leading: return "Left Aligned"
+        case .center: return "Centered"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .leading: return "text.alignleft"
+        case .center: return "text.aligncenter"
+        }
+    }
+}
+
+enum AnimatedArtworkSourceMode: String, CaseIterable, Identifiable, Codable, Sendable {
+    case all = "all"
+    case localOnly = "localOnly"
+    case off = "off"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .all: return "Apple Music Motion + Local"
+        case .localOnly: return "Local Motion Files Only"
+        case .off: return "Off (Static Covers Only)"
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .all: return "Apple Music + Local"
+        case .localOnly: return "Local Motion"
+        case .off: return "Off"
+        }
+    }
+}
+
+enum NowPlayingBackdropStyle: String, CaseIterable, Identifiable, Codable, Sendable {
+    case dynamicMesh = "dynamicMesh"
+    case softArtworkBlur = "softArtworkBlur"
+    case oledDark = "oledDark"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .dynamicMesh: return "Dynamic Mesh + Artwork Blur"
+        case .softArtworkBlur: return "Soft Static Artwork Blur"
+        case .oledDark: return "Deep OLED Studio Dark"
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .dynamicMesh: return "Dynamic Mesh"
+        case .softArtworkBlur: return "Soft Blur"
+        case .oledDark: return "OLED Dark"
+        }
+    }
+}
+
+enum CoverCornerRadiusPreset: String, CaseIterable, Identifiable, Codable, Sendable {
+    case sharp = "sharp"
+    case standard = "standard"
+    case rounded = "rounded"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .sharp: return "Crisp Vinyl (8 pt)"
+        case .standard: return "Apple Music Standard (16 pt)"
+        case .rounded: return "Soft Studio (26 pt)"
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .sharp: return "Crisp (8 pt)"
+        case .standard: return "Standard (16 pt)"
+        case .rounded: return "Rounded (26 pt)"
+        }
+    }
+
+    var radiusPoints: CGFloat {
+        switch self {
+        case .sharp: return 8
+        case .standard: return 16
+        case .rounded: return 26
+        }
+    }
+}
+
+enum SkipIntervalOption: Int, CaseIterable, Identifiable, Codable, Sendable {
+    case tenSeconds = 10
+    case fifteenSeconds = 15
+    case thirtySeconds = 30
+
+    var id: Int { rawValue }
+
+    var displayName: String {
+        "\(rawValue) Seconds"
+    }
+}
+
+enum AlbumGridColumnCount: Int, CaseIterable, Identifiable, Codable, Sendable {
+    case two = 2
+    case three = 3
+
+    var id: Int { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .two: return "2 Columns (Large Covers)"
+        case .three: return "3 Columns (Compact Grid)"
+        }
+    }
+
+    var shortLabel: String {
+        "\(rawValue) Columns"
+    }
+}
+
 // MARK: - Sorting Models Across Songs, Albums, Artists & Playlists
 
 enum ArtistSortOrder: String, CaseIterable, Identifiable, Codable, Sendable {
@@ -289,6 +507,7 @@ final class AppState {
     var artists: [ArtistRecord] = []
     var playlists: [PlaylistWithTracks] = []
     var genres: [GenreSummary] = []
+    var artistProfiles: [String: ArtistProfileRecord] = [:]
 
     var currentLyrics: LyricsDocument?
     var scanProgress: ScanProgress = .idle
@@ -312,7 +531,104 @@ final class AppState {
     }
 
     var animatedArtworkEnabled: Bool = true {
-        didSet { UserDefaults.standard.set(animatedArtworkEnabled, forKey: "auric.animatedArtworkEnabled") }
+        didSet {
+            UserDefaults.standard.set(animatedArtworkEnabled, forKey: "auric.animatedArtworkEnabled")
+            if !animatedArtworkEnabled && animatedArtworkSourceMode != .off {
+                animatedArtworkSourceMode = .off
+            } else if animatedArtworkEnabled && animatedArtworkSourceMode == .off {
+                animatedArtworkSourceMode = .all
+            }
+        }
+    }
+
+    var animatedArtworkSourceMode: AnimatedArtworkSourceMode = .all {
+        didSet {
+            UserDefaults.standard.set(animatedArtworkSourceMode.rawValue, forKey: "auric.animatedArtworkSourceMode")
+            let shouldBeEnabled = (animatedArtworkSourceMode != .off)
+            if animatedArtworkEnabled != shouldBeEnabled {
+                animatedArtworkEnabled = shouldBeEnabled
+            }
+        }
+    }
+
+    var lockScreenAnimatedArtworkEnabled: Bool = true {
+        didSet {
+            UserDefaults.standard.set(lockScreenAnimatedArtworkEnabled, forKey: "auric.lockScreenAnimatedArtworkEnabled")
+        }
+    }
+
+    var lyricsDisplayType: LyricsDisplayType = .wordByWord {
+        didSet {
+            UserDefaults.standard.set(lyricsDisplayType.rawValue, forKey: "auric.lyricsDisplayType")
+            UserDefaults.standard.set(lyricsDisplayType == .wordByWord, forKey: "auric.wordByWordLyricsEnabled")
+        }
+    }
+
+    var lyricsFontSizePreset: LyricsFontSizePreset = .standard {
+        didSet { UserDefaults.standard.set(lyricsFontSizePreset.rawValue, forKey: "auric.lyricsFontSizePreset") }
+    }
+
+    var lyricsTextAlignment: LyricsTextAlignmentOption = .leading {
+        didSet { UserDefaults.standard.set(lyricsTextAlignment.rawValue, forKey: "auric.lyricsTextAlignment") }
+    }
+
+    var showLyricsTranslations: Bool = true {
+        didSet { UserDefaults.standard.set(showLyricsTranslations, forKey: "auric.showLyricsTranslations") }
+    }
+
+    var showInstrumentalInterludeDots: Bool = true {
+        didSet { UserDefaults.standard.set(showInstrumentalInterludeDots, forKey: "auric.showInstrumentalInterludeDots") }
+    }
+
+    var onlineLyricsEnabled: Bool = true {
+        didSet { UserDefaults.standard.set(onlineLyricsEnabled, forKey: "auric.onlineLyricsEnabled") }
+    }
+
+    var onlineArtworkFallbackEnabled: Bool = true {
+        didSet { UserDefaults.standard.set(onlineArtworkFallbackEnabled, forKey: "auric.onlineArtworkFallbackEnabled") }
+    }
+
+    var onlineArtistInfoEnabled: Bool = true {
+        didSet { UserDefaults.standard.set(onlineArtistInfoEnabled, forKey: "auric.onlineArtistInfoEnabled") }
+    }
+
+    var nowPlayingBackdropStyle: NowPlayingBackdropStyle = .dynamicMesh {
+        didSet { UserDefaults.standard.set(nowPlayingBackdropStyle.rawValue, forKey: "auric.nowPlayingBackdropStyle") }
+    }
+
+    var coverCornerRadiusPreset: CoverCornerRadiusPreset = .standard {
+        didSet { UserDefaults.standard.set(coverCornerRadiusPreset.rawValue, forKey: "auric.coverCornerRadiusPreset") }
+    }
+
+    var scaleArtworkWhenPaused: Bool = true {
+        didSet { UserDefaults.standard.set(scaleArtworkWhenPaused, forKey: "auric.scaleArtworkWhenPaused") }
+    }
+
+    var doubleTapArtworkToFavorite: Bool = true {
+        didSet { UserDefaults.standard.set(doubleTapArtworkToFavorite, forKey: "auric.doubleTapArtworkToFavorite") }
+    }
+
+    var marqueeScrollingTitlesEnabled: Bool = true {
+        didSet { UserDefaults.standard.set(marqueeScrollingTitlesEnabled, forKey: "auric.marqueeScrollingTitlesEnabled") }
+    }
+
+    var skipIntervalSeconds: SkipIntervalOption = .fifteenSeconds {
+        didSet {
+            UserDefaults.standard.set(skipIntervalSeconds.rawValue, forKey: "auric.skipIntervalSeconds")
+            audioEngine.updateSkipIntervalSeconds(Double(skipIntervalSeconds.rawValue))
+        }
+    }
+
+    var showSkipButtonsInNowPlaying: Bool = false {
+        didSet { UserDefaults.standard.set(showSkipButtonsInNowPlaying, forKey: "auric.showSkipButtonsInNowPlaying") }
+    }
+
+    var showSkipForwardInMiniPlayer: Bool = true {
+        didSet { UserDefaults.standard.set(showSkipForwardInMiniPlayer, forKey: "auric.showSkipForwardInMiniPlayer") }
+    }
+
+    var albumGridColumns: AlbumGridColumnCount = .two {
+        didSet { UserDefaults.standard.set(albumGridColumns.rawValue, forKey: "auric.albumGridColumns") }
     }
 
     var showQualityBadgeInNowPlaying: Bool = true {
@@ -512,6 +828,75 @@ final class AppState {
         if defaults.object(forKey: "auric.animatedArtworkEnabled") != nil {
             self.animatedArtworkEnabled = defaults.bool(forKey: "auric.animatedArtworkEnabled")
         }
+        if let rawSourceMode = defaults.string(forKey: "auric.animatedArtworkSourceMode"),
+           let sourceMode = AnimatedArtworkSourceMode(rawValue: rawSourceMode) {
+            self.animatedArtworkSourceMode = sourceMode
+        } else if !self.animatedArtworkEnabled {
+            self.animatedArtworkSourceMode = .off
+        }
+        if defaults.object(forKey: "auric.lockScreenAnimatedArtworkEnabled") != nil {
+            self.lockScreenAnimatedArtworkEnabled = defaults.bool(forKey: "auric.lockScreenAnimatedArtworkEnabled")
+        }
+        if let rawLyricsType = defaults.string(forKey: "auric.lyricsDisplayType"),
+           let lyricsType = LyricsDisplayType(rawValue: rawLyricsType) {
+            self.lyricsDisplayType = lyricsType
+        } else if defaults.object(forKey: "auric.wordByWordLyricsEnabled") != nil {
+            self.lyricsDisplayType = defaults.bool(forKey: "auric.wordByWordLyricsEnabled") ? .wordByWord : .lineByLine
+        }
+        if let rawFontSize = defaults.string(forKey: "auric.lyricsFontSizePreset"),
+           let fontPreset = LyricsFontSizePreset(rawValue: rawFontSize) {
+            self.lyricsFontSizePreset = fontPreset
+        }
+        if let rawAlign = defaults.string(forKey: "auric.lyricsTextAlignment"),
+           let alignOption = LyricsTextAlignmentOption(rawValue: rawAlign) {
+            self.lyricsTextAlignment = alignOption
+        }
+        if defaults.object(forKey: "auric.showLyricsTranslations") != nil {
+            self.showLyricsTranslations = defaults.bool(forKey: "auric.showLyricsTranslations")
+        }
+        if defaults.object(forKey: "auric.showInstrumentalInterludeDots") != nil {
+            self.showInstrumentalInterludeDots = defaults.bool(forKey: "auric.showInstrumentalInterludeDots")
+        }
+        if defaults.object(forKey: "auric.onlineLyricsEnabled") != nil {
+            self.onlineLyricsEnabled = defaults.bool(forKey: "auric.onlineLyricsEnabled")
+        }
+        if defaults.object(forKey: "auric.onlineArtworkFallbackEnabled") != nil {
+            self.onlineArtworkFallbackEnabled = defaults.bool(forKey: "auric.onlineArtworkFallbackEnabled")
+        }
+        if defaults.object(forKey: "auric.onlineArtistInfoEnabled") != nil {
+            self.onlineArtistInfoEnabled = defaults.bool(forKey: "auric.onlineArtistInfoEnabled")
+        }
+        if let rawBackdrop = defaults.string(forKey: "auric.nowPlayingBackdropStyle"),
+           let backdrop = NowPlayingBackdropStyle(rawValue: rawBackdrop) {
+            self.nowPlayingBackdropStyle = backdrop
+        }
+        if let rawCorner = defaults.string(forKey: "auric.coverCornerRadiusPreset"),
+           let corner = CoverCornerRadiusPreset(rawValue: rawCorner) {
+            self.coverCornerRadiusPreset = corner
+        }
+        if defaults.object(forKey: "auric.scaleArtworkWhenPaused") != nil {
+            self.scaleArtworkWhenPaused = defaults.bool(forKey: "auric.scaleArtworkWhenPaused")
+        }
+        if defaults.object(forKey: "auric.doubleTapArtworkToFavorite") != nil {
+            self.doubleTapArtworkToFavorite = defaults.bool(forKey: "auric.doubleTapArtworkToFavorite")
+        }
+        if defaults.object(forKey: "auric.marqueeScrollingTitlesEnabled") != nil {
+            self.marqueeScrollingTitlesEnabled = defaults.bool(forKey: "auric.marqueeScrollingTitlesEnabled")
+        }
+        if defaults.object(forKey: "auric.skipIntervalSeconds") != nil,
+           let skipOpt = SkipIntervalOption(rawValue: defaults.integer(forKey: "auric.skipIntervalSeconds")) {
+            self.skipIntervalSeconds = skipOpt
+        }
+        if defaults.object(forKey: "auric.showSkipButtonsInNowPlaying") != nil {
+            self.showSkipButtonsInNowPlaying = defaults.bool(forKey: "auric.showSkipButtonsInNowPlaying")
+        }
+        if defaults.object(forKey: "auric.showSkipForwardInMiniPlayer") != nil {
+            self.showSkipForwardInMiniPlayer = defaults.bool(forKey: "auric.showSkipForwardInMiniPlayer")
+        }
+        if defaults.object(forKey: "auric.albumGridColumns") != nil,
+           let gridCols = AlbumGridColumnCount(rawValue: defaults.integer(forKey: "auric.albumGridColumns")) {
+            self.albumGridColumns = gridCols
+        }
         if defaults.object(forKey: "auric.showQualityBadgeInNowPlaying") != nil {
             self.showQualityBadgeInNowPlaying = defaults.bool(forKey: "auric.showQualityBadgeInNowPlaying")
         }
@@ -586,6 +971,7 @@ final class AppState {
         }
         self.recentSearches = defaults.stringArray(forKey: "auric.recentSearches") ?? []
 
+        self.audioEngine.updateSkipIntervalSeconds(Double(self.skipIntervalSeconds.rawValue))
         self.audioEngine.onResolveTrackURL = { [weak bookmarkManager] trackRecord in
             bookmarkManager?.resolveTrackURL(for: trackRecord)
         }
@@ -655,6 +1041,7 @@ final class AppState {
         artists = (try? database.fetchArtists()) ?? []
         playlists = (try? database.fetchPlaylistsWithTracks()) ?? []
         genres = (try? database.fetchGenres()) ?? []
+        artistProfiles = (try? database.fetchAllArtistProfiles()) ?? [:]
     }
 
     func loadLyricsForCurrentTrack() async {
@@ -734,6 +1121,7 @@ final class AppState {
                         )
                     }
                     self.resolveMissingStaticArtworksInBackground()
+                    self.resolveMissingArtistProfilesInBackground()
                 }
             }
         }
@@ -741,14 +1129,15 @@ final class AppState {
 
     /// Background pass that resolves missing static album artwork via MusicBrainz + Cover Art Archive / iTunes
     /// when neither embedded tags nor local folder artwork were present.
-    func resolveMissingStaticArtworksInBackground() {
+    func resolveMissingStaticArtworksInBackground(forceAllMissing: Bool = false) {
+        guard onlineArtworkFallbackEnabled || forceAllMissing else { return }
         let albumsNeedingArt = albums.filter { ($0.artworkKey ?? "").isEmpty && $0.title != "Unknown Album" }
         guard !albumsNeedingArt.isEmpty else { return }
 
         Task.detached(priority: .utility) { [weak self] in
             guard let self else { return }
             var didResolveAny = false
-            for album in albumsNeedingArt.prefix(15) {
+            for album in albumsNeedingArt.prefix(20) {
                 if Task.isCancelled { break }
                 if let resolvedKey = await MusicBrainzService.shared.resolveMissingAlbumArtworkIfNeeded(
                     albumTitle: album.title,
@@ -764,6 +1153,46 @@ final class AppState {
                 }
             }
         }
+    }
+
+    /// Background pass that resolves missing artist portraits and biographies via TheAudioDB, Deezer, and MusicBrainz.
+    func resolveMissingArtistProfilesInBackground(forceRefresh: Bool = false) {
+        guard onlineArtistInfoEnabled || forceRefresh else { return }
+        let candidateArtists = artists.filter {
+            let lower = $0.name.lowercased()
+            return lower != "unknown artist" && lower != "various artists"
+        }
+        guard !candidateArtists.isEmpty else { return }
+
+        Task.detached(priority: .utility) { [weak self] in
+            guard let self else { return }
+            var didUpdateAny = false
+            for artist in candidateArtists.prefix(20) {
+                if Task.isCancelled { break }
+                let norm = MusicBrainzService.sanitizeQueryTerm(artist.name).lowercased()
+                if !forceRefresh, let existing = try? AppDatabase.shared.fetchArtistProfile(normalizedName: norm) {
+                    if !existing.isNegativeCache { continue }
+                }
+                if let profile = await MusicBrainzService.shared.resolveArtistProfileIfNeeded(
+                    artistName: artist.name,
+                    existingArtworkKey: artist.representativeArtworkKey,
+                    preferArtistPortraitOverAlbumCover: true,
+                    forceRefresh: forceRefresh
+                ), !profile.isNegativeCache {
+                    didUpdateAny = true
+                }
+            }
+            if didUpdateAny {
+                await MainActor.run { [weak self] in
+                    self?.reloadFromDatabase()
+                }
+            }
+        }
+    }
+
+    func artistProfile(for artistName: String) -> ArtistProfileRecord? {
+        let norm = MusicBrainzService.sanitizeQueryTerm(artistName).lowercased()
+        return artistProfiles[norm] ?? artistProfiles[artistName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()]
     }
 
     /// Manually relinks a missing/unavailable TrackRecord to a user-selected audio file URL while preserving its permanent track ID.
@@ -1375,6 +1804,25 @@ final class AppState {
         hapticsEnabled = true
         nowPlayingCoverStyle = .immersiveHero
         animatedArtworkEnabled = true
+        animatedArtworkSourceMode = .all
+        lockScreenAnimatedArtworkEnabled = true
+        lyricsDisplayType = .wordByWord
+        lyricsFontSizePreset = .standard
+        lyricsTextAlignment = .leading
+        showLyricsTranslations = true
+        showInstrumentalInterludeDots = true
+        onlineLyricsEnabled = true
+        onlineArtworkFallbackEnabled = true
+        onlineArtistInfoEnabled = true
+        nowPlayingBackdropStyle = .dynamicMesh
+        coverCornerRadiusPreset = .standard
+        scaleArtworkWhenPaused = true
+        doubleTapArtworkToFavorite = true
+        marqueeScrollingTitlesEnabled = true
+        skipIntervalSeconds = .fifteenSeconds
+        showSkipButtonsInNowPlaying = false
+        showSkipForwardInMiniPlayer = true
+        albumGridColumns = .two
         showQualityBadgeInNowPlaying = true
         showTrackQualityInLists = false
         showRecentlyAddedInLibrary = true
@@ -1397,6 +1845,7 @@ final class AppState {
         audioEngine.eqEnabled = false
         audioEngine.eqPreset = .flat
         audioEngine.preampGainDb = 0.0
+        audioEngine.stereoBalance = 0.0
         audioEngine.crossfadeEnabled = false
         audioEngine.crossfadeSeconds = 4.0
         showToast("Settings Restored to Default", systemImage: "arrow.counterclockwise")

@@ -9,6 +9,12 @@ struct ArtistDetailView: View {
     @State private var selectedInfoTrack: EffectiveTrack?
     @State private var selectedPlaylistTrack: EffectiveTrack?
     @State private var showAllSongs = false
+    @State private var resolvedProfile: ArtistProfileRecord?
+    @State private var isRefreshingProfile = false
+
+    private var artistProfile: ArtistProfileRecord? {
+        resolvedProfile ?? appState.artistProfile(for: artist.name)
+    }
 
     private var artistAlbums: [AlbumRecord] {
         appState.albums
@@ -47,7 +53,11 @@ struct ArtistDetailView: View {
     }
 
     private var heroArtworkKey: String? {
-        artist.representativeArtworkKey ?? latestRelease?.artworkKey ?? artistTracks.first?.artworkKey
+        artistProfile?.portraitArtworkKey
+            ?? artist.representativeArtworkKey
+            ?? artistProfile?.bannerArtworkKey
+            ?? latestRelease?.artworkKey
+            ?? artistTracks.first?.artworkKey
     }
 
     var body: some View {
@@ -66,6 +76,12 @@ struct ArtistDetailView: View {
 
                 if !artistAlbums.isEmpty {
                     albumsSection
+                }
+
+                if let profile = artistProfile, !profile.isNegativeCache,
+                   (profile.biography?.isEmpty == false || profile.country?.isEmpty == false || profile.formedYear != nil) {
+                    aboutArtistCard(profile: profile)
+                        .padding(.horizontal, 20)
                 }
             }
             .auricTabBottomClearance()
@@ -103,11 +119,30 @@ struct ArtistDetailView: View {
                     } label: {
                         Label("About Artist", systemImage: "info.circle")
                     }
+
+                    Button {
+                        Haptics.selection()
+                        Task {
+                            await fetchOrRefreshArtistProfile(forceRefresh: true)
+                        }
+                    } label: {
+                        Label(
+                            isRefreshingProfile ? "Updating Artist Info..." : "Refresh Artist Photo & Bio",
+                            systemImage: "arrow.triangle.2.circlepath"
+                        )
+                    }
+                    .disabled(isRefreshingProfile)
                 } label: {
                     Image(systemName: "ellipsis")
                         .fontWeight(.semibold)
                         .foregroundStyle(.white)
                 }
+            }
+        }
+        .task(id: artist.name) {
+            resolvedProfile = appState.artistProfile(for: artist.name)
+            if appState.onlineArtistInfoEnabled {
+                await fetchOrRefreshArtistProfile(forceRefresh: false)
             }
         }
         .task(id: heroArtworkKey) {
@@ -124,6 +159,28 @@ struct ArtistDetailView: View {
         }
         .sheet(item: $selectedPlaylistTrack) { track in
             AddToPlaylistSheetView(track: track, appState: appState)
+        }
+    }
+
+    private func fetchOrRefreshArtistProfile(forceRefresh: Bool) async {
+        guard !isRefreshingProfile else { return }
+        isRefreshingProfile = true
+        let fetched = await MusicBrainzService.shared.resolveArtistProfileIfNeeded(
+            artistName: artist.name,
+            existingPortraitKey: artist.representativeArtworkKey,
+            forceRefresh: forceRefresh
+        )
+        isRefreshingProfile = false
+        if let fetched {
+            withAnimation(.easeInOut(duration: 0.35)) {
+                resolvedProfile = fetched
+            }
+            await appState.reloadFromDatabase()
+            if forceRefresh {
+                appState.showToast("Updated \(artist.name)", systemImage: "person.crop.circle.badge.checkmark")
+            }
+        } else if forceRefresh {
+            appState.showToast("No online artist profile found", systemImage: "info.circle")
         }
     }
 
@@ -522,19 +579,92 @@ struct ArtistDetailView: View {
         }
     }
 
+    // MARK: - Editorial About Artist Card
+
+    private func aboutArtistCard(profile: ArtistProfileRecord) -> some View {
+        let metaChips: [String] = [
+            profile.genre,
+            profile.country,
+            profile.formedYear.map { "Formed \($0)" }
+        ].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+
+        return VStack(alignment: .leading, spacing: 12) {
+            Text("About \(artist.name)")
+                .font(.title3.bold())
+                .foregroundStyle(.white)
+
+            Button {
+                Haptics.selection()
+                showArtistInfoSheet = true
+            } label: {
+                VStack(alignment: .leading, spacing: 12) {
+                    if let bannerKey = profile.bannerArtworkKey ?? profile.portraitArtworkKey, !bannerKey.isEmpty {
+                        ArtworkImageView(artworkKey: bannerKey, cornerRadius: 12, fullResolution: true)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 148)
+                            .clipped()
+                    }
+
+                    if !metaChips.isEmpty {
+                        HStack(spacing: 8) {
+                            ForEach(metaChips, id: \.self) { chip in
+                                Text(chip)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.white.opacity(0.84))
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 4)
+                                    .background(Color.white.opacity(0.14), in: Capsule())
+                            }
+                        }
+                    }
+
+                    if let bio = profile.biography, !bio.isEmpty {
+                        Text(bio)
+                            .font(.subheadline)
+                            .foregroundStyle(.white.opacity(0.82))
+                            .lineSpacing(3)
+                            .lineLimit(5)
+                            .multilineTextAlignment(.leading)
+                    }
+
+                    HStack {
+                        Text("Read Full Biography & Stats")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(AuricTheme.hiResGold)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(.white.opacity(0.45))
+                    }
+                }
+                .padding(16)
+                .background(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .fill(Color.white.opacity(0.10))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.6)
+                        )
+                )
+            }
+            .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.98))
+        }
+    }
+
     // MARK: - Artist Info Sheet
 
     private var artistInfoSheet: some View {
         let totalDuration = artistTracks.reduce(0.0) { $0 + $1.duration }
-        let genres = Array(Set(artistTracks.compactMap { $0.genre?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })).sorted()
+        let localGenres = Array(Set(artistTracks.compactMap { $0.genre?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })).sorted()
         let losslessCount = artistTracks.filter { $0.isLossless }.count
+        let profile = artistProfile
 
         return NavigationStack {
             List {
                 Section {
                     HStack(spacing: 14) {
-                        ArtworkImageView(artworkKey: heroArtworkKey, cornerRadius: 30)
-                            .frame(width: 60, height: 60)
+                        ArtworkImageView(artworkKey: heroArtworkKey, cornerRadius: 32)
+                            .frame(width: 64, height: 64)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(artist.name)
                                 .font(.title3.bold())
@@ -546,6 +676,31 @@ struct ArtistDetailView: View {
                     .padding(.vertical, 4)
                 }
 
+                if let bio = profile?.biography, !bio.isEmpty {
+                    Section("Biography") {
+                        Text(bio)
+                            .font(.subheadline)
+                            .foregroundStyle(.primary.opacity(0.90))
+                            .lineSpacing(4)
+                            .padding(.vertical, 4)
+                    }
+                }
+
+                if let profile, !profile.isNegativeCache,
+                   (profile.genre?.isEmpty == false || profile.country?.isEmpty == false || profile.formedYear != nil) {
+                    Section("Artist Profile") {
+                        if let genre = profile.genre, !genre.isEmpty {
+                            LabeledContent("Primary Genre", value: genre)
+                        }
+                        if let country = profile.country, !country.isEmpty {
+                            LabeledContent("Origin", value: country)
+                        }
+                        if let formed = profile.formedYear {
+                            LabeledContent("Formed / Active Since", value: String(formed))
+                        }
+                    }
+                }
+
                 Section("In Your Library") {
                     LabeledContent("Albums", value: "\(artistAlbums.count)")
                     LabeledContent("Songs", value: "\(artistTracks.count)")
@@ -553,9 +708,30 @@ struct ArtistDetailView: View {
                     if losslessCount > 0 {
                         LabeledContent("Lossless Tracks", value: "\(losslessCount)")
                     }
-                    if !genres.isEmpty {
-                        LabeledContent("Genres", value: genres.joined(separator: ", "))
+                    if !localGenres.isEmpty {
+                        LabeledContent("Library Genres", value: localGenres.joined(separator: ", "))
                     }
+                }
+
+                Section {
+                    Button {
+                        Haptics.selection()
+                        Task {
+                            await fetchOrRefreshArtistProfile(forceRefresh: true)
+                        }
+                    } label: {
+                        HStack {
+                            Label(
+                                isRefreshingProfile ? "Refreshing Online Artist Data..." : "Refresh Artist Photo & Biography",
+                                systemImage: "arrow.triangle.2.circlepath"
+                            )
+                            if isRefreshingProfile {
+                                Spacer()
+                                ProgressView()
+                            }
+                        }
+                    }
+                    .disabled(isRefreshingProfile)
                 }
             }
             .navigationTitle("About Artist")
@@ -567,7 +743,7 @@ struct ArtistDetailView: View {
                 }
             }
         }
-        .presentationDetents([.medium])
+        .presentationDetents([.medium, .large])
         .auricSheetPresentation()
     }
 }

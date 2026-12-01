@@ -104,6 +104,7 @@ struct LiquidGlassMiniPlayerAccessory: View {
     let onExpand: () -> Void
 
     @Environment(\.tabViewBottomAccessoryPlacement) private var placement
+    @AppStorage("auric.showSkipForwardInMiniPlayer") private var showSkipForwardInMiniPlayer: Bool = true
     @State private var dragOffset: CGFloat = 0
     @State private var lockedAxis: Axis? = nil
 
@@ -177,7 +178,7 @@ struct LiquidGlassMiniPlayerAccessory: View {
             .disabled(engine.currentTrack == nil)
             .accessibilityLabel(engine.isPlaying ? "Pause" : "Play")
 
-            if !isInline {
+            if !isInline && showSkipForwardInMiniPlayer {
                 Button {
                     guard engine.currentTrack != nil else { return }
                     Haptics.lightImpact()
@@ -256,6 +257,7 @@ struct MiniPlayerView: View {
     let engine: AudioPlayerEngine
     let onExpand: () -> Void
 
+    @AppStorage("auric.showSkipForwardInMiniPlayer") private var showSkipForwardInMiniPlayer: Bool = true
     @State private var dragOffset: CGFloat = 0
     @State private var lockedAxis: Axis? = nil
 
@@ -315,18 +317,20 @@ struct MiniPlayerView: View {
                 .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.86))
                 .accessibilityLabel(engine.isPlaying ? "Pause" : "Play")
 
-                Button {
-                    Haptics.lightImpact()
-                    engine.skipToNext()
-                } label: {
-                    Image(systemName: "forward.fill")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .frame(width: 42, height: 42)
-                        .contentShape(Rectangle())
+                if showSkipForwardInMiniPlayer {
+                    Button {
+                        Haptics.lightImpact()
+                        engine.skipToNext()
+                    } label: {
+                        Image(systemName: "forward.fill")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .frame(width: 42, height: 42)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.86))
+                    .accessibilityLabel("Next")
                 }
-                .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.86))
-                .accessibilityLabel("Next")
             }
             .padding(.leading, 10)
             .padding(.trailing, 8)
