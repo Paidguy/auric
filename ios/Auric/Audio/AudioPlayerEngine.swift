@@ -1667,7 +1667,8 @@ final class AudioPlayerEngine {
             // 1. Check local folder motion artwork first
             if let sidecar = AnimatedArtworkLocator.findSidecarAsset(
                 audioFileURL: resolvedAudioURL,
-                albumTitle: album
+                albumTitle: album,
+                albumFolderPath: nil
             ) {
                 candidateAsset = sidecar
             } else if sourceModeRaw == AnimatedArtworkSourceMode.all.rawValue {

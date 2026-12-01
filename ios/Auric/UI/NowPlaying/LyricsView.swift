@@ -141,134 +141,159 @@ struct LyricsView: View {
         )
         let effectiveWordsTime = currentTime - min(0.45, max(0, outputLatency)) + syncOffset + 0.045
         let useWordSync = document.isWordSynced && (activeDisplayType == .wordByWord)
-        let fontPreset = activeFontSizePreset
-        let alignOpt = activeAlignmentOption
-        let showTrans = showLyricsTranslations
-        let showDots = showInstrumentalInterludeDots
 
         return ScrollViewReader { proxy in
             ZStack(alignment: .bottom) {
-                ScrollView(.vertical, showsIndicators: false) {
-                    LazyVStack(alignment: alignOpt == .center ? .center : .leading, spacing: fontPreset.lineSpacing) {
-                        // Top metadata, mode picker, appearance menu & timing sync bar
-                        lyricsToolbarRow(document: document)
-                            .padding(.top, 8)
-
-                        ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
-                            let isActive = (index == activeIdx)
-                            let distance = activeIdx.map { min(3, abs(index - $0)) } ?? 3
-                            let isPast = activeIdx.map { index < $0 } ?? false
-
-                            // Apple Music 3-dot instrumental interlude indicator before lines with long instrumental breaks
-                            if showDots,
-                               line.hasPrecedingInstrumentalGap,
-                               let gap = activeGap,
-                               gap.targetLineIndex == index {
-                                InstrumentalInterludeDotsView(progress: gap.progress)
-                                    .id("gap_\(line.id)")
-                                    .transition(.opacity.combined(with: .scale(scale: 0.88)))
-                            }
-
-                            SyncedLyricLineRow(
-                                line: line,
-                                isActive: isActive,
-                                isPast: isPast,
-                                distanceBand: distance,
-                                isWordSyncedDocument: useWordSync,
-                                isPlaying: isPlaying,
-                                activeWordTime: (isActive && useWordSync) ? effectiveWordsTime : -1,
-                                reduceMotion: reduceMotion,
-                                primaryFontSize: fontPreset.primaryFontSize,
-                                secondaryFontSize: fontPreset.secondaryFontSize,
-                                centerAligned: alignOpt == .center,
-                                showTranslations: showTrans,
-                                onTapLine: {
-                                    Haptics.selection()
-                                    let targetSeek = max(0, line.startTime - syncOffset)
-                                    onSeek(targetSeek)
-                                    userIsScrollingManually = false
-                                    scrollToLine(index: index, lines: lines, proxy: proxy, animated: true)
-                                }
-                            )
-                            .equatable()
-                            .id(line.id)
-                        }
-
-                        Spacer(minLength: 136)
-                    }
-                    .padding(.horizontal, 4)
-                }
-                .simultaneousGesture(
-                    DragGesture(minimumDistance: 10)
-                        .onChanged { _ in
-                            if !userIsScrollingManually {
-                                userIsScrollingManually = true
-                            }
-                            manualScrollResetTask?.cancel()
-                            manualScrollResetTask = Task {
-                                try? await Task.sleep(nanoseconds: 3_800_000_000)
-                                if !Task.isCancelled {
-                                    await MainActor.run {
-                                        userIsScrollingManually = false
-                                        if let idx = activeIdx {
-                                            scrollToLine(index: idx, lines: lines, proxy: proxy, animated: true)
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                syncedLyricsScrollView(
+                    document: document,
+                    lines: lines,
+                    activeIdx: activeIdx,
+                    activeGap: activeGap,
+                    effectiveWordsTime: effectiveWordsTime,
+                    useWordSync: useWordSync,
+                    proxy: proxy
                 )
-                .onAppear {
-                    if let idx = activeIdx {
-                        DispatchQueue.main.async {
-                            scrollToLine(index: idx, lines: lines, proxy: proxy, animated: false)
-                        }
-                    }
-                }
-                .onChange(of: document.lines.first?.id) { _, _ in
-                    userIsScrollingManually = false
-                    if let idx = activeIdx {
-                        scrollToLine(index: idx, lines: lines, proxy: proxy, animated: false)
-                    }
-                }
-                .onChange(of: activeIdx) { _, newIndex in
-                    guard !userIsScrollingManually,
-                          let idx = newIndex,
-                          idx < lines.count else { return }
-                    scrollToLine(index: idx, lines: lines, proxy: proxy, animated: true)
-                }
 
-                // Floating "Resume Auto-Scroll" button when user manually scrolls away
                 if userIsScrollingManually, let idx = activeIdx {
-                    Button {
-                        Haptics.selection()
-                        manualScrollResetTask?.cancel()
-                        userIsScrollingManually = false
-                        scrollToLine(index: idx, lines: lines, proxy: proxy, animated: true)
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "arrow.up.and.down.text.horizontal")
-                                .font(.system(size: 12, weight: .bold))
-                            Text("Resume Sync")
-                                .font(.system(size: 13, weight: .semibold))
-                        }
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 9)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .overlay(
-                            Capsule()
-                                .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.6)
-                        )
-                        .shadow(color: .black.opacity(0.32), radius: 12, x: 0, y: 5)
-                    }
-                    .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.92))
-                    .padding(.bottom, 18)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    resumeAutoScrollButton(index: idx, lines: lines, proxy: proxy)
                 }
             }
             .animation(.spring(response: 0.30, dampingFraction: 0.84), value: userIsScrollingManually)
         }
+    }
+
+    private func syncedLyricsScrollView(
+        document: LyricsDocument,
+        lines: [LyricsLine],
+        activeIdx: Int?,
+        activeGap: (targetLineIndex: Int, progress: Double)?,
+        effectiveWordsTime: TimeInterval,
+        useWordSync: Bool,
+        proxy: ScrollViewProxy
+    ) -> some View {
+        let fontPreset = activeFontSizePreset
+        let isCentered = (activeAlignmentOption == .center)
+        let showTrans = showLyricsTranslations
+        let showDots = showInstrumentalInterludeDots
+
+        return ScrollView(.vertical, showsIndicators: false) {
+            LazyVStack(alignment: isCentered ? .center : .leading, spacing: fontPreset.lineSpacing) {
+                lyricsToolbarRow(document: document)
+                    .padding(.top, 8)
+
+                ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
+                    let isActive = (index == activeIdx)
+                    let distance = activeIdx.map { min(3, abs(index - $0)) } ?? 3
+                    let isPast = activeIdx.map { index < $0 } ?? false
+
+                    if showDots,
+                       line.hasPrecedingInstrumentalGap,
+                       let gap = activeGap,
+                       gap.targetLineIndex == index {
+                        InstrumentalInterludeDotsView(progress: gap.progress)
+                            .id("gap_\(line.id)")
+                    }
+
+                    SyncedLyricLineRow(
+                        line: line,
+                        isActive: isActive,
+                        isPast: isPast,
+                        distanceBand: distance,
+                        isWordSyncedDocument: useWordSync,
+                        isPlaying: isPlaying,
+                        activeWordTime: (isActive && useWordSync) ? effectiveWordsTime : -1,
+                        reduceMotion: reduceMotion,
+                        primaryFontSize: fontPreset.primaryFontSize,
+                        secondaryFontSize: fontPreset.secondaryFontSize,
+                        centerAligned: isCentered,
+                        showTranslations: showTrans,
+                        onTapLine: {
+                            Haptics.selection()
+                            let targetSeek = max(0, line.startTime - syncOffset)
+                            onSeek(targetSeek)
+                            userIsScrollingManually = false
+                            scrollToLine(index: index, lines: lines, proxy: proxy, animated: true)
+                        }
+                    )
+                    .equatable()
+                    .id(line.id)
+                }
+
+                Spacer(minLength: 136)
+            }
+            .padding(.horizontal, 4)
+        }
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 10)
+                .onChanged { _ in
+                    handleManualLyricsScroll(activeIdx: activeIdx, lines: lines, proxy: proxy)
+                }
+        )
+        .onAppear {
+            if let idx = activeIdx {
+                DispatchQueue.main.async {
+                    scrollToLine(index: idx, lines: lines, proxy: proxy, animated: false)
+                }
+            }
+        }
+        .onChange(of: document.lines.first?.id) { _, _ in
+            userIsScrollingManually = false
+            if let idx = activeIdx {
+                scrollToLine(index: idx, lines: lines, proxy: proxy, animated: false)
+            }
+        }
+        .onChange(of: activeIdx) { _, newIndex in
+            guard !userIsScrollingManually,
+                  let idx = newIndex,
+                  idx < lines.count else { return }
+            scrollToLine(index: idx, lines: lines, proxy: proxy, animated: true)
+        }
+    }
+
+    private func handleManualLyricsScroll(activeIdx: Int?, lines: [LyricsLine], proxy: ScrollViewProxy) {
+        if !userIsScrollingManually {
+            userIsScrollingManually = true
+        }
+        manualScrollResetTask?.cancel()
+        manualScrollResetTask = Task {
+            try? await Task.sleep(nanoseconds: 3_800_000_000)
+            if !Task.isCancelled {
+                await MainActor.run {
+                    userIsScrollingManually = false
+                    if let idx = activeIdx {
+                        scrollToLine(index: idx, lines: lines, proxy: proxy, animated: true)
+                    }
+                }
+            }
+        }
+    }
+
+    private func resumeAutoScrollButton(index: Int, lines: [LyricsLine], proxy: ScrollViewProxy) -> some View {
+        Button {
+            Haptics.selection()
+            manualScrollResetTask?.cancel()
+            userIsScrollingManually = false
+            scrollToLine(index: index, lines: lines, proxy: proxy, animated: true)
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "arrow.up.and.down.text.horizontal")
+                    .font(.system(size: 12, weight: .bold))
+                Text("Resume Sync")
+                    .font(.system(size: 13, weight: .semibold))
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 9)
+            .background(.ultraThinMaterial, in: Capsule())
+            .overlay(
+                Capsule()
+                    .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.6)
+            )
+            .shadow(color: .black.opacity(0.32), radius: 12, x: 0, y: 5)
+        }
+        .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.92))
+        .padding(.bottom, 18)
+        .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 
     private func scrollToLine(

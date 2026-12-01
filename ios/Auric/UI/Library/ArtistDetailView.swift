@@ -167,7 +167,7 @@ struct ArtistDetailView: View {
         isRefreshingProfile = true
         let fetched = await MusicBrainzService.shared.resolveArtistProfileIfNeeded(
             artistName: artist.name,
-            existingPortraitKey: artist.representativeArtworkKey,
+            existingArtworkKey: artist.representativeArtworkKey,
             forceRefresh: forceRefresh
         )
         isRefreshingProfile = false

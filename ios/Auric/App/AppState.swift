@@ -200,6 +200,8 @@ enum LyricsDisplayType: String, CaseIterable, Identifiable, Codable, Sendable {
         }
     }
 
+    var shortBadge: String { shortLabel }
+
     var subtitle: String {
         switch self {
         case .wordByWord: return "60fps progressive character sweep across active vocals"
@@ -260,6 +262,27 @@ enum LyricsFontSizePreset: String, CaseIterable, Identifiable, Codable, Sendable
         case .extraLarge: return 20
         }
     }
+
+    var primaryFontSize: CGFloat { primaryPointSize }
+    var secondaryFontSize: CGFloat { translationPointSize }
+
+    var plainTextFontSize: CGFloat {
+        switch self {
+        case .compact: return 19
+        case .standard: return 22
+        case .large: return 26
+        case .extraLarge: return 30
+        }
+    }
+
+    var lineSpacing: CGFloat {
+        switch self {
+        case .compact: return 18
+        case .standard: return 22
+        case .large: return 26
+        case .extraLarge: return 30
+        }
+    }
 }
 
 enum LyricsTextAlignmentOption: String, CaseIterable, Identifiable, Codable, Sendable {
@@ -305,6 +328,22 @@ enum AnimatedArtworkSourceMode: String, CaseIterable, Identifiable, Codable, Sen
         case .off: return "Off"
         }
     }
+
+    var subtitle: String {
+        switch self {
+        case .all: return "Streams Apple Music animated HLS covers and plays local folder motion files"
+        case .localOnly: return "Plays only local .mp4 / .mov / .gif sidecar files without network streaming"
+        case .off: return "Displays crisp static album covers across the app"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .all: return "sparkles.tv"
+        case .localOnly: return "film"
+        case .off: return "photo"
+        }
+    }
 }
 
 enum NowPlayingBackdropStyle: String, CaseIterable, Identifiable, Codable, Sendable {
@@ -327,6 +366,22 @@ enum NowPlayingBackdropStyle: String, CaseIterable, Identifiable, Codable, Senda
         case .dynamicMesh: return "Dynamic Mesh"
         case .softArtworkBlur: return "Soft Blur"
         case .oledDark: return "OLED Dark"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .dynamicMesh: return "Apple Music animated multi-stop palette mesh with deep artwork blur"
+        case .softArtworkBlur: return "Calm static blurred album color wash with zero background motion"
+        case .oledDark: return "Pure dark studio canvas for maximum contrast and OLED battery efficiency"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .dynamicMesh: return "sparkles"
+        case .softArtworkBlur: return "drop.halffull"
+        case .oledDark: return "moon.stars.fill"
         }
     }
 }
@@ -390,6 +445,13 @@ enum AlbumGridColumnCount: Int, CaseIterable, Identifiable, Codable, Sendable {
 
     var shortLabel: String {
         "\(rawValue) Columns"
+    }
+
+    var systemImage: String {
+        switch self {
+        case .two: return "square.grid.2x2"
+        case .three: return "square.grid.3x2"
+        }
     }
 }
 
