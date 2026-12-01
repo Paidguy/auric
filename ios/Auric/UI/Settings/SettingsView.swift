@@ -1,3 +1,4 @@
+import GRDB
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -10,13 +11,25 @@ struct SettingsView: View {
 
     @State private var showResetSettingsConfirmation = false
 
+    private var marketingVersion: String {
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.0"
+    }
+
     private var eqSummaryText: String {
-        if appState.playerEngine.bitPerfectMode {
+        if appState.audioEngine.bitPerfectMode {
             return "Bypassed (Bit-Perfect)"
         }
-        return appState.playerEngine.eqConfiguration.isEnabled
-            ? appState.playerEngine.eqConfiguration.preset.rawValue
+        return appState.audioEngine.eqEnabled
+            ? appState.audioEngine.eqPreset.rawValue
             : "Off"
+    }
+
+    private var coverStyleBadgeText: String {
+        switch appState.nowPlayingCoverStyle {
+        case .immersiveHero: return "Full-Bleed"
+        case .floatingCard: return "Floating Card"
+        case .compactFramed: return "Framed"
+        }
     }
 
     var body: some View {
@@ -32,7 +45,7 @@ struct SettingsView: View {
                             iconColor: AuricTheme.appleMusicRed,
                             title: "App Interface & Artwork",
                             subtitle: "Theme, cover style, animated artwork & Home layout",
-                            badge: appState.nowPlayingCoverStyle.shortTitle
+                            badge: coverStyleBadgeText
                         )
                     }
                 } header: {
@@ -49,7 +62,7 @@ struct SettingsView: View {
                             iconColor: .orange,
                             title: "Playback & Audio",
                             subtitle: "Bit-perfect output, gapless, crossfade & ReplayGain",
-                            badge: appState.playerEngine.bitPerfectMode ? "Bit-Perfect" : "Standard"
+                            badge: appState.audioEngine.bitPerfectMode ? "Bit-Perfect" : "Standard"
                         )
                     }
 
@@ -60,7 +73,7 @@ struct SettingsView: View {
                             icon: "slider.vertical.3",
                             iconColor: .pink,
                             title: "Equalizer & Balance",
-                            subtitle: "10-band parametric EQ, preamp & stereo balance",
+                            subtitle: "6-band parametric EQ, preamp & stereo balance",
                             badge: eqSummaryText
                         )
                     }
@@ -78,7 +91,7 @@ struct SettingsView: View {
                             iconColor: .purple,
                             title: "Lyrics",
                             subtitle: "Display mode, font size, alignment & online lookup",
-                            badge: appState.lyricsDisplayType.shortTitle
+                            badge: appState.lyricsDisplayType.shortLabel
                         )
                     }
                 } header: {
@@ -123,7 +136,7 @@ struct SettingsView: View {
                             icon: "sparkles",
                             iconColor: AuricTheme.hiResGold,
                             title: "About Auric",
-                            subtitle: "Version \(AuricAppVersion.marketingVersion) · Native CoreAudio Engine",
+                            subtitle: "Version \(marketingVersion) · Native CoreAudio Engine",
                             badge: nil
                         )
                     }
@@ -151,7 +164,7 @@ struct SettingsView: View {
             ) {
                 Button("Reset to Defaults", role: .destructive) {
                     Haptics.mediumImpact()
-                    appState.resetAllPreferencesToDefaults()
+                    appState.resetSettingsToDefault()
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
@@ -218,7 +231,7 @@ struct AppInterfaceSettingsView: View {
             Section {
                 Picker("Appearance", selection: $appState.appearanceMode) {
                     ForEach(AppAppearanceMode.allCases) { mode in
-                        Label(mode.displayName, systemImage: mode.systemImage)
+                        Text(mode.displayName)
                             .tag(mode)
                     }
                 }
@@ -255,7 +268,7 @@ struct AppInterfaceSettingsView: View {
 
                 Picker("Backdrop Style", selection: $appState.nowPlayingBackdropStyle) {
                     ForEach(NowPlayingBackdropStyle.allCases) { style in
-                        Label(style.displayName, systemImage: style.systemImage)
+                        Label(style.shortLabel, systemImage: style.systemImage)
                             .tag(style)
                     }
                 }
@@ -271,16 +284,16 @@ struct AppInterfaceSettingsView: View {
                 }
 
                 if appState.animatedArtworkEnabled {
-                    Toggle(isOn: $appState.lockScreenMotionArtworkEnabled) {
+                    Toggle(isOn: $appState.lockScreenAnimatedArtworkEnabled) {
                         Label("Lock Screen Motion Artwork", systemImage: "iphone.badge.play")
                     }
                 }
 
-                Toggle(isOn: $appState.onlineArtworkLookupEnabled) {
+                Toggle(isOn: $appState.onlineArtworkFallbackEnabled) {
                     Label("Fetch Missing Album Covers", systemImage: "photo.badge.arrow.down")
                 }
 
-                Toggle(isOn: $appState.onlineArtistImagesEnabled) {
+                Toggle(isOn: $appState.onlineArtistInfoEnabled) {
                     Label("Fetch Artist Portraits", systemImage: "person.crop.circle.badge.plus")
                 }
             } header: {
@@ -314,6 +327,14 @@ private struct CoverStylePreviewCard: View {
     let style: NowPlayingCoverStyle
     let isSelected: Bool
     let action: () -> Void
+
+    private var shortTitle: String {
+        switch style {
+        case .immersiveHero: return "Full-Bleed"
+        case .floatingCard: return "Floating"
+        case .compactFramed: return "Framed"
+        }
+    }
 
     var body: some View {
         Button(action: action) {
@@ -365,7 +386,7 @@ private struct CoverStylePreviewCard: View {
                             Spacer()
                         }
 
-                    case .minimalFramed:
+                    case .compactFramed:
                         VStack {
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
                                 .fill(
@@ -405,7 +426,7 @@ private struct CoverStylePreviewCard: View {
                         )
                 }
 
-                Text(style.shortTitle)
+                Text(shortTitle)
                     .font(.caption.weight(isSelected ? .semibold : .medium))
                     .foregroundStyle(isSelected ? AuricTheme.appleMusicRed : .primary)
                     .lineLimit(1)
@@ -424,11 +445,11 @@ struct HomeCustomizationSettingsView: View {
     var body: some View {
         List {
             Section {
-                ForEach(appState.homeSectionOrder) { section in
-                    let isVisible = !appState.hiddenHomeSections.contains(section)
+                ForEach(appState.orderedHomeSections) { section in
+                    let isVisible = appState.isHomeSectionEnabled(section)
                     Button {
                         Haptics.selection()
-                        appState.setHomeSection(section, visible: !isVisible)
+                        appState.setHomeSection(section, enabled: !isVisible)
                     } label: {
                         HStack(spacing: 12) {
                             Image(systemName: isVisible ? "checkmark.circle.fill" : "circle")
@@ -456,7 +477,7 @@ struct HomeCustomizationSettingsView: View {
                     .buttonStyle(.plain)
                 }
                 .onMove { source, destination in
-                    appState.moveHomeSection(from: source, to: destination)
+                    appState.moveHomeSections(from: source, to: destination)
                 }
             } header: {
                 Text("Sections & Order")
@@ -467,7 +488,7 @@ struct HomeCustomizationSettingsView: View {
             Section {
                 Button {
                     Haptics.lightImpact()
-                    appState.resetHomeLayoutToDefaults()
+                    appState.resetHomeSectionsToDefault()
                 } label: {
                     Label("Restore Default Home Layout", systemImage: "arrow.counterclockwise")
                 }
@@ -479,13 +500,70 @@ struct HomeCustomizationSettingsView: View {
     }
 }
 
+// MARK: - Library Categories Customization View (Used by LibraryView "Edit" & Settings)
+
+struct LibraryCategoriesCustomizationView: View {
+    @Bindable var appState: AppState
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(appState.orderedLibrarySections) { section in
+                    let isVisible = appState.isLibrarySectionEnabled(section)
+                    Button {
+                        Haptics.selection()
+                        appState.setLibrarySection(section, enabled: !isVisible)
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: isVisible ? "checkmark.circle.fill" : "circle")
+                                .font(.system(size: 20, weight: .semibold))
+                                .foregroundStyle(isVisible ? AuricTheme.appleMusicRed : .secondary)
+
+                            Image(systemName: section.systemImage)
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundStyle(AuricTheme.appleMusicRed)
+                                .frame(width: 24)
+
+                            Text(section.title)
+                                .font(.body)
+                                .foregroundStyle(.primary)
+
+                            Spacer()
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+                .onMove { source, destination in
+                    appState.moveLibrarySections(from: source, to: destination)
+                }
+            } header: {
+                Text("Library Categories")
+            } footer: {
+                Text("Choose which categories appear in your Library and drag to reorder them.")
+            }
+
+            Section {
+                Button {
+                    Haptics.lightImpact()
+                    appState.resetLibrarySectionsToDefault()
+                } label: {
+                    Label("Restore Default Categories", systemImage: "arrow.counterclockwise")
+                }
+            }
+        }
+        .environment(\.editMode, .constant(.active))
+        .navigationTitle("Library Categories")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
 // MARK: - 2. Playback & Audio Settings
 
 struct PlaybackSettingsView: View {
     @Bindable var appState: AppState
 
     private var engine: AudioPlayerEngine {
-        appState.playerEngine
+        appState.audioEngine
     }
 
     var body: some View {
@@ -502,7 +580,7 @@ struct PlaybackSettingsView: View {
                     }
                 }
 
-                Toggle(isOn: $bindableEngine.gaplessPlaybackEnabled) {
+                Toggle(isOn: $bindableEngine.gaplessEnabled) {
                     VStack(alignment: .leading, spacing: 2) {
                         Label("Gapless Playback", systemImage: "infinity")
                         Text("Pre-buffers upcoming tracks for zero-latency album transitions")
@@ -511,7 +589,7 @@ struct PlaybackSettingsView: View {
                     }
                 }
 
-                Toggle(isOn: $appState.showAudioQualityBadgeInNowPlaying) {
+                Toggle(isOn: $appState.showQualityBadgeInNowPlaying) {
                     Label("Show Audio Quality Badge", systemImage: "waveform.badge.magnifyingglass")
                 }
             } header: {
@@ -519,24 +597,16 @@ struct PlaybackSettingsView: View {
             }
 
             Section {
-                Picker("Sound Check (ReplayGain)", selection: $bindableEngine.replayGainMode) {
-                    ForEach(ReplayGainMode.allCases) { mode in
-                        Text(mode.rawValue).tag(mode)
-                    }
+                Toggle(isOn: $bindableEngine.replayGainEnabled) {
+                    Label("Sound Check (ReplayGain)", systemImage: "dial.medium")
                 }
                 .disabled(engine.bitPerfectMode)
 
-                if engine.replayGainMode != .off && !engine.bitPerfectMode {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text("ReplayGain Pre-Amp")
-                                .font(.subheadline)
-                            Spacer()
-                            Text(String(format: "%+.1f dB", engine.replayGainPreampDB))
-                                .font(.subheadline.monospacedDigit())
-                                .foregroundStyle(.secondary)
+                if engine.replayGainEnabled && !engine.bitPerfectMode {
+                    Picker("ReplayGain Mode", selection: $bindableEngine.replayGainMode) {
+                        ForEach(ReplayGainMode.allCases) { mode in
+                            Text(mode.rawValue).tag(mode)
                         }
-                        Slider(value: $bindableEngine.replayGainPreampDB, in: -6.0...6.0, step: 0.5)
                     }
                 }
             } header: {
@@ -561,11 +631,11 @@ struct PlaybackSettingsView: View {
                             Text("Crossfade Duration")
                                 .font(.subheadline)
                             Spacer()
-                            Text(String(format: "%.1f s", engine.crossfadeDuration))
+                            Text(String(format: "%.1f s", engine.crossfadeSeconds))
                                 .font(.subheadline.monospacedDigit())
                                 .foregroundStyle(.secondary)
                         }
-                        Slider(value: $bindableEngine.crossfadeDuration, in: 1.0...12.0, step: 0.5)
+                        Slider(value: $bindableEngine.crossfadeSeconds, in: 1.0...12.0, step: 0.5)
                     }
                 }
             } header: {
@@ -573,12 +643,12 @@ struct PlaybackSettingsView: View {
             }
 
             Section {
-                LabeledContent("Output Route", value: engine.signalPath.outputDeviceName)
+                LabeledContent("Output Route", value: engine.signalPath.output.routeName)
                 LabeledContent(
                     "Hardware Sample Rate",
-                    value: Formatters.formatSampleRate(engine.signalPath.hardwareSampleRate)
+                    value: Formatters.formatSampleRate(engine.signalPath.output.hardwareSampleRate)
                 )
-                LabeledContent("Signal Status", value: engine.signalPath.verification.label)
+                LabeledContent("Signal Status", value: engine.signalPath.verification.badgeTitle)
             } header: {
                 Text("Active Signal Path")
             }
@@ -594,7 +664,7 @@ struct EqualizerSettingsView: View {
     @Bindable var appState: AppState
 
     private var engine: AudioPlayerEngine {
-        appState.playerEngine
+        appState.audioEngine
     }
 
     var body: some View {
@@ -611,7 +681,7 @@ struct EqualizerSettingsView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Bit-Perfect Output is Active")
                                 .font(.subheadline.weight(.semibold))
-                            Text("Disable Bit-Perfect Output in Playback & Audio settings to use the 10-band equalizer and stereo balance.")
+                            Text("Disable Bit-Perfect Output in Playback & Audio settings to use the 6-band equalizer and stereo balance.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -621,57 +691,46 @@ struct EqualizerSettingsView: View {
             }
 
             Section {
-                Toggle("Enable Equalizer", isOn: Binding(
-                    get: { engine.eqConfiguration.isEnabled },
-                    set: { newValue in
-                        var config = engine.eqConfiguration
-                        config.isEnabled = newValue
-                        engine.eqConfiguration = config
-                    }
-                ))
-                .disabled(engine.bitPerfectMode)
+                Toggle("Enable Equalizer", isOn: $bindableEngine.eqEnabled)
+                    .disabled(engine.bitPerfectMode)
 
-                Picker("Preset", selection: Binding(
-                    get: { engine.eqConfiguration.preset },
-                    set: { preset in
-                        engine.applyEQPreset(preset)
-                    }
-                )) {
+                Picker("Preset", selection: $bindableEngine.eqPreset) {
                     ForEach(EQPreset.allCases) { preset in
                         Text(preset.rawValue).tag(preset)
                     }
                 }
-                .disabled(engine.bitPerfectMode || !engine.eqConfiguration.isEnabled)
+                .disabled(engine.bitPerfectMode || !engine.eqEnabled)
             } header: {
-                Text("10-Band Parametric Equalizer")
+                Text("6-Band Parametric Equalizer")
             }
 
-            if engine.eqConfiguration.isEnabled && !engine.bitPerfectMode {
+            if engine.eqEnabled && !engine.bitPerfectMode {
                 Section {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
                             Text("Preamp Gain")
                                 .font(.subheadline.weight(.medium))
                             Spacer()
-                            Text(String(format: "%+.1f dB", engine.eqConfiguration.preampDB))
+                            Text(String(format: "%+.1f dB", engine.preampGainDb))
                                 .font(.subheadline.monospacedDigit())
                                 .foregroundStyle(.secondary)
                         }
                         Slider(
                             value: Binding(
-                                get: { Double(engine.eqConfiguration.preampDB) },
-                                set: { engine.setEQPreamp(Float($0)) }
+                                get: { Double(engine.preampGainDb) },
+                                set: { engine.preampGainDb = Float($0) }
                             ),
                             in: -12.0...12.0,
                             step: 0.5
                         )
                     }
 
-                    ForEach(Array(EQConfiguration.frequencies.enumerated()), id: \.offset) { idx, freq in
-                        let gain = idx < engine.eqConfiguration.bandGainsDB.count ? engine.eqConfiguration.bandGainsDB[idx] : 0
+                    let gains = engine.activeEQGainsDb
+                    ForEach(Array(EQPreset.bandFrequenciesLabels.enumerated()), id: \.offset) { idx, label in
+                        let gain: Float = idx < gains.count ? gains[idx] : 0
                         VStack(alignment: .leading, spacing: 4) {
                             HStack {
-                                Text(EQConfiguration.bandLabels[idx])
+                                Text(label)
                                     .font(.subheadline.weight(.medium))
                                 Spacer()
                                 Text(String(format: "%+.1f dB", gain))
@@ -681,7 +740,7 @@ struct EqualizerSettingsView: View {
                             Slider(
                                 value: Binding(
                                     get: { Double(gain) },
-                                    set: { engine.setEQBand(index: idx, gainDB: Float($0)) }
+                                    set: { engine.updateEQBand(index: idx, gainDb: Float($0)) }
                                 ),
                                 in: -12.0...12.0,
                                 step: 0.5
@@ -691,7 +750,8 @@ struct EqualizerSettingsView: View {
 
                     Button("Flatten All Bands (0 dB)") {
                         Haptics.selection()
-                        engine.applyEQPreset(.flat)
+                        engine.eqPreset = .flat
+                        engine.preampGainDb = 0.0
                     }
                     .font(.subheadline.weight(.medium))
                 } header: {
@@ -802,7 +862,7 @@ struct LyricsSettingsView: View {
             }
 
             Section {
-                Toggle(isOn: $appState.onlineLyricsLookupEnabled) {
+                Toggle(isOn: $appState.onlineLyricsEnabled) {
                     VStack(alignment: .leading, spacing: 2) {
                         Label("Online Synced Lyrics Lookup", systemImage: "network")
                         Text("Automatically searches LRCLIB when a song has no embedded or sidecar .lrc lyrics")
@@ -847,31 +907,27 @@ struct LibraryOrganizationSettingsView: View {
                 } label: {
                     HStack {
                         Label("Rescan Music Library", systemImage: "arrow.clockwise")
-                        if appState.isScanning {
+                        if appState.scanProgress.isScanning {
                             Spacer()
                             ProgressView()
                         }
                     }
                 }
-                .disabled(appState.isScanning)
+                .disabled(appState.scanProgress.isScanning)
             } header: {
                 Text("Music Sources")
-            } footer: {
-                if !appState.scanProgressMessage.isEmpty {
-                    Text(appState.scanProgressMessage)
-                }
             }
 
             if !appState.folders.isEmpty {
                 Section {
                     ForEach(appState.folders) { folder in
                         HStack {
-                            Image(systemName: "folder.fill")
+                            Image(systemName: folder.isBuiltInDocuments ? "iphone" : "folder.fill")
                                 .foregroundStyle(AuricTheme.appleMusicRed)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(folder.displayName)
                                     .font(.body)
-                                Text(folder.displayPath)
+                                Text(folder.relativePathHint)
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
@@ -879,10 +935,12 @@ struct LibraryOrganizationSettingsView: View {
                             Spacer()
                         }
                         .swipeActions(edge: .trailing) {
-                            Button(role: .destructive) {
-                                appState.removeFolder(folder)
-                            } label: {
-                                Label("Remove", systemImage: "trash")
+                            if !folder.isBuiltInDocuments, let folderId = folder.id {
+                                Button(role: .destructive) {
+                                    appState.removeFolder(id: folderId)
+                                } label: {
+                                    Label("Remove", systemImage: "trash")
+                                }
                             }
                         }
                     }
@@ -892,61 +950,50 @@ struct LibraryOrganizationSettingsView: View {
             }
 
             Section {
+                NavigationLink {
+                    LibraryCategoriesCustomizationView(appState: appState)
+                } label: {
+                    HStack {
+                        Label("Library Categories", systemImage: "list.bullet.indent")
+                        Spacer()
+                        Text("\(appState.visibleLibrarySections.count) Visible")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
                 Picker("Album Grid Columns", selection: $appState.albumGridColumns) {
-                    Text("2 Columns").tag(2)
-                    Text("3 Columns").tag(3)
+                    ForEach(AlbumGridColumnCount.allCases) { col in
+                        Text(col.shortLabel).tag(col)
+                    }
                 }
                 .pickerStyle(.segmented)
 
-                Picker("Default Songs Sort", selection: $appState.songsSortField) {
-                    ForEach(SongSortField.allCases) { field in
-                        Text(field.rawValue).tag(field)
+                Picker("Default Songs Sort", selection: $appState.defaultTrackSortOrder) {
+                    ForEach(TrackSortOrder.allCases) { order in
+                        Text(order.rawValue).tag(order)
                     }
                 }
 
-                Picker("Default Albums Sort", selection: $appState.albumsSortField) {
-                    ForEach(AlbumSortField.allCases) { field in
-                        Text(field.rawValue).tag(field)
+                Picker("Default Albums Sort", selection: $appState.defaultAlbumSortOrder) {
+                    ForEach(AlbumSortOrder.allCases) { order in
+                        Text(order.rawValue).tag(order)
                     }
                 }
 
-                Picker("Default Artists Sort", selection: $appState.artistsSortField) {
-                    ForEach(ArtistSortField.allCases) { field in
-                        Text(field.rawValue).tag(field)
+                Picker("Default Artists Sort", selection: $appState.defaultArtistSortOrder) {
+                    ForEach(ArtistSortOrder.allCases) { order in
+                        Text(order.rawValue).tag(order)
                     }
                 }
 
-                Picker("Default Playlists Sort", selection: $appState.playlistsSortField) {
-                    ForEach(PlaylistSortField.allCases) { field in
-                        Text(field.rawValue).tag(field)
+                Picker("Default Playlists Sort", selection: $appState.defaultPlaylistListSortOrder) {
+                    ForEach(PlaylistListSortOrder.allCases) { order in
+                        Text(order.rawValue).tag(order)
                     }
                 }
             } header: {
-                Text("Grid & Sorting")
-            }
-
-            Section {
-                ForEach(LibraryCategory.allCases) { category in
-                    let isVisible = !appState.hiddenLibraryCategories.contains(category)
-                    Button {
-                        Haptics.selection()
-                        appState.setLibraryCategory(category, visible: !isVisible)
-                    } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: isVisible ? "checkmark.circle.fill" : "circle")
-                                .foregroundStyle(isVisible ? AuricTheme.appleMusicRed : .secondary)
-                            Image(systemName: category.systemImage)
-                                .foregroundStyle(AuricTheme.appleMusicRed)
-                                .frame(width: 24)
-                            Text(category.rawValue)
-                                .foregroundStyle(.primary)
-                            Spacer()
-                        }
-                    }
-                    .buttonStyle(.plain)
-                }
-            } header: {
-                Text("Visible Library Categories")
+                Text("Categories, Grid & Sorting")
             }
         }
         .navigationTitle("Library")
@@ -956,8 +1003,12 @@ struct LibraryOrganizationSettingsView: View {
                 appState.addExternalFolderAndScan(url: url)
             }
         }
-        .sheet(isPresented: $showAudioFilePicker) {
-            AudioFilesDocumentPicker { urls in
+        .fileImporter(
+            isPresented: $showAudioFilePicker,
+            allowedContentTypes: [.audio],
+            allowsMultipleSelection: true
+        ) { result in
+            if case .success(let urls) = result {
                 appState.importAudioFiles(urls: urls)
             }
         }
@@ -968,8 +1019,20 @@ struct LibraryOrganizationSettingsView: View {
 
 struct StorageAndCacheSettingsView: View {
     @Bindable var appState: AppState
-    @State private var breakdown = AppState.StorageBreakdown()
+
+    private struct StorageMetrics: Sendable {
+        var importedAudioBytes: Int64 = 0
+        var artworkCacheBytes: Int64 = 0
+        var databaseBytes: Int64 = 0
+
+        var totalBytes: Int64 {
+            importedAudioBytes + artworkCacheBytes + databaseBytes
+        }
+    }
+
+    @State private var metrics = StorageMetrics()
     @State private var isCalculating = true
+    @State private var isRefreshingArtwork = false
     @State private var showClearCacheConfirmation = false
 
     var body: some View {
@@ -992,11 +1055,10 @@ struct StorageAndCacheSettingsView: View {
                         ProgressView()
                     }
                 } else {
-                    LabeledContent("Imported Audio Files", value: Formatters.formatBytes(breakdown.importedAudioBytes))
-                    LabeledContent("Artwork Cache", value: Formatters.formatBytes(breakdown.artworkCacheBytes))
-                    LabeledContent("Lyrics Cache", value: Formatters.formatBytes(breakdown.lyricsCacheBytes))
-                    LabeledContent("Library Database", value: Formatters.formatBytes(breakdown.databaseBytes))
-                    LabeledContent("Total App Storage", value: Formatters.formatBytes(breakdown.totalBytes))
+                    LabeledContent("Imported Audio Files", value: Formatters.formatFileSize(metrics.importedAudioBytes))
+                    LabeledContent("Artwork Cache", value: Formatters.formatFileSize(metrics.artworkCacheBytes))
+                    LabeledContent("Library & Lyrics Database", value: Formatters.formatFileSize(metrics.databaseBytes))
+                    LabeledContent("Total App Storage", value: Formatters.formatFileSize(metrics.totalBytes))
                         .fontWeight(.semibold)
                 }
             } header: {
@@ -1006,17 +1068,25 @@ struct StorageAndCacheSettingsView: View {
             Section {
                 Button {
                     Haptics.lightImpact()
-                    appState.refreshMissingOnlineArtwork()
+                    isRefreshingArtwork = true
+                    appState.resolveMissingArtworkInBackground(forceAllMissing: true)
+                    appState.resolveMissingArtistProfilesInBackground(forceRefresh: true)
+                    appState.showToast("Fetching Missing Artwork in Background", systemImage: "photo.badge.arrow.down")
+                    Task {
+                        try? await Task.sleep(nanoseconds: 1_500_000_000)
+                        isRefreshingArtwork = false
+                        await refreshStorageMetrics()
+                    }
                 } label: {
                     HStack {
                         Label("Download Missing Album & Artist Artwork", systemImage: "photo.badge.arrow.down")
-                        if appState.isFetchingOnlineArtwork {
+                        if isRefreshingArtwork {
                             Spacer()
                             ProgressView()
                         }
                     }
                 }
-                .disabled(appState.isFetchingOnlineArtwork)
+                .disabled(isRefreshingArtwork)
 
                 Button(role: .destructive) {
                     showClearCacheConfirmation = true
@@ -1026,17 +1096,13 @@ struct StorageAndCacheSettingsView: View {
             } header: {
                 Text("Cache Maintenance")
             } footer: {
-                if !appState.onlineArtworkStatusMessage.isEmpty {
-                    Text(appState.onlineArtworkStatusMessage)
-                } else {
-                    Text("Clearing the cache removes downloaded covers, motion artwork metadata, and cached online lyrics without touching your music files.")
-                }
+                Text("Clearing the cache removes downloaded covers, motion artwork metadata, and cached online lyrics without touching your music files.")
             }
         }
         .navigationTitle("Storage & Cache")
         .navigationBarTitleDisplayMode(.inline)
         .task {
-            await refreshStorageBreakdown()
+            await refreshStorageMetrics()
         }
         .confirmationDialog(
             "Clear Artwork & Lyrics Cache?",
@@ -1046,19 +1112,63 @@ struct StorageAndCacheSettingsView: View {
             Button("Clear Cached Media", role: .destructive) {
                 Haptics.mediumImpact()
                 Task {
-                    await appState.clearAllMediaCachesAsync()
-                    await refreshStorageBreakdown()
+                    await clearAllCaches()
+                    await refreshStorageMetrics()
                 }
             }
             Button("Cancel", role: .cancel) {}
         }
     }
 
-    private func refreshStorageBreakdown() async {
+    private func refreshStorageMetrics() async {
         isCalculating = true
-        let stats = await appState.calculateStorageBreakdownAsync()
-        breakdown = stats
+        let artBytes = await ArtworkCache.shared.cacheSizeBytes()
+        let diskStats = await Task.detached(priority: .utility) { () -> (Int64, Int64) in
+            let fm = FileManager.default
+            var importedBytes: Int64 = 0
+            if let docsURL = try? fm.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: false) {
+                let importedDir = docsURL.appendingPathComponent("Imported", isDirectory: true)
+                if let enumerator = fm.enumerator(at: importedDir, includingPropertiesForKeys: [.fileSizeKey]) {
+                    for case let fileURL as URL in enumerator {
+                        if let size = try? fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize {
+                            importedBytes += Int64(size)
+                        }
+                    }
+                }
+            }
+            var dbBytes: Int64 = 0
+            if let appSupport = try? fm.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: false) {
+                let dbDir = appSupport.appendingPathComponent("AuricDatabase", isDirectory: true)
+                if let enumerator = fm.enumerator(at: dbDir, includingPropertiesForKeys: [.fileSizeKey]) {
+                    for case let fileURL as URL in enumerator {
+                        if let size = try? fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize {
+                            dbBytes += Int64(size)
+                        }
+                    }
+                }
+            }
+            return (importedBytes, dbBytes)
+        }.value
+
+        metrics = StorageMetrics(
+            importedAudioBytes: diskStats.0,
+            artworkCacheBytes: artBytes,
+            databaseBytes: diskStats.1
+        )
         isCalculating = false
+    }
+
+    private func clearAllCaches() async {
+        await ArtworkCache.shared.clearAllDiskAndMemoryCache()
+        await DefaultLyricsManager.shared.clearCache()
+        await AnimatedArtworkProvider.shared.clearMemoryCache()
+        try? appState.database.clearAnimatedArtworkCache()
+        try? appState.database.clearArtistProfilesCache()
+        _ = try? await appState.database.dbWriter.write { db in
+            try LyricsCacheRecord.deleteAll(db)
+        }
+        appState.reloadFromDatabase()
+        appState.showToast("Cleared Artwork & Lyrics Cache", systemImage: "checkmark.circle.fill")
     }
 }
 
@@ -1066,6 +1176,14 @@ struct StorageAndCacheSettingsView: View {
 
 struct AboutSettingsView: View {
     let appState: AppState
+
+    private var marketingVersion: String {
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.0"
+    }
+
+    private var buildNumber: String {
+        (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "1"
+    }
 
     var body: some View {
         List {
@@ -1085,7 +1203,7 @@ struct AboutSettingsView: View {
                     Text("Auric")
                         .font(.title2.weight(.bold))
 
-                    Text("Version \(AuricAppVersion.marketingVersion) (\(AuricAppVersion.buildNumber))")
+                    Text("Version \(marketingVersion) (\(buildNumber))")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
