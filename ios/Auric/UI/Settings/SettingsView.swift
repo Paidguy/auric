@@ -1120,34 +1120,41 @@ struct StorageAndCacheSettingsView: View {
         }
     }
 
+    nonisolated private static func directorySizeBytes(at directoryURL: URL) -> Int64 {
+        let fm = FileManager.default
+        guard let enumerator = fm.enumerator(at: directoryURL, includingPropertiesForKeys: [.fileSizeKey]) else {
+            return 0
+        }
+        var total: Int64 = 0
+        while let nextObject = enumerator.nextObject() {
+            if let fileURL = nextObject as? URL,
+               let size = try? fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize {
+                total += Int64(size)
+            }
+        }
+        return total
+    }
+
+    nonisolated private static func computeDiskMetrics() -> (Int64, Int64) {
+        let fm = FileManager.default
+        var importedBytes: Int64 = 0
+        if let docsURL = try? fm.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: false) {
+            let importedDir = docsURL.appendingPathComponent("Imported", isDirectory: true)
+            importedBytes = directorySizeBytes(at: importedDir)
+        }
+        var dbBytes: Int64 = 0
+        if let appSupport = try? fm.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: false) {
+            let dbDir = appSupport.appendingPathComponent("AuricDatabase", isDirectory: true)
+            dbBytes = directorySizeBytes(at: dbDir)
+        }
+        return (importedBytes, dbBytes)
+    }
+
     private func refreshStorageMetrics() async {
         isCalculating = true
         let artBytes = await ArtworkCache.shared.cacheSizeBytes()
-        let diskStats = await Task.detached(priority: .utility) { () -> (Int64, Int64) in
-            let fm = FileManager.default
-            var importedBytes: Int64 = 0
-            if let docsURL = try? fm.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: false) {
-                let importedDir = docsURL.appendingPathComponent("Imported", isDirectory: true)
-                if let enumerator = fm.enumerator(at: importedDir, includingPropertiesForKeys: [.fileSizeKey]) {
-                    for case let fileURL as URL in enumerator {
-                        if let size = try? fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize {
-                            importedBytes += Int64(size)
-                        }
-                    }
-                }
-            }
-            var dbBytes: Int64 = 0
-            if let appSupport = try? fm.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: false) {
-                let dbDir = appSupport.appendingPathComponent("AuricDatabase", isDirectory: true)
-                if let enumerator = fm.enumerator(at: dbDir, includingPropertiesForKeys: [.fileSizeKey]) {
-                    for case let fileURL as URL in enumerator {
-                        if let size = try? fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize {
-                            dbBytes += Int64(size)
-                        }
-                    }
-                }
-            }
-            return (importedBytes, dbBytes)
+        let diskStats = await Task.detached(priority: .utility) {
+            Self.computeDiskMetrics()
         }.value
 
         metrics = StorageMetrics(
@@ -1161,7 +1168,7 @@ struct StorageAndCacheSettingsView: View {
     private func clearAllCaches() async {
         await ArtworkCache.shared.clearAllDiskAndMemoryCache()
         await DefaultLyricsManager.shared.clearCache()
-        await AnimatedArtworkProvider.shared.clearMemoryCache()
+        await AnimatedArtworkService.shared.clearMemoryCache()
         try? appState.database.clearAnimatedArtworkCache()
         try? appState.database.clearArtistProfilesCache()
         _ = try? await appState.database.dbWriter.write { db in
