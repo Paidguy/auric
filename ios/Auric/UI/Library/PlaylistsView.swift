@@ -1116,6 +1116,14 @@ struct PlaylistDetailView: View {
                             } label: {
                                 Label("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward")
                             }
+
+                            Button {
+                                for track in displayed where track.isSupported {
+                                    appState.audioEngine.addToQueue(track)
+                                }
+                            } label: {
+                                Label("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward")
+                            }
                         }
 
                         ShareLink(

@@ -111,7 +111,8 @@ actor ArtworkCache {
             return 0
         }
         var total: Int64 = 0
-        for case let fileURL as URL in enumerator {
+        while let nextObject = enumerator.nextObject() {
+            guard let fileURL = nextObject as? URL else { continue }
             if let size = try? fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize {
                 total += Int64(size)
             }

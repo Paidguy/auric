@@ -502,7 +502,7 @@ struct ArtistDetailView: View {
                     Button {
                         appState.audioEngine.addToQueue(track)
                     } label: {
-                        Label("Play Last", systemImage: "text.line.last.and.arrowtriangle.forward")
+                        Label("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward")
                     }
 
                     Button {

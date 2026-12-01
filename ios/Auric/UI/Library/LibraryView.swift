@@ -1814,6 +1814,14 @@ struct AlbumDetailView: View {
                         } label: {
                             Label("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward")
                         }
+
+                        Button {
+                            for track in albumTracks where track.isSupported {
+                                appState.audioEngine.addToQueue(track)
+                            }
+                        } label: {
+                            Label("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward")
+                        }
                     }
                 } label: {
                     Image(systemName: "ellipsis")
@@ -1980,6 +1988,25 @@ struct TrackRowView: View {
         .contextMenu {
             trackMenuActions
         }
+        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+            if track.isSupported && track.isAvailable {
+                Button {
+                    Haptics.selection()
+                    appState.audioEngine.playNext(track)
+                } label: {
+                    Label("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward")
+                }
+                .tint(AuricTheme.appleMusicRed)
+
+                Button {
+                    Haptics.selection()
+                    appState.audioEngine.addToQueue(track)
+                } label: {
+                    Label("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward")
+                }
+                .tint(.indigo)
+            }
+        }
         .fileImporter(
             isPresented: $showRelinkFileImporter,
             allowedContentTypes: [.audio],
@@ -2044,7 +2071,7 @@ struct TrackRowView: View {
             Button {
                 appState.audioEngine.addToQueue(track)
             } label: {
-                Label("Play Last", systemImage: "text.line.last.and.arrowtriangle.forward")
+                Label("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward")
             }
 
             Button {

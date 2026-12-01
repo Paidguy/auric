@@ -139,6 +139,154 @@ def verify_project_yml(project_yml: Path) -> list[str]:
         errors.append("ios/project.yml contains invalid top-level 'resources:' target key; let 'sources:' handle Assets.xcassets")
     if "CFBundlePackageType: APPL" not in content:
         errors.append("ios/project.yml must explicitly set 'CFBundlePackageType: APPL'")
+    if "AuricTests:" not in content or "bundle.unit-test" not in content:
+        errors.append("ios/project.yml must define the 'AuricTests' unit-test target")
+    if "schemes:" not in content:
+        errors.append("ios/project.yml must define an explicit shared 'Auric' scheme")
+    return errors
+
+
+def extract_type_members(swift_source: str, type_name: str) -> set[str]:
+    """
+    Extracts all property and function names declared inside `class/struct/actor/enum <type_name>`
+    (including any `extension <type_name>` blocks in the file).
+    """
+    cleaned = strip_swift_comments_and_strings(swift_source)
+    members: set[str] = set()
+    decl_pattern = re.compile(
+        rf"\b(?:class|struct|actor|enum|extension)\s+{re.escape(type_name)}\b[^{{]*\{{",
+        re.MULTILINE,
+    )
+    prop_re = re.compile(r"\b(?:var|let)\s+([A-Za-z_][A-Za-z0-9_]*)\b")
+    func_re = re.compile(r"\bfunc\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^>]+>)?\s*\(")
+
+    for match in decl_pattern.finditer(cleaned):
+        start_brace = match.end() - 1
+        depth = 0
+        end_idx = len(cleaned)
+        for idx in range(start_brace, len(cleaned)):
+            ch = cleaned[idx]
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    end_idx = idx
+                    break
+        body = cleaned[start_brace + 1 : end_idx]
+        for pm in prop_re.finditer(body):
+            members.add(pm.group(1))
+        for fm in func_re.finditer(body):
+            members.add(fm.group(1))
+    return members
+
+
+def verify_cross_file_member_references(auric_dir: Path) -> list[str]:
+    """
+    Statically verifies every `appState.<member>`, `$appState.<member>`,
+    `audioEngine.<member>`, `$bindableEngine.<member>`, and `Formatters.<member>`
+    reference across all Swift files against their actual declarations.
+    Also enforces Swift 6 concurrency safety (no `for ... in enumerator` on NSDirectoryEnumerator).
+    """
+    errors: list[str] = []
+
+    app_state_file = auric_dir / "App" / "AppState.swift"
+    engine_file = auric_dir / "Audio" / "AudioPlayerEngine.swift"
+    formatters_file = auric_dir / "Utilities" / "Formatters.swift"
+
+    app_state_members = extract_type_members(app_state_file.read_text(encoding="utf-8"), "AppState")
+    engine_members = extract_type_members(engine_file.read_text(encoding="utf-8"), "AudioPlayerEngine")
+    formatter_members = extract_type_members(formatters_file.read_text(encoding="utf-8"), "Formatters")
+
+    app_state_ref_re = re.compile(r"(?:\$?appState)\.([A-Za-z_][A-Za-z0-9_]*)\b")
+    engine_ref_re = re.compile(r"(?:\$?audioEngine|\$?bindableEngine)\.([A-Za-z_][A-Za-z0-9_]*)\b")
+    formatter_ref_re = re.compile(r"\bFormatters\.([A-Za-z_][A-Za-z0-9_]*)\b")
+    ns_enumerator_for_in_re = re.compile(r"\bfor\s+[^\n{};]+\s+in\s+enumerator\b")
+
+    for sf in sorted(auric_dir.rglob("*.swift")):
+        raw = sf.read_text(encoding="utf-8")
+        cleaned = strip_swift_comments_and_strings(raw)
+
+        if "AnimatedArtworkProvider" in cleaned:
+            errors.append(f"{sf}: References non-existent 'AnimatedArtworkProvider' (use 'AnimatedArtworkService')")
+
+        for m in ns_enumerator_for_in_re.finditer(cleaned):
+            line_no = raw.count("\n", 0, m.start()) + 1
+            errors.append(
+                f"{sf}:{line_no}: Swift 6 async iterator hazard 'for ... in enumerator'; use 'while let nextObject = enumerator.nextObject()' instead"
+            )
+
+        for m in app_state_ref_re.finditer(cleaned):
+            member = m.group(1)
+            if member not in app_state_members:
+                line_no = raw.count("\n", 0, m.start()) + 1
+                errors.append(f"{sf}:{line_no}: Unknown AppState member 'appState.{member}'")
+
+        for m in engine_ref_re.finditer(cleaned):
+            member = m.group(1)
+            if member not in engine_members:
+                line_no = raw.count("\n", 0, m.start()) + 1
+                errors.append(f"{sf}:{line_no}: Unknown AudioPlayerEngine member '{m.group(0)}'")
+
+        for m in formatter_ref_re.finditer(cleaned):
+            member = m.group(1)
+            if member not in formatter_members:
+                line_no = raw.count("\n", 0, m.start()) + 1
+                errors.append(f"{sf}:{line_no}: Unknown Formatters member 'Formatters.{member}'")
+
+    print(
+        f"✓ Verified cross-file member references (AppState: {len(app_state_members)} members, "
+        f"AudioPlayerEngine: {len(engine_members)} members, Formatters: {len(formatter_members)} members)"
+    )
+    return errors
+
+
+def verify_playback_queue_and_tests(repo_root: Path, auric_dir: Path) -> list[str]:
+    """
+    Verifies PlaybackQueueController, FisherYatesShuffle, and AuricTests/PlaybackQueueTests.swift.
+    """
+    errors: list[str] = []
+    controller_path = auric_dir / "Audio" / "PlaybackQueueController.swift"
+    tests_dir = repo_root / "ios" / "AuricTests"
+    tests_path = tests_dir / "PlaybackQueueTests.swift"
+
+    if not controller_path.exists():
+        errors.append(f"Missing PlaybackQueueController at {controller_path}")
+        return errors
+    if not tests_path.exists():
+        errors.append(f"Missing PlaybackQueueTests at {tests_path}")
+        return errors
+
+    # Verify delimiter balance on AuricTests
+    errors.extend(verify_swift_files(tests_dir))
+
+    ctrl_src = controller_path.read_text(encoding="utf-8")
+    required_controller_tokens = [
+        "enum FisherYatesShuffle",
+        "stride(from: array.count - 1, through: 1, by: -1)",
+        "Int.random(in: 0...i, using: &rng)",
+        "SystemRandomNumberGenerator()",
+        "struct QueueEntry: Identifiable, Equatable, Hashable, Sendable",
+        "let entryId: UUID",
+        "struct PlaybackQueueController: Sendable",
+        "mutating func playNext(_ track: EffectiveTrack)",
+        "mutating func addToQueue(_ track: EffectiveTrack)",
+        "mutating func moveQueueItem(from source: IndexSet, to destination: Int)",
+        "mutating func removeFromQueue(at offsets: IndexSet)",
+        "mutating func setShuffleEnabled<R: RandomNumberGenerator>",
+        "mutating func advanceToNext<R: RandomNumberGenerator>",
+        "mutating func retreatToPrevious(",
+    ]
+    for token in required_controller_tokens:
+        if token not in ctrl_src:
+            errors.append(f"PlaybackQueueController.swift missing required contract '{token}'")
+
+    test_src = tests_path.read_text(encoding="utf-8")
+    test_methods = re.findall(r"\bfunc\s+(test[A-Za-z0-9_]+)\s*\(\)", test_src)
+    if len(test_methods) < 20:
+        errors.append(f"PlaybackQueueTests.swift should define at least 20 unit tests, found {len(test_methods)}")
+
+    print(f"✓ Verified PlaybackQueueController Fisher-Yates shuffle & {len(test_methods)} XCTest unit tests in AuricTests")
     return errors
 
 
@@ -446,6 +594,8 @@ def main() -> int:
     errors.extend(verify_ipa_packaging(repo_root))
     errors.extend(verify_app_icon(icon_path))
     errors.extend(verify_swift_files(auric_dir))
+    errors.extend(verify_cross_file_member_references(auric_dir))
+    errors.extend(verify_playback_queue_and_tests(repo_root, auric_dir))
     errors.extend(verify_persistent_track_identity_and_integrations(repo_root, auric_dir))
     errors.extend(verify_markdown_links(repo_root))
 
@@ -464,4 +614,5 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
 

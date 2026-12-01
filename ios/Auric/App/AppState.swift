@@ -1489,18 +1489,13 @@ final class AppState {
         guard let tid = track.raw.id else { return }
         do {
             let newFav = try database.toggleFavorite(trackId: tid)
+            var updatedTrack = track
+            updatedTrack.isFavorite = newFav
             if let idx = tracks.firstIndex(where: { $0.id == tid }) {
                 tracks[idx].isFavorite = newFav
+                updatedTrack = tracks[idx]
             }
-            if audioEngine.currentTrack?.id == tid {
-                audioEngine.currentTrack?.isFavorite = newFav
-            }
-            for qIdx in audioEngine.queue.indices where audioEngine.queue[qIdx].id == tid {
-                audioEngine.queue[qIdx].isFavorite = newFav
-            }
-            for hIdx in audioEngine.history.indices where audioEngine.history[hIdx].id == tid {
-                audioEngine.history[hIdx].isFavorite = newFav
-            }
+            audioEngine.refreshQueueTrackMetadata(updatedTrack)
             playlists = (try? database.fetchPlaylistsWithTracks()) ?? playlists
             Haptics.lightImpact()
             showToast(
@@ -1518,16 +1513,7 @@ final class AppState {
             try database.saveMetadataOverride(overrideRecord)
             try? database.rebuildAlbumsAndArtists()
             reloadFromDatabase()
-            if let currentId = audioEngine.currentTrack?.id,
-               let updated = tracks.first(where: { $0.id == currentId }) {
-                audioEngine.currentTrack = updated
-            }
-            for qIdx in audioEngine.queue.indices {
-                let qId = audioEngine.queue[qIdx].id
-                if let updated = tracks.first(where: { $0.id == qId }) {
-                    audioEngine.queue[qIdx] = updated
-                }
-            }
+            audioEngine.refreshAllQueueMetadata(from: tracks)
             Haptics.success()
             showToast("Song Info Updated", systemImage: "checkmark.circle.fill")
         } catch {
@@ -1542,16 +1528,7 @@ final class AppState {
             try database.clearMetadataOverride(forTrackId: track.id)
             try? database.rebuildAlbumsAndArtists()
             reloadFromDatabase()
-            if let currentId = audioEngine.currentTrack?.id,
-               let updated = tracks.first(where: { $0.id == currentId }) {
-                audioEngine.currentTrack = updated
-            }
-            for qIdx in audioEngine.queue.indices {
-                let qId = audioEngine.queue[qIdx].id
-                if let updated = tracks.first(where: { $0.id == qId }) {
-                    audioEngine.queue[qIdx] = updated
-                }
-            }
+            audioEngine.refreshAllQueueMetadata(from: tracks)
             Haptics.selection()
             showToast("Restored Original Tags", systemImage: "arrow.counterclockwise")
         } catch {

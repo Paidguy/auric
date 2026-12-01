@@ -91,8 +91,9 @@ enum EQPreset: String, CaseIterable, Identifiable, Codable, Sendable {
     }
 }
 
-struct PersistedQueueState: Codable {
+struct PersistedQueueState: Codable, Equatable, Sendable {
     var trackIds: [Int64]
+    var unshuffledTrackIds: [Int64]? = nil
     var currentIndex: Int
     var elapsedSeconds: Double
     var isShuffleEnabled: Bool
@@ -102,9 +103,11 @@ struct PersistedQueueState: Codable {
 @Observable
 @MainActor
 final class AudioPlayerEngine {
-    // MARK: - Observable Playback State
+    // MARK: - Single-Source-of-Truth Queue Controller & Observable Playback State
+    private(set) var queueController = PlaybackQueueController()
     var currentTrack: EffectiveTrack?
     var queue: [EffectiveTrack] = []
+    var queueEntries: [QueueEntry] = []
     var currentIndex: Int = -1
     var history: [EffectiveTrack] = []
 
@@ -129,9 +132,17 @@ final class AudioPlayerEngine {
         return false
     }
 
+    private var isSyncingQueueObservables: Bool = false
+
     var isShuffleEnabled: Bool = false {
         didSet {
             MPRemoteCommandCenter.shared().changeShuffleModeCommand.currentShuffleType = isShuffleEnabled ? .items : .off
+            guard !isSyncingQueueObservables else { return }
+            if queueController.isShuffleEnabled != isShuffleEnabled {
+                queueController.setShuffleEnabled(isShuffleEnabled)
+                syncObservableQueueState()
+                invalidatePreScheduledNextTrack()
+            }
             saveQueueState()
         }
     }
@@ -144,6 +155,11 @@ final class AudioPlayerEngine {
                 MPRemoteCommandCenter.shared().changeRepeatModeCommand.currentRepeatType = .all
             case .one:
                 MPRemoteCommandCenter.shared().changeRepeatModeCommand.currentRepeatType = .one
+            }
+            guard !isSyncingQueueObservables else { return }
+            if queueController.repeatMode != repeatMode {
+                queueController.repeatMode = repeatMode
+                invalidatePreScheduledNextTrack()
             }
             saveQueueState()
         }
@@ -294,8 +310,6 @@ final class AudioPlayerEngine {
     private var crossfadeNextIndex: Int?
     private var crossfadeScheduledChunkCount: Int = 0
 
-    private var unshuffledQueue: [EffectiveTrack] = []
-
     private var baseSeekFrame: AVAudioFramePosition = 0
     private var scheduledChunkCount: Int = 0
     private var generationToken: UInt64 = 0
@@ -384,6 +398,24 @@ final class AudioPlayerEngine {
         eqNode.bypass = true
     }
 
+    /// Synchronizes all observable queue properties (`queue`, `queueEntries`, `currentIndex`, `currentTrack`,
+    /// `isShuffleEnabled`, `repeatMode`) from the single-source-of-truth `queueController`.
+    private func syncObservableQueueState() {
+        isSyncingQueueObservables = true
+        defer { isSyncingQueueObservables = false }
+
+        queueEntries = queueController.entries
+        queue = queueController.tracks
+        currentIndex = queueController.isEmpty ? -1 : queueController.currentIndex
+        currentTrack = queueController.currentTrack
+        if isShuffleEnabled != queueController.isShuffleEnabled {
+            isShuffleEnabled = queueController.isShuffleEnabled
+        }
+        if repeatMode != queueController.repeatMode {
+            repeatMode = queueController.repeatMode
+        }
+    }
+
     // MARK: - A–B Loop Controls
 
     func setABLoopStart(_ time: TimeInterval? = nil) {
@@ -431,11 +463,16 @@ final class AudioPlayerEngine {
         let restoredTracks = state.trackIds.compactMap { trackMap[$0] }.filter { $0.isSupported }
         guard !restoredTracks.isEmpty else { return }
 
-        self.queue = restoredTracks
-        self.isShuffleEnabled = state.isShuffleEnabled
-        self.repeatMode = state.repeatMode
-        let clampedIdx = max(0, min(state.currentIndex, restoredTracks.count - 1))
-        startTrack(at: clampedIdx, startPaused: true)
+        let restoredUnshuffled: [EffectiveTrack]? = state.unshuffledTrackIds?.compactMap { trackMap[$0] }.filter { $0.isSupported }
+        queueController.restorePersistedState(
+            tracks: restoredTracks,
+            unshuffledTracks: restoredUnshuffled,
+            currentIndex: state.currentIndex,
+            isShuffleEnabled: state.isShuffleEnabled,
+            repeatMode: state.repeatMode
+        )
+        syncObservableQueueState()
+        startTrack(at: queueController.currentIndex, startPaused: true)
         if state.elapsedSeconds > 1.0 {
             seek(to: state.elapsedSeconds)
         }
@@ -458,13 +495,15 @@ final class AudioPlayerEngine {
     }
 
     private func performQueueSave() {
-        let ids = queue.map { $0.id }
+        let ids = queueController.tracks.map(\.id)
+        let unshuffledIds = queueController.unshuffledTracks.map(\.id)
         let state = PersistedQueueState(
             trackIds: ids,
-            currentIndex: currentIndex,
+            unshuffledTrackIds: unshuffledIds,
+            currentIndex: max(0, queueController.currentIndex),
             elapsedSeconds: currentTime,
-            isShuffleEnabled: isShuffleEnabled,
-            repeatMode: repeatMode
+            isShuffleEnabled: queueController.isShuffleEnabled,
+            repeatMode: queueController.repeatMode
         )
         if let data = try? JSONEncoder().encode(state) {
             UserDefaults.standard.set(data, forKey: Self.persistedQueueKey)
@@ -487,128 +526,147 @@ final class AudioPlayerEngine {
         }
     }
 
-    // MARK: - Queue Manipulation (Play Next, Add, Reorder, Remove, Clear)
+    // MARK: - Queue Manipulation (Play, Play Next, Add to Queue, Reorder, Remove, Clear)
 
     func play(track: EffectiveTrack, inQueue tracks: [EffectiveTrack]? = nil) {
-        if let tracks, !tracks.isEmpty {
-            let supported = tracks.filter { $0.isSupported }
-            self.unshuffledQueue = supported
-            if isShuffleEnabled {
-                var others = supported.filter { $0.id != track.id }
-                others.shuffle()
-                self.queue = [track] + others
-                self.currentIndex = 0
-            } else {
-                self.queue = supported
-                self.currentIndex = self.queue.firstIndex(where: { $0.id == track.id }) ?? 0
-            }
-        } else if let idx = queue.firstIndex(where: { $0.id == track.id }) {
-            self.currentIndex = idx
-        } else {
-            self.unshuffledQueue = [track]
-            self.queue = [track]
-            self.currentIndex = 0
-        }
-
-        startTrack(at: currentIndex, startPaused: false)
-    }
-
-    func playShuffled(tracks: [EffectiveTrack]) {
-        let supported = tracks.filter { $0.isSupported }
-        guard !supported.isEmpty else { return }
-        self.unshuffledQueue = supported
-        var shuffled = supported
-        shuffled.shuffle()
-        self.isShuffleEnabled = true
-        self.queue = shuffled
-        self.currentIndex = 0
-        startTrack(at: 0, startPaused: false)
-    }
-
-    func playNext(_ track: EffectiveTrack) {
         guard track.isSupported else {
             playbackErrorBanner = track.unsupportedReason ?? "Unsupported audio format"
             return
         }
-        if queue.isEmpty {
-            play(track: track)
-        } else {
-            let insertIdx = min(queue.count, max(0, currentIndex + 1))
-            queue.insert(track, at: insertIdx)
-            invalidatePreScheduledNextTrack()
+        queueController.play(track: track, inQueue: tracks)
+        syncObservableQueueState()
+        startTrack(at: queueController.currentIndex, startPaused: false)
+    }
+
+    /// Plays the specific queue slot at `index` in the existing queue without reshuffling or losing duplicate tracks.
+    func playQueueItem(at index: Int) {
+        guard queueController.playEntry(at: index) != nil else { return }
+        syncObservableQueueState()
+        startTrack(at: queueController.currentIndex, startPaused: false)
+    }
+
+    /// Plays the specific queue entry identified by `entryId` in the existing queue without reshuffling.
+    func playQueueEntry(id entryId: UUID) {
+        guard queueController.playEntry(id: entryId) != nil else { return }
+        syncObservableQueueState()
+        startTrack(at: queueController.currentIndex, startPaused: false)
+    }
+
+    func playShuffled(tracks: [EffectiveTrack]) {
+        guard queueController.playShuffled(tracks: tracks) != nil else { return }
+        syncObservableQueueState()
+        startTrack(at: 0, startPaused: false)
+    }
+
+    func playNext(_ track: EffectiveTrack) {
+        let outcome = queueController.playNext(track)
+        switch outcome {
+        case .ignoredUnsupported:
+            playbackErrorBanner = track.unsupportedReason ?? "Unsupported audio format"
+        case .startedNewQueue:
+            syncObservableQueueState()
+            startTrack(at: 0, startPaused: false)
+        case .updatedQueue(let nextTrackChanged):
+            syncObservableQueueState()
+            if nextTrackChanged {
+                invalidatePreScheduledNextTrack()
+            }
             saveQueueState()
             onQueueToast?("Playing Next", "text.line.first.and.arrowtriangle.forward")
         }
     }
 
     func addToQueue(_ track: EffectiveTrack) {
-        guard track.isSupported else {
+        let outcome = queueController.addToQueue(track)
+        switch outcome {
+        case .ignoredUnsupported:
             playbackErrorBanner = track.unsupportedReason ?? "Unsupported audio format"
-            return
-        }
-        if queue.isEmpty {
-            play(track: track)
-        } else {
-            queue.append(track)
+        case .startedNewQueue:
+            syncObservableQueueState()
+            startTrack(at: 0, startPaused: false)
+        case .updatedQueue(let nextTrackChanged):
+            syncObservableQueueState()
+            if nextTrackChanged {
+                invalidatePreScheduledNextTrack()
+            }
             saveQueueState()
-            onQueueToast?("Playing Later", "text.line.last.and.arrowtriangle.forward")
+            onQueueToast?("Added to Queue", "text.line.last.and.arrowtriangle.forward")
         }
     }
 
     func moveQueueItem(from source: IndexSet, to destination: Int) {
-        guard !queue.isEmpty else { return }
-        let currentId = currentTrack?.id
-
-        var updated = queue
-        let movingItems = source.map { updated[$0] }
-        for idx in source.sorted(by: >) {
-            updated.remove(at: idx)
+        let outcome = queueController.moveQueueItem(from: source, to: destination)
+        syncObservableQueueState()
+        if case .updatedQueue(let nextTrackChanged) = outcome, nextTrackChanged {
+            invalidatePreScheduledNextTrack()
+        } else {
+            invalidatePreScheduledNextTrack()
         }
-        let adjustedDest = min(updated.count, max(0, destination - source.filter { $0 < destination }.count))
-        updated.insert(contentsOf: movingItems, at: adjustedDest)
-
-        queue = updated
-        if let currentId, let newIdx = queue.firstIndex(where: { $0.id == currentId }) {
-            currentIndex = newIdx
-        }
-        invalidatePreScheduledNextTrack()
         saveQueueState()
     }
 
     func removeFromQueue(at offsets: IndexSet) {
-        guard !queue.isEmpty else { return }
-        let removingCurrent = offsets.contains(currentIndex)
-        for idx in offsets.sorted(by: >) where idx < queue.count {
-            queue.remove(at: idx)
-        }
-
-        if queue.isEmpty {
+        let outcome = queueController.removeFromQueue(at: offsets)
+        switch outcome {
+        case .noChange:
+            return
+        case .queueEmptied:
             pause()
-            currentTrack = nil
-            currentIndex = -1
-        } else if removingCurrent {
-            let nextIdx = min(currentIndex, queue.count - 1)
-            startTrack(at: nextIdx, startPaused: !isPlaying)
-        } else if let currentId = currentTrack?.id,
-                  let newIdx = queue.firstIndex(where: { $0.id == currentId }) {
-            currentIndex = newIdx
+            activePlayerNode.stop()
+            secondaryPlayerNode.stop()
+            activeDecoder = nil
+            currentTime = 0
+            duration = 0
+            syncObservableQueueState()
+            invalidatePreScheduledNextTrack()
+            updateNowPlayingInfo()
+            saveQueueState()
+        case .currentTrackRemoved(let newIndex, _):
+            syncObservableQueueState()
+            invalidatePreScheduledNextTrack()
+            startTrack(at: newIndex, startPaused: !isPlaying)
+        case .nonCurrentTrackRemoved:
+            syncObservableQueueState()
+            invalidatePreScheduledNextTrack()
+            saveQueueState()
         }
-        invalidatePreScheduledNextTrack()
-        saveQueueState()
     }
 
     func clearUpNext() {
-        guard let current = currentTrack else {
-            queue.removeAll()
-            currentIndex = -1
+        guard currentTrack != nil else {
+            queueController.clearAll()
+            syncObservableQueueState()
             saveQueueState()
             return
         }
-        queue = [current]
-        currentIndex = 0
+        _ = queueController.clearUpNext()
+        syncObservableQueueState()
         invalidatePreScheduledNextTrack()
         saveQueueState()
         onQueueToast?("Queue Cleared", "text.badge.minus")
+    }
+
+    /// Updates track metadata in-place across the active queue, unshuffled queue, current track, and history.
+    func refreshQueueTrackMetadata(_ updatedTrack: EffectiveTrack) {
+        queueController.replaceTrackMetadata(updatedTrack)
+        for hIdx in history.indices where history[hIdx].id == updatedTrack.id {
+            history[hIdx] = updatedTrack
+        }
+        syncObservableQueueState()
+        updateNowPlayingInfo()
+    }
+
+    /// Updates all queue entries and history from a refreshed dictionary of library tracks.
+    func refreshAllQueueMetadata(from availableTracks: [EffectiveTrack]) {
+        let map = Dictionary(uniqueKeysWithValues: availableTracks.map { ($0.id, $0) })
+        queueController.refreshMetadata(from: map)
+        for hIdx in history.indices {
+            if let fresh = map[history[hIdx].id] {
+                history[hIdx] = fresh
+            }
+        }
+        syncObservableQueueState()
+        updateNowPlayingInfo()
     }
 
     private func invalidatePreScheduledNextTrack() {
@@ -653,8 +711,8 @@ final class AudioPlayerEngine {
 
     func resume() {
         guard currentTrack != nil else {
-            if !queue.isEmpty {
-                startTrack(at: max(0, currentIndex), startPaused: false)
+            if !queueController.isEmpty {
+                startTrack(at: max(0, queueController.currentIndex), startPaused: false)
             }
             return
         }
@@ -697,28 +755,38 @@ final class AudioPlayerEngine {
     }
 
     func skipToNext() {
-        guard !queue.isEmpty else { return }
-        if currentIndex + 1 < queue.count {
-            startTrack(at: currentIndex + 1, startPaused: !isPlaying)
-        } else if repeatMode == .all {
-            startTrack(at: 0, startPaused: !isPlaying)
-        } else {
+        guard !queueController.isEmpty else { return }
+        let wasPlaying = isPlaying
+        let outcome = queueController.advanceToNext(isManualSkip: true)
+        syncObservableQueueState()
+
+        switch outcome {
+        case .playTrack(let nextIdx, _, _):
+            startTrack(at: nextIdx, startPaused: !wasPlaying)
+        case .replayCurrent(let idx, _):
+            if activeDecoder != nil {
+                seek(to: 0)
+            } else {
+                startTrack(at: idx, startPaused: !wasPlaying)
+            }
+        case .stopAtEndOfQueue:
             pause()
             seek(to: 0)
         }
     }
 
     func skipToPrevious() {
-        if currentTime > 3.5 {
-            seek(to: 0)
+        let wasPlaying = isPlaying
+        let outcome = queueController.retreatToPrevious(currentTime: currentTime, restartThreshold: 3.5)
+        syncObservableQueueState()
+
+        switch outcome {
+        case .none:
             return
-        }
-        if currentIndex - 1 >= 0 {
-            startTrack(at: currentIndex - 1, startPaused: !isPlaying)
-        } else if repeatMode == .all && !queue.isEmpty {
-            startTrack(at: queue.count - 1, startPaused: !isPlaying)
-        } else {
+        case .restartCurrentTrack:
             seek(to: 0)
+        case .playTrack(let prevIdx, _):
+            startTrack(at: prevIdx, startPaused: !wasPlaying)
         }
     }
 
@@ -775,50 +843,24 @@ final class AudioPlayerEngine {
     }
 
     func toggleShuffle() {
-        isShuffleEnabled.toggle()
+        queueController.toggleShuffle()
+        syncObservableQueueState()
         onQueueToast?(isShuffleEnabled ? "Shuffle On" : "Shuffle Off", "shuffle")
-        guard queue.count > 1, let current = currentTrack else { return }
-        if isShuffleEnabled {
-            if unshuffledQueue.isEmpty {
-                unshuffledQueue = queue
-            }
-            var remaining = queue.enumerated().compactMap { idx, item -> EffectiveTrack? in
-                idx == currentIndex ? nil : item
-            }
-            remaining.shuffle()
-            queue = [current] + remaining
-            currentIndex = 0
-        } else if !unshuffledQueue.isEmpty {
-            let currentIds = Set(queue.map { $0.id })
-            var restored = unshuffledQueue.filter { currentIds.contains($0.id) }
-            let restoredIds = Set(restored.map { $0.id })
-            let extras = queue.filter { !restoredIds.contains($0.id) }
-            restored.append(contentsOf: extras)
-            queue = restored
-            currentIndex = queue.firstIndex(where: { $0.id == current.id }) ?? 0
-        } else {
-            var remaining = queue.enumerated().compactMap { idx, item -> EffectiveTrack? in
-                idx == currentIndex ? nil : item
-            }
-            remaining.sort { a, b in
-                let dA = a.discNumber ?? 1
-                let dB = b.discNumber ?? 1
-                if dA != dB { return dA < dB }
-                return (a.trackNumber ?? Int.max) < (b.trackNumber ?? Int.max)
-            }
-            queue = [current] + remaining
-            currentIndex = 0
-        }
         invalidatePreScheduledNextTrack()
         saveQueueState()
     }
 
     func cycleRepeatMode() {
+        let nextMode: RepeatMode
         switch repeatMode {
-        case .off: repeatMode = .all
-        case .all: repeatMode = .one
-        case .one: repeatMode = .off
+        case .off: nextMode = .all
+        case .all: nextMode = .one
+        case .one: nextMode = .off
         }
+        queueController.repeatMode = nextMode
+        syncObservableQueueState()
+        invalidatePreScheduledNextTrack()
+        saveQueueState()
         onQueueToast?(repeatMode.label == "Off" ? "Repeat Off" : repeatMode.label, repeatMode.systemImage)
     }
 
@@ -848,25 +890,39 @@ final class AudioPlayerEngine {
         currentGraphFormat = format
     }
 
-    private func startTrack(at index: Int, startPaused: Bool) {
-        guard index >= 0 && index < queue.count else { return }
+    private func startTrack(at index: Int, startPaused: Bool, skipAttemptsRemaining: Int? = nil) {
+        guard index >= 0 && index < queueController.count else { return }
+        let previousActiveTrack = currentTrack
+        let previousEntryId = queueController.currentEntry?.entryId
+        let previousElapsedTime = currentTime
+
+        _ = queueController.playEntry(at: index)
+        syncObservableQueueState()
         let track = queue[index]
+        let activeEntryId = queueController.currentEntry?.entryId
+        let attemptsLeft = skipAttemptsRemaining ?? max(0, queueController.count - 1)
 
         guard track.isSupported else {
             playbackErrorBanner = "\(track.title): \(track.unsupportedReason ?? "Unsupported format")"
+            if !startPaused && attemptsLeft > 0 {
+                advancePastUnavailableTrack(failedTitle: track.title, startPaused: startPaused, attemptsLeft: attemptsLeft - 1)
+            }
             return
         }
 
         guard let fileURL = onResolveTrackURL?(track.raw) ?? fallbackURL(for: track.raw) else {
             playbackErrorBanner = "Audio file unavailable (check external drive or folder permission)"
+            if !startPaused && attemptsLeft > 0 {
+                advancePastUnavailableTrack(failedTitle: track.title, startPaused: startPaused, attemptsLeft: attemptsLeft - 1)
+            }
             return
         }
 
-        if let prev = currentTrack, currentTime > 10 {
+        if let prev = previousActiveTrack, previousEntryId != activeEntryId, previousElapsedTime > 10 {
             history.insert(prev, at: 0)
             if history.count > 100 { history.removeLast() }
             if let tid = prev.raw.id {
-                onTrackFinishedListening?(tid, currentTime, signalPath.verification.isBitPerfect)
+                onTrackFinishedListening?(tid, previousElapsedTime, signalPath.verification.isBitPerfect)
             }
         }
 
@@ -962,6 +1018,18 @@ final class AudioPlayerEngine {
             AppLogger.audio.error("Failed to open/play \(fileURL.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
             playbackErrorBanner = "Cannot play \"\(track.title)\": \(error.localizedDescription)"
             isPlaying = false
+            if !startPaused && attemptsLeft > 0 {
+                advancePastUnavailableTrack(failedTitle: track.title, startPaused: startPaused, attemptsLeft: attemptsLeft - 1)
+            }
+        }
+    }
+
+    private func advancePastUnavailableTrack(failedTitle: String, startPaused: Bool, attemptsLeft: Int) {
+        let outcome = queueController.advanceToNext(isManualSkip: true)
+        syncObservableQueueState()
+        if case .playTrack(let nextIdx, _, _) = outcome {
+            onQueueToast?("Skipped unavailable: \(failedTitle)", "exclamationmark.triangle")
+            startTrack(at: nextIdx, startPaused: startPaused, skipAttemptsRemaining: attemptsLeft)
         }
     }
 
@@ -1077,7 +1145,7 @@ final class AudioPlayerEngine {
         guard isDualDeckCrossfading,
               let promotedDecoder = crossfadeNextDecoder,
               let nextIdx = crossfadeNextIndex,
-              nextIdx < queue.count else {
+              nextIdx < queueController.count else {
             return
         }
 
@@ -1095,6 +1163,8 @@ final class AudioPlayerEngine {
         isPrimaryDeckActive.toggle()
         activePlayerNode.volume = 1.0
 
+        _ = queueController.playEntry(at: nextIdx)
+        syncObservableQueueState()
         let nextTrack = queue[nextIdx]
         activeDecoder = promotedDecoder
         scheduledChunkCount = crossfadeScheduledChunkCount
@@ -1108,8 +1178,6 @@ final class AudioPlayerEngine {
         isNextTrackPreScheduled = false
         nextGaplessDecoder = nil
 
-        currentTrack = nextTrack
-        currentIndex = nextIdx
         duration = promotedDecoder.durationSeconds
 
         if let nodeTime = activePlayerNode.lastRenderTime,
@@ -1192,33 +1260,18 @@ final class AudioPlayerEngine {
             return
         }
 
-        if repeatMode == .one {
-            seek(to: 0)
-            if !isPlaying { resume() }
-            return
-        }
-
-        guard let nextIdx = nextTrackIndex() else {
-            isPlaying = false
-            currentTime = duration
-            currentAudioLevel = 0
-            currentPeakLevel = 0
-            currentLeftLevel = 0
-            currentRightLevel = 0
-            updateNowPlayingInfo()
-            return
-        }
-
         if isNextTrackPreScheduled,
-           let promotedDecoder = nextGaplessDecoder {
+           let promotedDecoder = nextGaplessDecoder,
+           let nextIdx = nextTrackIndex(),
+           nextIdx < queueController.count {
             let previousTotalFrames = activeDecoder?.totalFrames ?? 0
+            _ = queueController.playEntry(at: nextIdx)
+            syncObservableQueueState()
             let nextTrack = queue[nextIdx]
             activeDecoder = promotedDecoder
             nextGaplessDecoder = nil
             isNextTrackPreScheduled = false
             crossfadeTriggerLock = false
-            currentTrack = nextTrack
-            currentIndex = nextIdx
             // activePlayerNode.sampleTime continues monotonically across gapless buffers; subtracting the
             // finished track's totalFrames aligns (baseSeekFrame + playerTime.sampleTime) == 0 at frame 0 of the next track.
             baseSeekFrame -= previousTotalFrames
@@ -1233,20 +1286,31 @@ final class AudioPlayerEngine {
                 self.currentArtworkImage = await ArtworkCache.shared.image(forKey: nextTrack.artworkKey, fullResolution: true)
                 self.updateNowPlayingInfo()
             }
-        } else {
+            return
+        }
+
+        let outcome = queueController.advanceToNext(isManualSkip: false)
+        syncObservableQueueState()
+
+        switch outcome {
+        case .replayCurrent:
+            seek(to: 0)
+            if !isPlaying { resume() }
+        case .playTrack(let nextIdx, _, _):
             startTrack(at: nextIdx, startPaused: false)
+        case .stopAtEndOfQueue:
+            isPlaying = false
+            currentTime = duration
+            currentAudioLevel = 0
+            currentPeakLevel = 0
+            currentLeftLevel = 0
+            currentRightLevel = 0
+            updateNowPlayingInfo()
         }
     }
 
     private func nextTrackIndex() -> Int? {
-        guard !queue.isEmpty else { return nil }
-        if currentIndex + 1 < queue.count {
-            return currentIndex + 1
-        }
-        if repeatMode == .all {
-            return 0
-        }
-        return nil
+        queueController.peekNextScheduledIndex()
     }
 
     private func resolveReplayGainDb(for track: EffectiveTrack?) -> Double? {

@@ -59,12 +59,13 @@ struct NowPlayingView: View {
         engine.currentTrack
     }
 
-    private var upNextEntries: [(queueIndex: Int, track: EffectiveTrack)] {
-        guard !engine.queue.isEmpty else { return [] }
+    private var upNextEntries: [(queueIndex: Int, entry: QueueEntry)] {
+        let entries = engine.queueEntries
+        guard !entries.isEmpty else { return [] }
         let start = max(0, engine.currentIndex + 1)
-        guard start < engine.queue.count else { return [] }
-        return (start ..< engine.queue.count).map { idx in
-            (queueIndex: idx, track: engine.queue[idx])
+        guard start < entries.count else { return [] }
+        return (start ..< entries.count).map { idx in
+            (queueIndex: idx, entry: entries[idx])
         }
     }
 
@@ -667,45 +668,92 @@ struct NowPlayingView: View {
             }
             .padding(.top, 2)
 
-            // Transparent Scrollable Track List
-            ScrollView(.vertical, showsIndicators: false) {
-                LazyVStack(spacing: 2) {
-                    if showHistoryInQueue {
-                        if engine.history.isEmpty {
+            // Transparent Scrollable & Drag-Reorderable Track List
+            Group {
+                if showHistoryInQueue {
+                    if engine.history.isEmpty {
+                        ScrollView(.vertical, showsIndicators: false) {
                             inlineQueueEmptyState(
                                 icon: "clock",
                                 title: "No Recently Played Songs",
                                 subtitle: "Songs you listen to will appear here."
                             )
-                        } else {
-                            ForEach(Array(engine.history.enumerated()), id: \.offset) { _, item in
-                                inlineQueueTrackRow(
-                                    track: item,
-                                    queueIndex: nil,
-                                    isHistory: true
-                                )
-                            }
                         }
                     } else {
-                        if upNextEntries.isEmpty {
+                        ScrollView(.vertical, showsIndicators: false) {
+                            LazyVStack(spacing: 2) {
+                                ForEach(Array(engine.history.enumerated()), id: \.offset) { _, item in
+                                    inlineQueueTrackRow(
+                                        track: item,
+                                        queueIndex: nil,
+                                        isHistory: true
+                                    )
+                                }
+                            }
+                            .padding(.top, 4)
+                            .padding(.bottom, 18)
+                        }
+                    }
+                } else {
+                    if upNextEntries.isEmpty {
+                        ScrollView(.vertical, showsIndicators: false) {
                             inlineQueueEmptyState(
                                 icon: "music.note.list",
                                 title: "End of Queue",
                                 subtitle: "Tap any song or album to queue more music."
                             )
-                        } else {
-                            ForEach(upNextEntries, id: \.queueIndex) { entry in
+                        }
+                    } else {
+                        List {
+                            ForEach(upNextEntries, id: \.entry.entryId) { item in
                                 inlineQueueTrackRow(
-                                    track: entry.track,
-                                    queueIndex: entry.queueIndex,
+                                    track: item.entry.track,
+                                    queueIndex: item.queueIndex,
                                     isHistory: false
                                 )
+                                .listRowInsets(EdgeInsets(top: 1, leading: 0, bottom: 1, trailing: 0))
+                                .listRowBackground(Color.clear)
+                                .listRowSeparator(.hidden)
+                                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                    Button(role: .destructive) {
+                                        Haptics.selection()
+                                        engine.removeFromQueue(at: IndexSet(integer: item.queueIndex))
+                                    } label: {
+                                        Label("Remove", systemImage: "trash")
+                                    }
+                                }
+                                .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                                    if item.queueIndex > engine.currentIndex + 1 {
+                                        Button {
+                                            Haptics.selection()
+                                            let topIndex = min(engine.queue.count, engine.currentIndex + 1)
+                                            engine.moveQueueItem(from: IndexSet(integer: item.queueIndex), to: topIndex)
+                                        } label: {
+                                            Label("Top", systemImage: "arrow.up.to.line")
+                                        }
+                                        .tint(AuricTheme.appleMusicRed)
+                                    }
+                                }
+                            }
+                            .onMove { sourceOffsets, destinationOffset in
+                                let base = max(0, engine.currentIndex + 1)
+                                let queueSource = IndexSet(sourceOffsets.map { base + $0 })
+                                let queueDestination = base + destinationOffset
+                                Haptics.selection()
+                                engine.moveQueueItem(from: queueSource, to: queueDestination)
+                            }
+                            .onDelete { offsets in
+                                let base = max(0, engine.currentIndex + 1)
+                                let queueOffsets = IndexSet(offsets.map { base + $0 })
+                                Haptics.selection()
+                                engine.removeFromQueue(at: queueOffsets)
                             }
                         }
+                        .listStyle(.plain)
+                        .scrollContentBackground(.hidden)
+                        .scrollIndicators(.hidden)
                     }
                 }
-                .padding(.top, 4)
-                .padding(.bottom, 18)
             }
             .mask(
                 LinearGradient(
@@ -762,7 +810,11 @@ struct NowPlayingView: View {
         HStack(spacing: 12) {
             Button {
                 Haptics.lightImpact()
-                engine.play(track: track, inQueue: engine.queue)
+                if let idx = queueIndex, !isHistory {
+                    engine.playQueueItem(at: idx)
+                } else {
+                    engine.play(track: track)
+                }
             } label: {
                 HStack(spacing: 12) {
                     ArtworkImageView(artworkKey: track.artworkKey, cornerRadius: 7)
@@ -845,9 +897,20 @@ struct NowPlayingView: View {
                         .contentShape(Rectangle())
                 }
             } else {
-                Button {
-                    Haptics.selection()
-                    engine.playNext(track)
+                Menu {
+                    Button {
+                        Haptics.selection()
+                        engine.playNext(track)
+                    } label: {
+                        Label("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward")
+                    }
+
+                    Button {
+                        Haptics.selection()
+                        engine.addToQueue(track)
+                    } label: {
+                        Label("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward")
+                    }
                 } label: {
                     Image(systemName: "text.line.first.and.arrowtriangle.forward")
                         .font(.system(size: 14, weight: .medium))
@@ -855,7 +918,6 @@ struct NowPlayingView: View {
                         .frame(width: 42, height: 42)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
             }
         }
         .padding(.vertical, 5)

@@ -7,6 +7,10 @@ on:
       - master
     tags:
       - 'v*.*.*'
+  pull_request:
+    branches:
+      - main
+      - master
   workflow_dispatch:
 
 permissions:
@@ -51,6 +55,11 @@ jobs:
           fi
           python3 ios/scripts/verify_ios_project.py
           ls -lh "ios/Auric/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
+
+      - name: Run Playback Queue & Fisher-Yates Shuffle Unit Tests
+        run: |
+          chmod +x ios/scripts/run_playback_tests.sh
+          ./ios/scripts/run_playback_tests.sh
 
       - name: Install XcodeGen & xcbeautify
         run: |
@@ -175,7 +184,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Publish & Round-Trip Verify 'latest' GitHub Release
-        if: success()
+        if: success() && github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
