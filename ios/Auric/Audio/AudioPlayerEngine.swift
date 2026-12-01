@@ -1673,13 +1673,13 @@ final class AudioPlayerEngine {
                 candidateAsset = sidecar
             } else if sourceModeRaw == AnimatedArtworkSourceMode.all.rawValue {
                 // 2. Check Apple Music animated HLS stream (square 1:1 variant for Lock Screen)
-                if let remoteURL = await AnimatedArtworkService.shared.resolveAnimatedArtwork(
+                if let remoteStream = await AnimatedArtworkService.shared.resolveAnimatedStream(
                     artist: artist,
                     album: album,
                     trackTitle: title,
                     preferTall: false
                 ) {
-                    candidateAsset = .remoteHLS(remoteURL)
+                    candidateAsset = .remoteHLS(remoteStream.url, isTall: remoteStream.isTall)
                 }
             }
 
@@ -1732,7 +1732,7 @@ final class AudioPlayerEngine {
             }
             return frames
 
-        case .video(let url), .remoteHLS(let url):
+        case .video(let url), .remoteHLS(let url, _):
             let avAsset = AVURLAsset(url: url)
             let generator = AVAssetImageGenerator(asset: avAsset)
             generator.appliesPreferredTrackTransform = true
@@ -1740,7 +1740,8 @@ final class AudioPlayerEngine {
             generator.requestedTimeToleranceBefore = CMTime(seconds: 0.5, preferredTimescale: 600)
             generator.requestedTimeToleranceAfter = CMTime(seconds: 0.5, preferredTimescale: 600)
 
-            let durationSeconds: Double = (try? await avAsset.load(.duration).seconds) ?? 6.0
+            let loadedDuration: CMTime? = try? await avAsset.load(.duration)
+            let durationSeconds: Double = loadedDuration?.seconds ?? 6.0
             let validSpan = (durationSeconds.isFinite && durationSeconds > 1.2) ? min(durationSeconds, 10.0) : 6.0
             let sampleCount = 6
             var extracted: [UIImage] = []

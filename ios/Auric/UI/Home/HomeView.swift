@@ -673,11 +673,12 @@ struct HomeView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 16) {
                     ForEach(appState.artists.prefix(12)) { artist in
+                        let artistArtKey = appState.artistProfile(for: artist.name)?.portraitArtworkKey ?? artist.representativeArtworkKey
                         NavigationLink {
                             ArtistDetailView(artist: artist, appState: appState)
                         } label: {
                             VStack(spacing: 8) {
-                                ArtworkImageView(artworkKey: artist.representativeArtworkKey, cornerRadius: 58)
+                                ArtworkImageView(artworkKey: artistArtKey, cornerRadius: 58)
                                     .frame(width: 116, height: 116)
                                     .shadow(color: .black.opacity(0.16), radius: 10, x: 0, y: 5)
 

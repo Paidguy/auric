@@ -314,9 +314,14 @@ struct SearchView: View {
                                         }
 
                                         if let key = genre.representativeArtworkKey, !key.isEmpty {
-                                            ArtworkImageView(artworkKey: key, cornerRadius: 0)
-                                                .opacity(0.28)
-                                                .blendMode(.overlay)
+                                            ArtworkImageView(
+                                                artworkKey: key,
+                                                cornerRadius: 0,
+                                                showPlaceholderIcon: false,
+                                                showBorder: false
+                                            )
+                                            .opacity(0.28)
+                                            .blendMode(.overlay)
                                         }
 
                                         LinearGradient(
@@ -390,7 +395,8 @@ struct SearchView: View {
                                 ArtistDetailView(artist: artist, appState: appState)
                             } label: {
                                 HStack(spacing: 12) {
-                                    ArtworkImageView(artworkKey: artist.representativeArtworkKey, cornerRadius: 22)
+                                    let artistArtKey = appState.artistProfile(for: artist.name)?.portraitArtworkKey ?? artist.representativeArtworkKey
+                                    ArtworkImageView(artworkKey: artistArtKey, cornerRadius: 22)
                                         .frame(width: 44, height: 44)
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(artist.name)

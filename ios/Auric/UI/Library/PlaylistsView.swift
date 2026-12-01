@@ -783,7 +783,7 @@ struct PlaylistDetailView: View {
                             ZStack(alignment: .bottomTrailing) {
                                 PlaylistMosaicCoverView(
                                     artworkKeys: pl.artworkKeys,
-                                    cornerRadius: 14,
+                                    cornerRadius: appState.coverCornerRadiusPreset.radiusPoints,
                                     isSmartPlaylist: pl.playlist.isSmart
                                 )
                                 .frame(width: 244, height: 244)
@@ -968,19 +968,24 @@ struct PlaylistDetailView: View {
         .searchable(text: $filterText, prompt: "Find in Playlist")
         .background(alignment: .top) {
             if let key = currentPlaylist?.artworkKeys.first, !key.isEmpty {
-                ArtworkImageView(artworkKey: key, cornerRadius: 0)
-                    .frame(height: 410)
-                    .blur(radius: 78)
-                    .opacity(0.28)
-                    .mask(
-                        LinearGradient(
-                            colors: [.black, .black.opacity(0.55), .clear],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
+                ArtworkImageView(
+                    artworkKey: key,
+                    cornerRadius: 0,
+                    showPlaceholderIcon: false,
+                    showBorder: false
+                )
+                .frame(maxWidth: .infinity, minHeight: 410, maxHeight: 410)
+                .blur(radius: 78)
+                .opacity(0.28)
+                .mask(
+                    LinearGradient(
+                        colors: [.black, .black.opacity(0.55), .clear],
+                        startPoint: .top,
+                        endPoint: .bottom
                     )
-                    .ignoresSafeArea(edges: .top)
-                    .allowsHitTesting(false)
+                )
+                .ignoresSafeArea(edges: .top)
+                .allowsHitTesting(false)
             }
         }
         .navigationBarTitleDisplayMode(.inline)

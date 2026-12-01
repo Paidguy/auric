@@ -18,6 +18,8 @@ struct LyricsView: View {
     @AppStorage("auric.lyricsTextAlignment") private var lyricsTextAlignmentRaw: String = LyricsTextAlignmentOption.leading.rawValue
     @AppStorage("auric.showLyricsTranslations") private var showLyricsTranslations: Bool = true
     @AppStorage("auric.showInstrumentalInterludeDots") private var showInstrumentalInterludeDots: Bool = true
+    @AppStorage("auric.lyricsAutoScrollAnchor") private var lyricsAutoScrollAnchorRaw: String = LyricsAutoScrollAnchorOption.upperThird.rawValue
+    @AppStorage("auric.lyricsInactiveLineStyle") private var lyricsInactiveLineStyleRaw: String = LyricsInactiveLineStyle.progressiveBlur.rawValue
 
     @State private var userIsScrollingManually = false
     @State private var showSyncControls = false
@@ -33,6 +35,14 @@ struct LyricsView: View {
 
     private var activeAlignmentOption: LyricsTextAlignmentOption {
         LyricsTextAlignmentOption(rawValue: lyricsTextAlignmentRaw) ?? .leading
+    }
+
+    private var activeAnchorOption: LyricsAutoScrollAnchorOption {
+        LyricsAutoScrollAnchorOption(rawValue: lyricsAutoScrollAnchorRaw) ?? .upperThird
+    }
+
+    private var activeInactiveLineStyle: LyricsInactiveLineStyle {
+        LyricsInactiveLineStyle(rawValue: lyricsInactiveLineStyleRaw) ?? .progressiveBlur
     }
 
     private func setDisplayType(_ mode: LyricsDisplayType) {
@@ -175,6 +185,7 @@ struct LyricsView: View {
         let isCentered = (activeAlignmentOption == .center)
         let showTrans = showLyricsTranslations
         let showDots = showInstrumentalInterludeDots
+        let inactiveStyle = activeInactiveLineStyle
 
         return ScrollView(.vertical, showsIndicators: false) {
             LazyVStack(alignment: isCentered ? .center : .leading, spacing: fontPreset.lineSpacing) {
@@ -207,6 +218,7 @@ struct LyricsView: View {
                         secondaryFontSize: fontPreset.secondaryFontSize,
                         centerAligned: isCentered,
                         showTranslations: showTrans,
+                        inactiveLineStyle: inactiveStyle,
                         onTapLine: {
                             Haptics.selection()
                             let targetSeek = max(0, line.startTime - syncOffset)
@@ -304,7 +316,8 @@ struct LyricsView: View {
     ) {
         guard index >= 0 && index < lines.count else { return }
         let targetId = lines[index].id
-        let anchor = UnitPoint(x: 0.5, y: 0.27)
+        let anchorY: CGFloat = (activeAnchorOption == .centered) ? 0.46 : 0.27
+        let anchor = UnitPoint(x: 0.5, y: anchorY)
         if !animated || reduceMotion {
             proxy.scrollTo(targetId, anchor: anchor)
         } else {
@@ -389,6 +402,40 @@ struct LyricsView: View {
                             showInstrumentalInterludeDots ? "Hide Instrumental Dots" : "Show Instrumental Dots",
                             systemImage: "ellipsis"
                         )
+                    }
+                }
+            }
+
+            if document.isTimeSynced {
+                Section("Inactive Lines & Scroll Focus") {
+                    ForEach(LyricsInactiveLineStyle.allCases) { style in
+                        Button {
+                            Haptics.selection()
+                            withAnimation(.snappy(duration: 0.22)) {
+                                lyricsInactiveLineStyleRaw = style.rawValue
+                            }
+                        } label: {
+                            HStack {
+                                Text(style.displayName)
+                                if activeInactiveLineStyle == style {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+
+                    ForEach(LyricsAutoScrollAnchorOption.allCases) { anchorOpt in
+                        Button {
+                            Haptics.selection()
+                            lyricsAutoScrollAnchorRaw = anchorOpt.rawValue
+                        } label: {
+                            HStack {
+                                Text("Focus: \(anchorOpt.shortLabel)")
+                                if activeAnchorOption == anchorOpt {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -601,6 +648,7 @@ private struct SyncedLyricLineRow: View, Equatable {
     let secondaryFontSize: CGFloat
     let centerAligned: Bool
     let showTranslations: Bool
+    let inactiveLineStyle: LyricsInactiveLineStyle
     let onTapLine: () -> Void
 
     static func == (lhs: SyncedLyricLineRow, rhs: SyncedLyricLineRow) -> Bool {
@@ -613,7 +661,8 @@ private struct SyncedLyricLineRow: View, Equatable {
               lhs.reduceMotion == rhs.reduceMotion,
               lhs.primaryFontSize == rhs.primaryFontSize,
               lhs.centerAligned == rhs.centerAligned,
-              lhs.showTranslations == rhs.showTranslations else {
+              lhs.showTranslations == rhs.showTranslations,
+              lhs.inactiveLineStyle == rhs.inactiveLineStyle else {
             return false
         }
         // Only update the single active word-synced row when playback time progresses
@@ -624,10 +673,28 @@ private struct SyncedLyricLineRow: View, Equatable {
     }
 
     private var inactiveOpacity: Double {
-        if isPast {
-            return distanceBand == 1 ? 0.35 : 0.22
-        } else {
-            return distanceBand == 1 ? 0.52 : 0.36
+        switch inactiveLineStyle {
+        case .highContrast:
+            if isPast {
+                return distanceBand == 1 ? 0.56 : 0.42
+            } else {
+                return distanceBand == 1 ? 0.74 : 0.58
+            }
+        case .progressiveBlur, .dimmedOnly:
+            if isPast {
+                return distanceBand == 1 ? 0.35 : 0.22
+            } else {
+                return distanceBand == 1 ? 0.52 : 0.36
+            }
+        }
+    }
+
+    private var inactiveBlurRadius: CGFloat {
+        guard !isActive, inactiveLineStyle == .progressiveBlur, !reduceMotion else { return 0 }
+        switch distanceBand {
+        case 1: return 0.7
+        case 2: return 1.5
+        default: return 2.2
         }
     }
 
@@ -668,6 +735,7 @@ private struct SyncedLyricLineRow: View, Equatable {
                         .foregroundStyle(isActive ? Color.white.opacity(0.66) : Color.white.opacity(0.24))
                 }
             }
+            .blur(radius: inactiveBlurRadius)
             .scaleEffect(isActive ? 1.0 : 0.96, anchor: scaleAnchor)
             .multilineTextAlignment(textAlignment)
             .frame(maxWidth: .infinity, alignment: frameAlignment)

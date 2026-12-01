@@ -1654,7 +1654,7 @@ struct AlbumDetailView: View {
                         albumFolderPath: album.folderPath,
                         artistName: album.albumArtist,
                         trackTitle: tracks.first?.title,
-                        cornerRadius: 14,
+                        cornerRadius: appState.coverCornerRadiusPreset.radiusPoints,
                         showShadow: true,
                         isPlaying: true,
                         scalesWhenPaused: false
@@ -1764,9 +1764,14 @@ struct AlbumDetailView: View {
                     endPoint: .bottom
                 )
                 if let key = album.artworkKey, !key.isEmpty {
-                    ArtworkImageView(artworkKey: key, cornerRadius: 0)
-                        .blur(radius: 78)
-                        .opacity(0.28)
+                    ArtworkImageView(
+                        artworkKey: key,
+                        cornerRadius: 0,
+                        showPlaceholderIcon: false,
+                        showBorder: false
+                    )
+                    .blur(radius: 78)
+                    .opacity(0.28)
                 }
             }
             .frame(height: 440)

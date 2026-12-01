@@ -1,5 +1,6 @@
 import AVKit
 import SwiftUI
+import UIKit
 
 enum NowPlayingDisplayMode: Equatable {
     case artwork
@@ -34,8 +35,19 @@ struct NowPlayingView: View {
     @State private var dismissDragOffset: CGFloat = 0
     @State private var artworkSwipeOffset: CGFloat = 0
     @State private var lockedGestureAxis: Axis? = nil
+    @State private var safeAreaTopInset: CGFloat = NowPlayingView.windowSafeAreaInsets.top
+    @State private var safeAreaBottomInset: CGFloat = NowPlayingView.windowSafeAreaInsets.bottom
 
     private let heroArtworkID = "auricNowPlayingHeroArtwork"
+
+    @MainActor
+    private static var windowSafeAreaInsets: UIEdgeInsets {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        if let keyWindow = scenes.flatMap(\.windows).first(where: \.isKeyWindow) {
+            return keyWindow.safeAreaInsets
+        }
+        return UIEdgeInsets(top: 54, left: 0, bottom: 34, right: 0)
+    }
 
     private var engine: AudioPlayerEngine { appState.audioEngine }
 
@@ -53,68 +65,103 @@ struct NowPlayingView: View {
     }
 
     var body: some View {
-        GeometryReader { outerGeo in
-            let screenWidth = max(320, outerGeo.size.width)
-            let safeHeight = max(480, outerGeo.size.height)
-            let safeTop = outerGeo.safeAreaInsets.top
-            let safeBottom = outerGeo.safeAreaInsets.bottom
-
-            ZStack {
-                Color.black.opacity(max(0, 0.58 - Double(dismissDragOffset) / 700.0))
-                    .ignoresSafeArea()
-
-                ZStack(alignment: .top) {
-                    NowPlayingReactiveBackdrop(
-                        palette: palette,
-                        artworkKey: currentTrack?.artworkKey,
-                        engine: engine
-                    )
-                    .ignoresSafeArea()
-
-                    if let track = currentTrack {
-                        switch displayMode {
-                        case .artwork:
-                            immersiveArtworkPrimaryLayout(
-                                track: track,
-                                screenWidth: screenWidth,
-                                safeHeight: safeHeight,
-                                safeTop: safeTop,
-                                safeBottom: safeBottom
-                            )
-                        case .lyrics:
-                            VStack(spacing: 0) {
-                                grabberBar
-                                    .padding(.top, 4)
-                                inlineLyricsSection(track: track)
-                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                pinnedPlaybackFooter(track: track)
+        ZStack {
+            // Safe-area probe (never ignores safe area) keeps top/bottom insets exact on rotation & all iPhones
+            Color.clear
+                .background(
+                    GeometryReader { safeGeo in
+                        Color.clear
+                            .onAppear {
+                                if safeGeo.safeAreaInsets.top > 0 {
+                                    safeAreaTopInset = safeGeo.safeAreaInsets.top
+                                }
+                                safeAreaBottomInset = safeGeo.safeAreaInsets.bottom
                             }
-                            .padding(.horizontal, 24)
-                            .padding(.bottom, max(8, safeBottom > 0 ? 6 : 14))
-                            .frame(width: screenWidth, height: safeHeight, alignment: .top)
-                        case .queue:
-                            VStack(spacing: 0) {
-                                grabberBar
-                                    .padding(.top, 4)
-                                inlineQueueSection(track: track)
-                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                pinnedPlaybackFooter(track: track)
+                            .onChange(of: safeGeo.safeAreaInsets.top) { _, newTop in
+                                if newTop > 0 { safeAreaTopInset = newTop }
                             }
-                            .padding(.horizontal, 24)
-                            .padding(.bottom, max(8, safeBottom > 0 ? 6 : 14))
-                            .frame(width: screenWidth, height: safeHeight, alignment: .top)
-                        }
-                    } else {
-                        emptyNowPlayingView
-                            .frame(width: screenWidth, height: safeHeight)
+                            .onChange(of: safeGeo.safeAreaInsets.bottom) { _, newBottom in
+                                safeAreaBottomInset = newBottom
+                            }
                     }
+                )
+                .allowsHitTesting(false)
+
+            // Unified full-display canvas spanning physical (0, 0) to (screenWidth, fullHeight)
+            GeometryReader { fullGeo in
+                let screenWidth = max(320, fullGeo.size.width)
+                let fullHeight = max(560, fullGeo.size.height)
+                let safeTop = safeAreaTopInset
+                let safeBottom = safeAreaBottomInset
+
+                ZStack {
+                    Color.black.opacity(max(0, 0.58 - Double(dismissDragOffset) / 700.0))
+
+                    ZStack(alignment: .top) {
+                        NowPlayingReactiveBackdrop(
+                            palette: palette,
+                            artworkKey: currentTrack?.artworkKey,
+                            engine: engine
+                        )
+                        .frame(width: screenWidth, height: fullHeight)
+
+                        if let track = currentTrack {
+                            switch displayMode {
+                            case .artwork:
+                                immersiveArtworkPrimaryLayout(
+                                    track: track,
+                                    screenWidth: screenWidth,
+                                    fullHeight: fullHeight,
+                                    safeTop: safeTop,
+                                    safeBottom: safeBottom
+                                )
+                            case .lyrics:
+                                VStack(spacing: 0) {
+                                    grabberBar
+                                        .padding(.top, safeTop + 2)
+                                    inlineLyricsSection(track: track)
+                                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                    pinnedPlaybackFooter(track: track)
+                                }
+                                .padding(.horizontal, 24)
+                                .padding(.bottom, max(14, safeBottom + 6))
+                                .frame(width: screenWidth, height: fullHeight, alignment: .top)
+                            case .queue:
+                                VStack(spacing: 0) {
+                                    grabberBar
+                                        .padding(.top, safeTop + 2)
+                                    inlineQueueSection(track: track)
+                                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                    pinnedPlaybackFooter(track: track)
+                                }
+                                .padding(.horizontal, 24)
+                                .padding(.bottom, max(14, safeBottom + 6))
+                                .frame(width: screenWidth, height: fullHeight, alignment: .top)
+                            }
+                        } else {
+                            emptyNowPlayingView
+                                .frame(width: screenWidth, height: fullHeight)
+                        }
+                    }
+                    .frame(width: screenWidth, height: fullHeight, alignment: .top)
+                    .clipped()
+                    .offset(y: max(0, dismissDragOffset))
+                    .scaleEffect(dismissDragOffset > 0 ? max(0.92, 1.0 - dismissDragOffset / 2200) : 1.0)
                 }
-                .frame(width: screenWidth, height: safeHeight, alignment: .top)
-                .offset(y: max(0, dismissDragOffset))
-                .scaleEffect(dismissDragOffset > 0 ? max(0.92, 1.0 - dismissDragOffset / 2200) : 1.0)
+                .frame(width: screenWidth, height: fullHeight, alignment: .top)
             }
+            .ignoresSafeArea()
         }
         .preferredColorScheme(.dark)
+        .onAppear {
+            UIApplication.shared.isIdleTimerDisabled = appState.keepScreenAwakeInNowPlaying
+        }
+        .onDisappear {
+            UIApplication.shared.isIdleTimerDisabled = false
+        }
+        .onChange(of: appState.keepScreenAwakeInNowPlaying) { _, keepAwake in
+            UIApplication.shared.isIdleTimerDisabled = keepAwake
+        }
         .task(id: currentTrack?.id) {
             await loadPaletteAndLyrics()
         }
@@ -347,64 +394,53 @@ struct NowPlayingView: View {
         }
     }
 
-    // MARK: - Mode 1: Primary Artwork Layout (Supports Immersive Full-Bleed, Floating Studio Card & Minimal Framed Styles)
+    // MARK: - Mode 1: Unified Primary Artwork Layout (Single Deterministic Coordinate System)
 
     private func immersiveArtworkPrimaryLayout(
         track: EffectiveTrack,
         screenWidth: CGFloat,
-        safeHeight: CGFloat,
+        fullHeight: CGFloat,
         safeTop: CGFloat,
         safeBottom: CGFloat
     ) -> some View {
         let resolvedURL = appState.bookmarkManager.resolveTrackURL(for: track.raw)
         let folderPath = appState.albums.first(where: { $0.id == track.raw.albumId })?.folderPath
         let cornerRadius = appState.coverCornerRadiusPreset.radiusPoints
-        // Reserve ~316pt at the bottom for track title/artist + scrubber + transport + volume + footer bar
-        let controlsReservedHeight: CGFloat = 316
-        let stageHeight = max(210, safeHeight - controlsReservedHeight - 36)
-        let bleedTop = max(safeTop, 44)
-        let heroTotalHeight = stageHeight + bleedTop + 42
+        let hasCustomArt = (track.overrideRecord?.customArtworkKey?.isEmpty == false)
+        let useCircleButtons = (appState.nowPlayingActionButtonStyle == .translucentCircles)
 
-        return ZStack(alignment: .top) {
-            // 1. Background Full-Bleed Hero Stage (only when cover style is .immersiveHero)
-            if appState.nowPlayingCoverStyle == .immersiveHero {
-                AppleMusicImmersiveHeroArtworkView(
-                    artworkKey: track.artworkKey,
-                    audioFileURL: resolvedURL,
-                    albumTitle: track.album,
-                    albumFolderPath: folderPath,
-                    artistName: track.albumArtist.isEmpty ? track.artist : track.albumArtist,
-                    trackTitle: track.title,
-                    palette: palette,
-                    isPlaying: engine.isPlaying,
-                    containerWidth: screenWidth,
-                    heroHeight: heroTotalHeight
-                )
-                .frame(width: screenWidth, height: heroTotalHeight, alignment: .top)
-                .offset(x: artworkSwipeOffset, y: -bleedTop)
-                .ignoresSafeArea(edges: .top)
-                .allowsHitTesting(false)
-            }
+        return VStack(spacing: 0) {
+            // 1. Unified Upper Artwork Stage (occupies exact space from physical y = 0 down to Track Title)
+            GeometryReader { stageGeo in
+                let stageW = max(240, stageGeo.size.width)
+                let stageH = max(220, stageGeo.size.height)
+                let topSafeClearance = safeTop + 38
+                let safeStageHeight = max(168, stageH - topSafeClearance - 14)
 
-            // 2. Deterministic Foreground Column (Grabber + Centered Artwork Stage + Track Info + Controls)
-            VStack(spacing: 0) {
-                grabberBar
-                    .padding(.top, 4)
+                ZStack(alignment: .top) {
+                    switch appState.nowPlayingCoverStyle {
+                    case .immersiveHero:
+                        AppleMusicImmersiveHeroArtworkView(
+                            artworkKey: track.artworkKey,
+                            audioFileURL: resolvedURL,
+                            albumTitle: track.album,
+                            albumFolderPath: folderPath,
+                            artistName: track.albumArtist.isEmpty ? track.artist : track.albumArtist,
+                            trackTitle: track.title,
+                            hasCustomUserArtwork: hasCustomArt,
+                            palette: palette,
+                            isPlaying: engine.isPlaying,
+                            containerWidth: stageW,
+                            heroHeight: stageH
+                        )
+                        .frame(width: stageW, height: stageH, alignment: .top)
+                        .offset(x: artworkSwipeOffset)
+                        .overlay { favoriteStarBurstOverlay }
 
-                // Dedicated Artwork Stage with Exact Centered Proportions
-                GeometryReader { stageGeo in
-                    let stageW = max(200, stageGeo.size.width)
-                    let stageH = max(180, stageGeo.size.height)
-
-                    ZStack {
-                        switch appState.nowPlayingCoverStyle {
-                        case .immersiveHero:
-                            Color.clear
-                                .frame(width: stageW, height: stageH)
-                                .overlay { favoriteStarBurstOverlay }
-
-                        case .floatingCard:
-                            let cardSide = max(188, min(stageW - 48, stageH - 16))
+                    case .floatingCard:
+                        let cardSide = max(180, min(stageW - 48, safeStageHeight))
+                        VStack(spacing: 0) {
+                            Spacer(minLength: topSafeClearance)
                             MotionArtworkView(
                                 artworkKey: track.artworkKey,
                                 audioFileURL: resolvedURL,
@@ -412,6 +448,7 @@ struct NowPlayingView: View {
                                 albumFolderPath: folderPath,
                                 artistName: track.albumArtist.isEmpty ? track.artist : track.albumArtist,
                                 trackTitle: track.title,
+                                hasCustomUserArtwork: hasCustomArt,
                                 cornerRadius: cornerRadius,
                                 showShadow: true,
                                 ambientShadowColor: palette.primary,
@@ -421,10 +458,15 @@ struct NowPlayingView: View {
                             .frame(width: cardSide, height: cardSide)
                             .overlay { favoriteStarBurstOverlay }
                             .offset(x: artworkSwipeOffset)
+                            Spacer(minLength: 14)
+                        }
+                        .frame(width: stageW, height: stageH)
 
-                        case .compactFramed:
-                            let framedSide = max(168, min(stageW - 84, stageH - 36))
-                            let outerRadius = cornerRadius + 8
+                    case .compactFramed:
+                        let framedSide = max(164, min(stageW - 88, safeStageHeight - 28))
+                        let outerRadius = cornerRadius + 8
+                        VStack(spacing: 0) {
+                            Spacer(minLength: topSafeClearance)
                             ZStack {
                                 RoundedRectangle(cornerRadius: outerRadius, style: .continuous)
                                     .fill(Color.white.opacity(0.09))
@@ -442,6 +484,7 @@ struct NowPlayingView: View {
                                     albumFolderPath: folderPath,
                                     artistName: track.albumArtist.isEmpty ? track.artist : track.albumArtist,
                                     trackTitle: track.title,
+                                    hasCustomUserArtwork: hasCustomArt,
                                     cornerRadius: cornerRadius,
                                     showShadow: false,
                                     isPlaying: engine.isPlaying,
@@ -453,62 +496,69 @@ struct NowPlayingView: View {
                             .scaleEffect(appState.scaleArtworkWhenPaused ? (engine.isPlaying ? 1.0 : 0.90) : 1.0)
                             .animation(reduceMotion ? nil : .spring(response: 0.44, dampingFraction: 0.76), value: engine.isPlaying)
                             .offset(x: artworkSwipeOffset)
+                            Spacer(minLength: 14)
                         }
+                        .frame(width: stageW, height: stageH)
                     }
-                    .frame(width: stageW, height: stageH, alignment: .center)
-                    .contentShape(Rectangle())
-                    .onTapGesture(count: 2) {
-                        if appState.doubleTapArtworkToFavorite {
-                            triggerDoubleTapFavorite(for: track)
-                        }
-                    }
-                    .gesture(axisLockedArtworkCanvasGesture)
+
+                    // Grabber always aligned cleanly below Dynamic Island / Status Bar across all cover styles
+                    grabberBar
+                        .padding(.top, safeTop + 2)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                // 3. Lower Track Info + Scrubber + Transport + Volume + Bottom Actions Canvas
-                VStack(spacing: 0) {
-                    HStack(alignment: .center, spacing: 14) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            AppleMusicMarqueeText(
-                                text: track.title,
-                                font: .system(size: 22, weight: .bold),
-                                foregroundStyle: .white
-                            )
-
-                            Button {
-                                if let matchedArtist = appState.artists.first(where: { $0.name == track.artist || $0.id == track.raw.artistId }) {
-                                    Haptics.selection()
-                                    navigateToArtist = matchedArtist
-                                } else if let matchedAlbum = appState.albums.first(where: { $0.id == track.raw.albumId || $0.title == track.album }) {
-                                    Haptics.selection()
-                                    navigateToAlbum = matchedAlbum
-                                }
-                            } label: {
-                                Text(track.artist)
-                                    .font(.system(size: 19, weight: .regular))
-                                    .foregroundStyle(.white.opacity(0.76))
-                                    .lineLimit(1)
-                                    .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                        }
-
-                        trackActionButtons(track: track, enclosedInCircles: false)
+                .frame(width: stageW, height: stageH, alignment: .top)
+                .clipped()
+                .contentShape(Rectangle())
+                .onTapGesture(count: 2) {
+                    if appState.doubleTapArtworkToFavorite {
+                        triggerDoubleTapFavorite(for: track)
                     }
-                    .padding(.bottom, 14)
-                    .contentShape(Rectangle())
-                    .simultaneousGesture(verticalDismissGesture)
-
-                    pinnedPlaybackFooter(track: track)
                 }
-                .padding(.horizontal, 24)
-                .padding(.bottom, max(8, safeBottom > 0 ? 6 : 14))
+                .gesture(axisLockedArtworkCanvasGesture)
             }
-            .frame(width: screenWidth, height: safeHeight, alignment: .top)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            // 2. Balanced Lower Control Deck (Track Title & Artist + Scrubber + Transport + Volume + Bottom Bar)
+            VStack(spacing: 0) {
+                HStack(alignment: .center, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        AppleMusicMarqueeText(
+                            text: track.title,
+                            font: .system(size: 22, weight: .bold),
+                            foregroundStyle: .white
+                        )
+
+                        Button {
+                            if let matchedArtist = appState.artists.first(where: { $0.name == track.artist || $0.id == track.raw.artistId }) {
+                                Haptics.selection()
+                                navigateToArtist = matchedArtist
+                            } else if let matchedAlbum = appState.albums.first(where: { $0.id == track.raw.albumId || $0.title == track.album }) {
+                                Haptics.selection()
+                                navigateToAlbum = matchedAlbum
+                            }
+                        } label: {
+                            Text(track.artist)
+                                .font(.system(size: 19, weight: .regular))
+                                .foregroundStyle(.white.opacity(0.76))
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    trackActionButtons(track: track, enclosedInCircles: useCircleButtons)
+                }
+                .padding(.top, 8)
+                .padding(.bottom, 12)
+                .contentShape(Rectangle())
+                .simultaneousGesture(verticalDismissGesture)
+
+                pinnedPlaybackFooter(track: track)
+            }
+            .padding(.horizontal, 24)
+            .padding(.bottom, max(14, safeBottom + 6))
         }
-        .frame(width: screenWidth, height: safeHeight, alignment: .top)
+        .frame(width: screenWidth, height: fullHeight, alignment: .top)
     }
 
     // MARK: - Mode 2: Inline Synced Lyrics View (Isolated 30Hz Time Leaf)
@@ -869,7 +919,10 @@ struct NowPlayingView: View {
             }
             .buttonStyle(.plain)
 
-            trackActionButtons(track: track, enclosedInCircles: false)
+            trackActionButtons(
+                track: track,
+                enclosedInCircles: appState.nowPlayingActionButtonStyle == .translucentCircles
+            )
         }
         .simultaneousGesture(verticalDismissGesture)
     }
@@ -1044,6 +1097,28 @@ struct NowPlayingView: View {
                         }
                     } label: {
                         Label("Cover Style", systemImage: appState.nowPlayingCoverStyle.systemImage)
+                    }
+
+                    if appState.nowPlayingCoverStyle == .immersiveHero {
+                        Menu {
+                            ForEach(HeroArtworkScalingMode.allCases) { mode in
+                                Button {
+                                    Haptics.selection()
+                                    withAnimation(.snappy(duration: 0.25)) {
+                                        appState.heroArtworkScalingMode = mode
+                                    }
+                                } label: {
+                                    HStack {
+                                        Label(mode.displayName, systemImage: mode.systemImage)
+                                        if appState.heroArtworkScalingMode == mode {
+                                            Image(systemName: "checkmark")
+                                        }
+                                    }
+                                }
+                            }
+                        } label: {
+                            Label("Hero Framing", systemImage: appState.heroArtworkScalingMode.systemImage)
+                        }
                     }
 
                     Menu {

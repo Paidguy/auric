@@ -278,7 +278,17 @@ struct AppInterfaceSettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
-                if appState.nowPlayingCoverStyle != .immersiveHero {
+                if appState.nowPlayingCoverStyle == .immersiveHero {
+                    Picker("Hero Framing", selection: $appState.heroArtworkScalingMode) {
+                        ForEach(HeroArtworkScalingMode.allCases) { mode in
+                            Label(mode.shortLabel, systemImage: mode.systemImage).tag(mode)
+                        }
+                    }
+
+                    Text(appState.heroArtworkScalingMode.subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
                     Picker("Cover Corner Radius", selection: $appState.coverCornerRadiusPreset) {
                         ForEach(CoverCornerRadiusPreset.allCases) { preset in
                             Text(preset.displayName).tag(preset)
@@ -292,7 +302,7 @@ struct AppInterfaceSettingsView: View {
             } header: {
                 Text("Now Playing Cover Style")
             } footer: {
-                Text("Immersive Full-Bleed extends the cover to the top edge with a progressive optical blur dissolve. Floating Studio Card and Minimal Framed center a 1:1 square cover with customizable corner radius and pause scaling.")
+                Text("Immersive Full-Bleed aligns your cover seamlessly from the top display edge into an artwork-derived ambient backdrop. Floating Studio Card and Minimal Framed center a crisp 1:1 cover with customizable corner radius and pause scaling.")
             }
 
             Section {
@@ -305,8 +315,20 @@ struct AppInterfaceSettingsView: View {
                 Text(appState.nowPlayingBackdropStyle.subtitle)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+
+                Picker("Action Buttons Style", selection: $appState.nowPlayingActionButtonStyle) {
+                    ForEach(NowPlayingActionButtonStyle.allCases) { style in
+                        Text(style.displayName).tag(style)
+                    }
+                }
+
+                Picker("Mini Player Size", selection: $appState.miniPlayerStyle) {
+                    ForEach(MiniPlayerStyleOption.allCases) { style in
+                        Text(style.displayName).tag(style)
+                    }
+                }
             } header: {
-                Text("Now Playing Backdrop")
+                Text("Now Playing Backdrop & Mini Player")
             }
 
             Section {
@@ -314,11 +336,12 @@ struct AppInterfaceSettingsView: View {
                 Toggle("Show Audio Quality Badge in Player", isOn: $appState.showQualityBadgeInNowPlaying)
                 Toggle("Show ±\(appState.skipIntervalSeconds.rawValue)s Skip Buttons in Now Playing", isOn: $appState.showSkipButtonsInNowPlaying)
                 Toggle("Show Next Track Button in Mini Player", isOn: $appState.showSkipForwardInMiniPlayer)
+                Toggle("Keep Screen Awake in Now Playing", isOn: $appState.keepScreenAwakeInNowPlaying)
                 Toggle("Haptic Feedback", isOn: $appState.hapticsEnabled)
             } header: {
                 Text("Player Controls & Haptics")
             } footer: {
-                Text("Customize scrolling track titles, inline ±skip buttons, Mini Player controls, and tactile haptic feedback across the app.")
+                Text("Customize scrolling track titles, inline ±skip buttons, Mini Player controls, display sleep behavior, and tactile haptic feedback across the app.")
             }
         }
         .navigationTitle("Now Playing & Appearance")
@@ -354,6 +377,18 @@ struct LyricsAndArtworkSettingsView: View {
                 Picker("Text Alignment", selection: $appState.lyricsTextAlignment) {
                     ForEach(LyricsTextAlignmentOption.allCases) { align in
                         Label(align.displayName, systemImage: align.systemImage).tag(align)
+                    }
+                }
+
+                Picker("Inactive Lines Style", selection: $appState.lyricsInactiveLineStyle) {
+                    ForEach(LyricsInactiveLineStyle.allCases) { style in
+                        Text(style.displayName).tag(style)
+                    }
+                }
+
+                Picker("Auto-Scroll Focus Position", selection: $appState.lyricsAutoScrollAnchor) {
+                    ForEach(LyricsAutoScrollAnchorOption.allCases) { anchor in
+                        Text(anchor.displayName).tag(anchor)
                     }
                 }
 

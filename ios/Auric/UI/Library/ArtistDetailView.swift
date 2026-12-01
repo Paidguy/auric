@@ -200,10 +200,15 @@ struct ArtistDetailView: View {
             )
 
             if let key = heroArtworkKey, !key.isEmpty {
-                ArtworkImageView(artworkKey: key, cornerRadius: 0)
-                    .blur(radius: 90)
-                    .scaleEffect(1.35)
-                    .opacity(0.28)
+                ArtworkImageView(
+                    artworkKey: key,
+                    cornerRadius: 0,
+                    showPlaceholderIcon: false,
+                    showBorder: false
+                )
+                .blur(radius: 90)
+                .scaleEffect(1.35)
+                .opacity(0.28)
             }
 
             LinearGradient(
@@ -227,9 +232,14 @@ struct ArtistDetailView: View {
                 let minY = geo.frame(in: .global).minY
                 let height = max(410, 410 + (minY > 0 ? minY : 0))
 
-                ArtworkImageView(artworkKey: heroArtworkKey, cornerRadius: 0, fullResolution: true)
-                    .frame(width: geo.size.width, height: height)
-                    .clipped()
+                ArtworkImageView(
+                    artworkKey: heroArtworkKey,
+                    cornerRadius: 0,
+                    fullResolution: true,
+                    showBorder: false
+                )
+                .frame(width: geo.size.width, height: height)
+                .clipped()
                     .mask(
                         LinearGradient(
                             stops: [

@@ -105,11 +105,17 @@ struct LiquidGlassMiniPlayerAccessory: View {
 
     @Environment(\.tabViewBottomAccessoryPlacement) private var placement
     @AppStorage("auric.showSkipForwardInMiniPlayer") private var showSkipForwardInMiniPlayer: Bool = true
+    @AppStorage("auric.miniPlayerStyle") private var miniPlayerStyleRaw: String = MiniPlayerStyleOption.compact.rawValue
     @State private var dragOffset: CGFloat = 0
     @State private var lockedAxis: Axis? = nil
 
+    private var isProminentStyle: Bool {
+        miniPlayerStyleRaw == MiniPlayerStyleOption.prominentArtwork.rawValue
+    }
+
     var body: some View {
         let isInline = (placement == .inline)
+        let coverSize: CGFloat = isInline ? 28 : (isProminentStyle ? 44 : 38)
 
         HStack(spacing: isInline ? 6 : 8) {
             Button {
@@ -120,10 +126,10 @@ struct LiquidGlassMiniPlayerAccessory: View {
                 HStack(spacing: isInline ? 8 : 10) {
                     ArtworkImageView(
                         artworkKey: engine.currentTrack?.artworkKey,
-                        cornerRadius: isInline ? 6 : 8,
+                        cornerRadius: isInline ? 6 : (isProminentStyle ? 10 : 8),
                         fullResolution: false
                     )
-                    .frame(width: isInline ? 28 : 38, height: isInline ? 28 : 38)
+                    .frame(width: coverSize, height: coverSize)
                     .shadow(color: Color.black.opacity(0.18), radius: 5, x: 0, y: 2)
 
                     if isInline {
@@ -258,10 +264,16 @@ struct MiniPlayerView: View {
     let onExpand: () -> Void
 
     @AppStorage("auric.showSkipForwardInMiniPlayer") private var showSkipForwardInMiniPlayer: Bool = true
+    @AppStorage("auric.miniPlayerStyle") private var miniPlayerStyleRaw: String = MiniPlayerStyleOption.compact.rawValue
     @State private var dragOffset: CGFloat = 0
     @State private var lockedAxis: Axis? = nil
 
+    private var isProminentStyle: Bool {
+        miniPlayerStyleRaw == MiniPlayerStyleOption.prominentArtwork.rawValue
+    }
+
     var body: some View {
+        let coverSize: CGFloat = isProminentStyle ? 46 : 40
         if let track = engine.currentTrack {
             HStack(spacing: 6) {
                 Button {
@@ -271,10 +283,10 @@ struct MiniPlayerView: View {
                     HStack(spacing: 11) {
                         ArtworkImageView(
                             artworkKey: track.artworkKey,
-                            cornerRadius: 8,
+                            cornerRadius: isProminentStyle ? 10 : 8,
                             fullResolution: false
                         )
-                        .frame(width: 40, height: 40)
+                        .frame(width: coverSize, height: coverSize)
                         .shadow(color: Color.black.opacity(0.18), radius: 5, x: 0, y: 2)
 
                         VStack(alignment: .leading, spacing: 1.5) {
