@@ -1217,6 +1217,10 @@ final class AppState {
         }
     }
 
+    func resolveMissingArtworkInBackground(forceAllMissing: Bool = true) {
+        resolveMissingStaticArtworksInBackground(forceAllMissing: forceAllMissing)
+    }
+
     /// Background pass that resolves missing artist portraits and biographies via TheAudioDB, Deezer, and MusicBrainz.
     func resolveMissingArtistProfilesInBackground(forceRefresh: Bool = false) {
         guard onlineArtistInfoEnabled || forceRefresh else { return }

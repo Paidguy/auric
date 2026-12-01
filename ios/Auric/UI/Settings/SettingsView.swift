@@ -394,7 +394,7 @@ struct LyricsAndArtworkSettingsView: View {
                     guard !isRefreshingOnlineAssets else { return }
                     isRefreshingOnlineAssets = true
                     appState.showToast("Fetching Missing Covers & Artist Info...", systemImage: "arrow.triangle.2.circlepath")
-                    appState.resolveMissingArtworkInBackground()
+                    appState.resolveMissingStaticArtworksInBackground(forceAllMissing: true)
                     appState.resolveMissingArtistProfilesInBackground(forceRefresh: true)
                     Task { @MainActor in
                         try? await Task.sleep(nanoseconds: 1_500_000_000)
@@ -1278,7 +1278,7 @@ struct StorageAndCacheSettingsView: View {
                         await MusicBrainzService.shared.clearInMemoryCaches()
                         try? AppDatabase.shared.clearAnimatedArtworkCache()
                         try? AppDatabase.shared.clearArtistProfilesCache()
-                        await appState.reloadFromDatabase()
+                        appState.reloadFromDatabase()
                         Haptics.success()
                         appState.showToast("Motion & Artist Cache Reset", systemImage: "arrow.triangle.2.circlepath")
                         if appState.onlineArtistInfoEnabled {

@@ -175,7 +175,7 @@ struct ArtistDetailView: View {
             withAnimation(.easeInOut(duration: 0.35)) {
                 resolvedProfile = fetched
             }
-            await appState.reloadFromDatabase()
+            appState.reloadFromDatabase()
             if forceRefresh {
                 appState.showToast("Updated \(artist.name)", systemImage: "person.crop.circle.badge.checkmark")
             }
