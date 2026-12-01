@@ -455,6 +455,130 @@ enum AlbumGridColumnCount: Int, CaseIterable, Identifiable, Codable, Sendable {
     }
 }
 
+enum HeroArtworkScalingMode: String, CaseIterable, Identifiable, Codable, Sendable {
+    case smartAspect = "smartAspect"
+    case fullBleedFill = "fullBleedFill"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .smartAspect: return "Smart Aspect (Preserve 1:1 & 3:4)"
+        case .fullBleedFill: return "Full-Bleed Edge-to-Edge Fill"
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .smartAspect: return "Smart Aspect"
+        case .fullBleedFill: return "Full-Bleed Fill"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .smartAspect:
+            return "Displays tall 3:4 covers edge-to-edge while preserving 1:1 square album art width with an atmospheric top crown"
+        case .fullBleedFill:
+            return "Expands all covers to fill the entire upper hero stage edge-to-edge"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .smartAspect: return "aspectratio"
+        case .fullBleedFill: return "arrow.up.left.and.arrow.down.right"
+        }
+    }
+}
+
+enum NowPlayingActionButtonStyle: String, CaseIterable, Identifiable, Codable, Sendable {
+    case minimalIcons = "minimalIcons"
+    case translucentCircles = "translucentCircles"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .minimalIcons: return "Clean Apple Music Icons"
+        case .translucentCircles: return "Frosted Glass Circles"
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .minimalIcons: return "Clean Icons"
+        case .translucentCircles: return "Glass Circles"
+        }
+    }
+}
+
+enum LyricsAutoScrollAnchorOption: String, CaseIterable, Identifiable, Codable, Sendable {
+    case upperThird = "upperThird"
+    case centered = "centered"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .upperThird: return "Apple Music Upper Third"
+        case .centered: return "Screen Center"
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .upperThird: return "Upper Third"
+        case .centered: return "Centered"
+        }
+    }
+}
+
+enum LyricsInactiveLineStyle: String, CaseIterable, Identifiable, Codable, Sendable {
+    case progressiveBlur = "progressiveBlur"
+    case dimmedOnly = "dimmedOnly"
+    case highContrast = "highContrast"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .progressiveBlur: return "Optical Depth Blur"
+        case .dimmedOnly: return "Crisp Dimmed (No Blur)"
+        case .highContrast: return "High Contrast Bright"
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .progressiveBlur: return "Depth Blur"
+        case .dimmedOnly: return "Crisp Dimmed"
+        case .highContrast: return "High Contrast"
+        }
+    }
+}
+
+enum MiniPlayerStyleOption: String, CaseIterable, Identifiable, Codable, Sendable {
+    case compact = "compact"
+    case prominentArtwork = "prominentArtwork"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .compact: return "Standard Floating Pill (58 pt)"
+        case .prominentArtwork: return "Studio Prominent Cover (66 pt)"
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .compact: return "Standard"
+        case .prominentArtwork: return "Prominent"
+        }
+    }
+}
+
 // MARK: - Sorting Models Across Songs, Albums, Artists & Playlists
 
 enum ArtistSortOrder: String, CaseIterable, Identifiable, Codable, Sendable {
@@ -703,6 +827,30 @@ final class AppState {
 
     var showRecentlyAddedInLibrary: Bool = true {
         didSet { UserDefaults.standard.set(showRecentlyAddedInLibrary, forKey: "auric.showRecentlyAddedInLibrary") }
+    }
+
+    var heroArtworkScalingMode: HeroArtworkScalingMode = .smartAspect {
+        didSet { UserDefaults.standard.set(heroArtworkScalingMode.rawValue, forKey: "auric.heroArtworkScalingMode") }
+    }
+
+    var nowPlayingActionButtonStyle: NowPlayingActionButtonStyle = .minimalIcons {
+        didSet { UserDefaults.standard.set(nowPlayingActionButtonStyle.rawValue, forKey: "auric.nowPlayingActionButtonStyle") }
+    }
+
+    var lyricsAutoScrollAnchor: LyricsAutoScrollAnchorOption = .upperThird {
+        didSet { UserDefaults.standard.set(lyricsAutoScrollAnchor.rawValue, forKey: "auric.lyricsAutoScrollAnchor") }
+    }
+
+    var lyricsInactiveLineStyle: LyricsInactiveLineStyle = .progressiveBlur {
+        didSet { UserDefaults.standard.set(lyricsInactiveLineStyle.rawValue, forKey: "auric.lyricsInactiveLineStyle") }
+    }
+
+    var miniPlayerStyle: MiniPlayerStyleOption = .compact {
+        didSet { UserDefaults.standard.set(miniPlayerStyle.rawValue, forKey: "auric.miniPlayerStyle") }
+    }
+
+    var keepScreenAwakeInNowPlaying: Bool = false {
+        didSet { UserDefaults.standard.set(keepScreenAwakeInNowPlaying, forKey: "auric.keepScreenAwakeInNowPlaying") }
     }
 
     var defaultTrackSortOrder: TrackSortOrder = .title {
@@ -967,6 +1115,29 @@ final class AppState {
         }
         if defaults.object(forKey: "auric.showRecentlyAddedInLibrary") != nil {
             self.showRecentlyAddedInLibrary = defaults.bool(forKey: "auric.showRecentlyAddedInLibrary")
+        }
+        if let rawHeroScale = defaults.string(forKey: "auric.heroArtworkScalingMode"),
+           let heroScale = HeroArtworkScalingMode(rawValue: rawHeroScale) {
+            self.heroArtworkScalingMode = heroScale
+        }
+        if let rawActionStyle = defaults.string(forKey: "auric.nowPlayingActionButtonStyle"),
+           let actionStyle = NowPlayingActionButtonStyle(rawValue: rawActionStyle) {
+            self.nowPlayingActionButtonStyle = actionStyle
+        }
+        if let rawAnchor = defaults.string(forKey: "auric.lyricsAutoScrollAnchor"),
+           let anchorOpt = LyricsAutoScrollAnchorOption(rawValue: rawAnchor) {
+            self.lyricsAutoScrollAnchor = anchorOpt
+        }
+        if let rawInactive = defaults.string(forKey: "auric.lyricsInactiveLineStyle"),
+           let inactiveOpt = LyricsInactiveLineStyle(rawValue: rawInactive) {
+            self.lyricsInactiveLineStyle = inactiveOpt
+        }
+        if let rawMini = defaults.string(forKey: "auric.miniPlayerStyle"),
+           let miniOpt = MiniPlayerStyleOption(rawValue: rawMini) {
+            self.miniPlayerStyle = miniOpt
+        }
+        if defaults.object(forKey: "auric.keepScreenAwakeInNowPlaying") != nil {
+            self.keepScreenAwakeInNowPlaying = defaults.bool(forKey: "auric.keepScreenAwakeInNowPlaying")
         }
         if let rawTrackSort = defaults.string(forKey: "auric.defaultTrackSortOrder"),
            let trackSort = TrackSortOrder(rawValue: rawTrackSort) {
@@ -1892,6 +2063,12 @@ final class AppState {
         showQualityBadgeInNowPlaying = true
         showTrackQualityInLists = false
         showRecentlyAddedInLibrary = true
+        heroArtworkScalingMode = .smartAspect
+        nowPlayingActionButtonStyle = .minimalIcons
+        lyricsAutoScrollAnchor = .upperThird
+        lyricsInactiveLineStyle = .progressiveBlur
+        miniPlayerStyle = .compact
+        keepScreenAwakeInNowPlaying = false
         defaultTrackSortOrder = .title
         defaultTrackSortAscending = true
         defaultAlbumSortOrder = .dateAdded

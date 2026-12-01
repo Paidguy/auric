@@ -414,18 +414,32 @@ struct AuricPlayShuffleBar: View {
     }
 }
 
-// MARK: - Artwork Image View (Strict Bounds-Safe Fill)
+// MARK: - Artwork Image View (Strict Bounds-Safe Fill, Zero Stale Key Flash)
 
 struct ArtworkImageView: View {
     let artworkKey: String?
     var cornerRadius: CGFloat = 10
     var fullResolution: Bool = false
     var showShadow: Bool = false
+    var contentMode: ContentMode = .fill
+    var showPlaceholderIcon: Bool = true
+    var showBorder: Bool = true
 
     @State private var loadedImage: UIImage?
+    @State private var loadedKey: String?
 
     private var activeImage: UIImage? {
-        loadedImage ?? ArtworkCache.shared.cachedImage(forKey: artworkKey, fullResolution: fullResolution)
+        guard let key = artworkKey, !key.isEmpty else { return nil }
+        if loadedKey == key, let loadedImage {
+            return loadedImage
+        }
+        if let exactHit = ArtworkCache.shared.cachedImage(forKey: key, fullResolution: fullResolution) {
+            return exactHit
+        }
+        if fullResolution, let thumbFallback = ArtworkCache.shared.cachedImage(forKey: key, fullResolution: false) {
+            return thumbFallback
+        }
+        return nil
     }
 
     var body: some View {
@@ -434,18 +448,20 @@ struct ArtworkImageView: View {
             let h = max(1, geo.size.height)
 
             ZStack {
-                Color(uiColor: .secondarySystemFill)
+                if showPlaceholderIcon {
+                    Color(uiColor: .secondarySystemFill)
+                }
 
                 if let image = activeImage {
                     Image(uiImage: image)
                         .resizable()
                         .interpolation(.high)
-                        .scaledToFill()
+                        .aspectRatio(contentMode: contentMode)
                         .frame(width: w, height: h)
                         .clipped()
-                } else {
+                } else if showPlaceholderIcon {
                     Image(systemName: "music.note")
-                        .font(.system(size: max(14, min(38, min(w, h) * 0.34)), weight: .medium))
+                        .font(.system(size: max(12, min(38, min(w, h) * 0.34)), weight: .medium))
                         .foregroundStyle(.secondary.opacity(0.55))
                 }
             }
@@ -455,7 +471,7 @@ struct ArtworkImageView: View {
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+                .strokeBorder(Color.primary.opacity(showBorder ? 0.08 : 0.0), lineWidth: showBorder ? 0.5 : 0.0)
         )
         .shadow(
             color: showShadow ? Color.black.opacity(0.32) : .clear,
@@ -466,13 +482,19 @@ struct ArtworkImageView: View {
         .task(id: "\(artworkKey ?? "none")_\(fullResolution)") {
             guard let key = artworkKey, !key.isEmpty else {
                 loadedImage = nil
+                loadedKey = nil
                 return
             }
             if let memoryHit = ArtworkCache.shared.cachedImage(forKey: key, fullResolution: fullResolution) {
                 loadedImage = memoryHit
+                loadedKey = key
                 return
             }
-            loadedImage = await ArtworkCache.shared.image(forKey: key, fullResolution: fullResolution)
+            let fetched = await ArtworkCache.shared.image(forKey: key, fullResolution: fullResolution)
+            if !Task.isCancelled {
+                loadedImage = fetched
+                loadedKey = key
+            }
         }
     }
 }
@@ -484,27 +506,58 @@ struct PlaylistMosaicCoverView: View {
     var cornerRadius: CGFloat = 12
     var isSmartPlaylist: Bool = false
 
+    private var cleanKeys: [String] {
+        artworkKeys.filter { !$0.isEmpty }
+    }
+
     var body: some View {
         GeometryReader { geo in
-            let half = geo.size.width / 2
+            let w = max(1, geo.size.width)
+            let h = max(1, geo.size.height)
+            let halfW = w / 2
+            let halfH = h / 2
+            let keys = cleanKeys
+
             ZStack {
-                if artworkKeys.count >= 4 {
+                if keys.count >= 4 {
                     VStack(spacing: 0) {
                         HStack(spacing: 0) {
-                            ArtworkImageView(artworkKey: artworkKeys[0], cornerRadius: 0)
-                                .frame(width: half, height: half)
-                            ArtworkImageView(artworkKey: artworkKeys[1], cornerRadius: 0)
-                                .frame(width: half, height: half)
+                            ArtworkImageView(artworkKey: keys[0], cornerRadius: 0, showBorder: false)
+                                .frame(width: halfW, height: halfH)
+                            ArtworkImageView(artworkKey: keys[1], cornerRadius: 0, showBorder: false)
+                                .frame(width: halfW, height: halfH)
                         }
                         HStack(spacing: 0) {
-                            ArtworkImageView(artworkKey: artworkKeys[2], cornerRadius: 0)
-                                .frame(width: half, height: half)
-                            ArtworkImageView(artworkKey: artworkKeys[3], cornerRadius: 0)
-                                .frame(width: half, height: half)
+                            ArtworkImageView(artworkKey: keys[2], cornerRadius: 0, showBorder: false)
+                                .frame(width: halfW, height: halfH)
+                            ArtworkImageView(artworkKey: keys[3], cornerRadius: 0, showBorder: false)
+                                .frame(width: halfW, height: halfH)
                         }
                     }
-                } else if let first = artworkKeys.first {
-                    ArtworkImageView(artworkKey: first, cornerRadius: cornerRadius)
+                    .frame(width: w, height: h)
+                } else if keys.count == 3 {
+                    HStack(spacing: 0) {
+                        ArtworkImageView(artworkKey: keys[0], cornerRadius: 0, showBorder: false)
+                            .frame(width: halfW, height: h)
+                        VStack(spacing: 0) {
+                            ArtworkImageView(artworkKey: keys[1], cornerRadius: 0, showBorder: false)
+                                .frame(width: halfW, height: halfH)
+                            ArtworkImageView(artworkKey: keys[2], cornerRadius: 0, showBorder: false)
+                                .frame(width: halfW, height: halfH)
+                        }
+                    }
+                    .frame(width: w, height: h)
+                } else if keys.count == 2 {
+                    HStack(spacing: 0) {
+                        ArtworkImageView(artworkKey: keys[0], cornerRadius: 0, showBorder: false)
+                            .frame(width: halfW, height: h)
+                        ArtworkImageView(artworkKey: keys[1], cornerRadius: 0, showBorder: false)
+                            .frame(width: halfW, height: h)
+                    }
+                    .frame(width: w, height: h)
+                } else if let first = keys.first {
+                    ArtworkImageView(artworkKey: first, cornerRadius: 0, showBorder: false)
+                        .frame(width: w, height: h)
                 } else {
                     ZStack {
                         LinearGradient(
@@ -516,11 +569,14 @@ struct PlaylistMosaicCoverView: View {
                             endPoint: .bottomTrailing
                         )
                         Image(systemName: isSmartPlaylist ? "sparkles" : "music.note.list")
-                            .font(.system(size: max(22, geo.size.width * 0.34), weight: .semibold))
+                            .font(.system(size: max(18, min(w, h) * 0.34), weight: .semibold))
                             .foregroundStyle(.white.opacity(0.92))
                     }
+                    .frame(width: w, height: h)
                 }
             }
+            .frame(width: w, height: h)
+            .clipped()
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
@@ -613,11 +669,16 @@ struct EditorialMixPosterCard: View {
             )
 
             if let artworkKey, !artworkKey.isEmpty {
-                ArtworkImageView(artworkKey: artworkKey, cornerRadius: 0)
-                    .blur(radius: 42)
-                    .scaleEffect(1.3)
-                    .opacity(0.24)
-                    .blendMode(.softLight)
+                ArtworkImageView(
+                    artworkKey: artworkKey,
+                    cornerRadius: 0,
+                    showPlaceholderIcon: false,
+                    showBorder: false
+                )
+                .blur(radius: 42)
+                .scaleEffect(1.3)
+                .opacity(0.24)
+                .blendMode(.softLight)
             }
 
             // Subtle atmospheric bloom in center-top
@@ -736,9 +797,14 @@ struct EditorialStationCard: View {
                 }
 
                 if let artworkKey, !artworkKey.isEmpty {
-                    ArtworkImageView(artworkKey: artworkKey, cornerRadius: 0)
-                        .opacity(0.20)
-                        .blendMode(.overlay)
+                    ArtworkImageView(
+                        artworkKey: artworkKey,
+                        cornerRadius: 0,
+                        showPlaceholderIcon: false,
+                        showBorder: false
+                    )
+                    .opacity(0.20)
+                    .blendMode(.overlay)
                 }
 
                 VStack {
@@ -1330,13 +1396,18 @@ struct DynamicArtworkBackdropView: View {
                 }
 
                 // Static GPU-cached blurred artwork layer (never re-rasterized on animation ticks)
-                if let artworkKey {
-                    ArtworkImageView(artworkKey: artworkKey, cornerRadius: 0)
-                        .blur(radius: 68)
-                        .scaleEffect(1.38)
-                        .opacity(backdropStyle == .softArtworkBlur ? 0.64 : 0.54)
-                        .saturation(1.22)
-                        .drawingGroup()
+                if let artworkKey, !artworkKey.isEmpty {
+                    ArtworkImageView(
+                        artworkKey: artworkKey,
+                        cornerRadius: 0,
+                        showPlaceholderIcon: false,
+                        showBorder: false
+                    )
+                    .blur(radius: 68)
+                    .scaleEffect(1.38)
+                    .opacity(backdropStyle == .softArtworkBlur ? 0.64 : 0.54)
+                    .saturation(1.22)
+                    .drawingGroup()
                 }
 
                 // Subtle deep atmospheric gradient in the lower control deck for crisp white contrast without grey muddiness
