@@ -98,29 +98,14 @@ struct AuricSongEntity: AppEntity, IndexedEntity, Identifiable, Hashable, Sendab
     static var defaultQuery = AuricSongEntityQuery()
 
     var id: String
-
-    @Property(title: "Title")
-    var title: String
-
-    @Property(title: "Artist")
-    var artist: String
-
-    @Property(title: "Album")
-    var album: String
-
-    @Property(title: "Genre")
-    var genre: String
-
-    @Property(title: "Duration")
-    var durationSeconds: Double
-
-    @Property(title: "Favorite")
-    var isFavorite: Bool
-
-    @Property(title: "Audio Quality")
-    var qualityBadge: String
-
     var trackId: Int64?
+    var title: String
+    var artist: String
+    var album: String
+    var genre: String
+    var durationSeconds: Double
+    var isFavorite: Bool
+    var qualityBadge: String
     var artworkKey: String?
     var isAvailable: Bool
     var isSupported: Bool
@@ -254,20 +239,11 @@ struct AuricAlbumEntity: AppEntity, IndexedEntity, Identifiable, Hashable, Senda
     static var defaultQuery = AuricAlbumEntityQuery()
 
     var id: String
-
-    @Property(title: "Title")
-    var title: String
-
-    @Property(title: "Artist")
-    var artist: String
-
-    @Property(title: "Track Count")
-    var trackCount: Int
-
-    @Property(title: "Release Year")
-    var releaseYear: Int?
-
     var albumId: Int64?
+    var title: String
+    var artist: String
+    var trackCount: Int
+    var releaseYear: Int?
     var artworkKey: String?
 
     init(
@@ -383,17 +359,10 @@ struct AuricArtistEntity: AppEntity, IndexedEntity, Identifiable, Hashable, Send
     static var defaultQuery = AuricArtistEntityQuery()
 
     var id: String
-
-    @Property(title: "Name")
-    var name: String
-
-    @Property(title: "Album Count")
-    var albumCount: Int
-
-    @Property(title: "Song Count")
-    var trackCount: Int
-
     var artistId: Int64?
+    var name: String
+    var albumCount: Int
+    var trackCount: Int
     var artworkKey: String?
 
     init(
@@ -502,17 +471,10 @@ struct AuricPlaylistEntity: AppEntity, IndexedEntity, Identifiable, Hashable, Se
     static var defaultQuery = AuricPlaylistEntityQuery()
 
     var id: String
-
-    @Property(title: "Name")
-    var name: String
-
-    @Property(title: "Song Count")
-    var trackCount: Int
-
-    @Property(title: "Smart Playlist")
-    var isSmart: Bool
-
     var playlistId: Int64
+    var name: String
+    var trackCount: Int
+    var isSmart: Bool
     var artworkKey: String?
 
     init(

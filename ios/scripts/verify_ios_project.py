@@ -614,6 +614,8 @@ def verify_siri_and_screenshots(repo_root: Path, auric_dir: Path) -> list[str]:
     siri_src = siri_file.read_text(encoding="utf-8")
     if "AudioStartingIntent" in siri_src:
         errors.append("AuricSiriIntents.swift must use 'AudioPlaybackIntent' instead of deprecated 'AudioStartingIntent'")
+    if "@Property(" in siri_src:
+        errors.append("AuricSiriIntents.swift must use plain stored properties instead of '@Property(' on AppEntity structs with custom initializers")
 
     required_siri_contracts = [
         "import AppIntents",
