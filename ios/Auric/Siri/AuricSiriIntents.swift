@@ -1878,36 +1878,6 @@ struct AuricShortcutsProvider: AppShortcutsProvider {
             systemImageName: "shuffle"
         )
 
-        AppShortcut(
-            intent: AuricSetRepeatModeIntent(),
-            phrases: [
-                "Set repeat to \(\.$mode) in \(.applicationName)",
-                "Turn repeat \(\.$mode) in \(.applicationName)"
-            ],
-            shortTitle: "Set Repeat Mode",
-            systemImageName: "repeat"
-        )
-
-        AppShortcut(
-            intent: AuricFavoriteSongIntent(),
-            phrases: [
-                "Add this song to my favorites in \(.applicationName)",
-                "Favorite this song in \(.applicationName)",
-                "Love this song in \(.applicationName)"
-            ],
-            shortTitle: "Favorite Song",
-            systemImageName: "star.circle.fill"
-        )
-
-        AppShortcut(
-            intent: AuricAddSongToPlaylistIntent(),
-            phrases: [
-                "Add this song to \(\.$playlist) in \(.applicationName)",
-                "Save this song to \(\.$playlist) in \(.applicationName)"
-            ],
-            shortTitle: "Add to Playlist",
-            systemImageName: "text.badge.plus"
-        )
     }
 }
 
