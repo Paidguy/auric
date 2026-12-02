@@ -151,6 +151,22 @@ struct ArtistDetailView: View {
                 palette = extracted
             }
         }
+        .onAppear {
+            appState.activeContextualArtist = artist
+        }
+        .onDisappear {
+            if appState.activeContextualArtist?.name == artist.name {
+                appState.activeContextualArtist = nil
+            }
+        }
+        .userActivity(AuricUserActivityType.viewingArtist) { activity in
+            activity.title = artist.name
+            activity.isEligibleForSearch = true
+            activity.isEligibleForPrediction = true
+            activity.userInfo = [
+                "artistName": artist.name
+            ]
+        }
         .sheet(isPresented: $showArtistInfoSheet) {
             artistInfoSheet
         }

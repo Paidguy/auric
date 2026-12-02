@@ -240,6 +240,18 @@ struct NowPlayingView: View {
                 Text("This removes the song from your Auric library index. The original audio file in its external folder will not be modified.")
             }
         }
+        .userActivity(AuricUserActivityType.nowPlayingTrack, isActive: currentTrack != nil) { activity in
+            guard let track = currentTrack else { return }
+            activity.title = "\(track.title) — \(track.artist)"
+            activity.isEligibleForSearch = true
+            activity.isEligibleForPrediction = true
+            activity.userInfo = [
+                "trackId": track.id,
+                "title": track.title,
+                "artist": track.artist,
+                "album": track.album
+            ]
+        }
     }
 
     // MARK: - Subtle Top Grabber (Supports Tap & Vertical Drag-to-Dismiss in All Modes)
@@ -404,8 +416,8 @@ struct NowPlayingView: View {
             GeometryReader { stageGeo in
                 let stageW = max(240, stageGeo.size.width)
                 let stageH = max(220, stageGeo.size.height)
-                let topSafeClearance = safeTop + 36
-                let safeStageHeight = max(168, stageH - topSafeClearance - 16)
+                let topSafeClearance = safeTop + 34
+                let availableCardZoneHeight = max(168, stageH - topSafeClearance - 20)
                 let fullBleedPosterHeight = stageH + 54
 
                 ZStack(alignment: .top) {
@@ -422,7 +434,8 @@ struct NowPlayingView: View {
                             palette: palette,
                             isPlaying: engine.isPlaying,
                             containerWidth: stageW,
-                            heroHeight: fullBleedPosterHeight
+                            heroHeight: fullBleedPosterHeight,
+                            safeTopInset: safeTop
                         )
                         .frame(width: stageW, height: fullBleedPosterHeight, alignment: .top)
                         .offset(x: artworkSwipeOffset)
@@ -432,9 +445,9 @@ struct NowPlayingView: View {
                         }
 
                     case .floatingCard:
-                        let cardSide = max(180, min(stageW - 48, safeStageHeight))
+                        let cardSide = max(180, min(stageW - 48, availableCardZoneHeight))
                         VStack(spacing: 0) {
-                            Spacer(minLength: topSafeClearance)
+                            Spacer(minLength: 8)
                             MotionArtworkView(
                                 artworkKey: track.artworkKey,
                                 audioFileURL: resolvedURL,
@@ -452,15 +465,16 @@ struct NowPlayingView: View {
                             .frame(width: cardSide, height: cardSide)
                             .overlay { favoriteStarBurstOverlay }
                             .offset(x: artworkSwipeOffset)
-                            Spacer(minLength: 16)
+                            Spacer(minLength: 8)
                         }
-                        .frame(width: stageW, height: stageH)
+                        .padding(.top, topSafeClearance)
+                        .frame(width: stageW, height: stageH, alignment: .center)
 
                     case .compactFramed:
-                        let framedSide = max(164, min(stageW - 88, safeStageHeight - 28))
+                        let framedSide = max(164, min(stageW - 88, availableCardZoneHeight - 28))
                         let outerRadius = cornerRadius + 8
                         VStack(spacing: 0) {
-                            Spacer(minLength: topSafeClearance)
+                            Spacer(minLength: 8)
                             ZStack {
                                 RoundedRectangle(cornerRadius: outerRadius, style: .continuous)
                                     .fill(Color.white.opacity(0.09))
@@ -490,9 +504,10 @@ struct NowPlayingView: View {
                             .scaleEffect(appState.scaleArtworkWhenPaused ? (engine.isPlaying ? 1.0 : 0.90) : 1.0)
                             .animation(reduceMotion ? nil : .spring(response: 0.44, dampingFraction: 0.76), value: engine.isPlaying)
                             .offset(x: artworkSwipeOffset)
-                            Spacer(minLength: 16)
+                            Spacer(minLength: 8)
                         }
-                        .frame(width: stageW, height: stageH)
+                        .padding(.top, topSafeClearance)
+                        .frame(width: stageW, height: stageH, alignment: .center)
                     }
 
                     // Grabber always aligned cleanly below Dynamic Island / Status Bar across all cover styles

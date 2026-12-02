@@ -453,14 +453,22 @@ struct ArtworkImageView: View {
                 }
 
                 if let image = activeImage {
-                    Color.clear
-                        .frame(width: w, height: h)
-                        .overlay {
-                            Image(uiImage: image)
-                                .resizable()
-                                .interpolation(.high)
-                                .aspectRatio(contentMode: contentMode)
-                        }
+                    let imgW = max(1, image.size.width)
+                    let imgH = max(1, image.size.height)
+                    let scale = (contentMode == .fill)
+                        ? max(w / imgW, h / imgH)
+                        : min(w / imgW, h / imgH)
+                    let drawW = imgW * scale
+                    let drawH = imgH * scale
+                    let isTallPortrait = (contentMode == .fill) && (imgH > imgW * 1.14) && (drawH > h + 1)
+                    let yOffset = isTallPortrait ? ((drawH - h) * 0.18) : 0
+
+                    Image(uiImage: image)
+                        .resizable()
+                        .interpolation(.high)
+                        .frame(width: drawW, height: drawH)
+                        .offset(x: 0, y: yOffset)
+                        .frame(width: w, height: h, alignment: .center)
                         .clipped()
                 } else if showPlaceholderIcon {
                     Image(systemName: "music.note")
@@ -468,7 +476,7 @@ struct ArtworkImageView: View {
                         .foregroundStyle(.secondary.opacity(0.55))
                 }
             }
-            .frame(width: w, height: h)
+            .frame(width: w, height: h, alignment: .center)
             .clipped()
         }
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))

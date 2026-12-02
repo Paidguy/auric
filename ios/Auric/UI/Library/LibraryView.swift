@@ -423,6 +423,7 @@ struct AlbumGridCardView: View {
         } label: {
             VStack(alignment: .leading, spacing: 6) {
                 ArtworkImageView(artworkKey: album.artworkKey, cornerRadius: 11)
+                    .frame(maxWidth: .infinity)
                     .aspectRatio(1, contentMode: .fit)
                     .shadow(color: Color.black.opacity(0.10), radius: 8, x: 0, y: 4)
 
@@ -436,6 +437,7 @@ struct AlbumGridCardView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.97))
         .contextMenu {
@@ -1828,6 +1830,24 @@ struct AlbumDetailView: View {
                         .fontWeight(.semibold)
                 }
             }
+        }
+        .onAppear {
+            appState.activeContextualAlbum = album
+        }
+        .onDisappear {
+            if appState.activeContextualAlbum?.id == album.id {
+                appState.activeContextualAlbum = nil
+            }
+        }
+        .userActivity(AuricUserActivityType.viewingAlbum) { activity in
+            activity.title = "\(album.title) — \(album.albumArtist)"
+            activity.isEligibleForSearch = true
+            activity.isEligibleForPrediction = true
+            activity.userInfo = [
+                "albumId": album.id ?? 0,
+                "albumTitle": album.title,
+                "albumArtist": album.albumArtist
+            ]
         }
         .task {
             if let albumId = album.id {

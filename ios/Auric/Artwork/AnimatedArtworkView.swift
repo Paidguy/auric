@@ -392,6 +392,7 @@ struct UnifiedArtworkSurfaceView: UIViewRepresentable {
     let isPlaying: Bool
     let isMotionAllowed: Bool
     let presentationMode: UnifiedArtworkPresentationMode
+    var safeTopInset: CGFloat = 54
     let trackIdentity: String
 
     func makeUIView(context: Context) -> ArtworkStageContainerView {
@@ -402,6 +403,7 @@ struct UnifiedArtworkSurfaceView: UIViewRepresentable {
             isPlaying: isPlaying,
             isMotionAllowed: isMotionAllowed,
             presentationMode: presentationMode,
+            safeTopInset: safeTopInset,
             trackIdentity: trackIdentity
         )
         return view
@@ -414,6 +416,7 @@ struct UnifiedArtworkSurfaceView: UIViewRepresentable {
             isPlaying: isPlaying,
             isMotionAllowed: isMotionAllowed,
             presentationMode: presentationMode,
+            safeTopInset: safeTopInset,
             trackIdentity: trackIdentity
         )
     }
@@ -451,20 +454,25 @@ final class PlayerLayerBackedView: UIView {
 final class ArtworkStageContainerView: UIView {
     private let ambientBackdropImageView = UIImageView()
     private let blurEffectView = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterialDark))
+    private let stageContentView = UIView()
     private let primaryStaticImageView = UIImageView()
     private let videoPlayerView = PlayerLayerBackedView()
     private let animatedSequenceImageView = UIImageView()
+    private let stageEdgeMaskLayer = CAGradientLayer()
 
     private var queuePlayer: AVQueuePlayer?
     private var playerLooper: AVPlayerLooper?
     private var endObserver: NSObjectProtocol?
     private var statusObservation: NSKeyValueObservation?
     private var readyObservation: NSKeyValueObservation?
+    private var presentationSizeObservation: NSKeyValueObservation?
     private var loadTask: Task<Void, Never>?
 
     private var currentTrackIdentity: String = ""
     private var currentAsset: AnimatedArtworkAsset?
     private var currentPresentationMode: UnifiedArtworkPresentationMode = .squareCover
+    private var currentSafeTopInset: CGFloat = 54
+    private var activeVideoPresentationSize: CGSize = .zero
     private var desiredPlayingState: Bool = false
 
     override init(frame: CGRect) {
@@ -478,21 +486,26 @@ final class ArtworkStageContainerView: UIView {
         ambientBackdropImageView.isHidden = true
         addSubview(ambientBackdropImageView)
 
-        blurEffectView.alpha = 0.82
+        blurEffectView.alpha = 0.88
         blurEffectView.isHidden = true
         addSubview(blurEffectView)
 
+        stageContentView.backgroundColor = .clear
+        stageContentView.clipsToBounds = true
+        stageContentView.layer.masksToBounds = true
+        addSubview(stageContentView)
+
         primaryStaticImageView.contentMode = .scaleAspectFill
         primaryStaticImageView.clipsToBounds = true
-        addSubview(primaryStaticImageView)
+        stageContentView.addSubview(primaryStaticImageView)
 
         videoPlayerView.alpha = 0
-        addSubview(videoPlayerView)
+        stageContentView.addSubview(videoPlayerView)
 
         animatedSequenceImageView.contentMode = .scaleAspectFill
         animatedSequenceImageView.clipsToBounds = true
         animatedSequenceImageView.alpha = 0
-        addSubview(animatedSequenceImageView)
+        stageContentView.addSubview(animatedSequenceImageView)
     }
 
     required init?(coder: NSCoder) {
@@ -502,7 +515,7 @@ final class ArtworkStageContainerView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         let b = bounds
-        guard b.width > 0, b.height > 0 else { return }
+        guard b.width > 1, b.height > 1 else { return }
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -510,81 +523,134 @@ final class ArtworkStageContainerView: UIView {
         ambientBackdropImageView.frame = b
         blurEffectView.frame = b
 
-        // Intelligent framing for static image (handles portrait, square, and wide landscape sources cleanly)
-        let targetStaticFrame = computeIntelligentContentFrame(
-            for: primaryStaticImageView.image?.size,
-            in: b,
-            mode: currentPresentationMode
-        )
-        primaryStaticImageView.frame = targetStaticFrame
+        let layoutSpec = computeUnifiedStageLayout(in: b)
+        stageContentView.frame = layoutSpec.stageFrame
+        let contentBounds = stageContentView.bounds
 
-        // Animated artwork ALWAYS occupies the exact same stage bounds with aspect-fill
-        videoPlayerView.frame = b
-        animatedSequenceImageView.frame = b
+        // Static image framing inside stageContentView (with upper-third portrait bias when tall portrait fills a square card)
+        primaryStaticImageView.frame = computeInnerStaticFrame(
+            imageSize: primaryStaticImageView.image?.size,
+            in: contentBounds
+        )
+
+        // Animated layers live in the exact same stageContentView coordinate system
+        videoPlayerView.frame = contentBounds
+        animatedSequenceImageView.frame = contentBounds
+
+        if layoutSpec.usesVerticalEdgeFeather {
+            stageEdgeMaskLayer.frame = contentBounds
+            stageEdgeMaskLayer.colors = [
+                UIColor.clear.cgColor,
+                UIColor.black.withAlphaComponent(0.72).cgColor,
+                UIColor.black.cgColor,
+                UIColor.black.cgColor,
+                UIColor.black.withAlphaComponent(0.75).cgColor,
+                UIColor.clear.cgColor
+            ]
+            stageEdgeMaskLayer.locations = [0.0, 0.045, 0.10, 0.86, 0.94, 1.0]
+            stageEdgeMaskLayer.startPoint = CGPoint(x: 0.5, y: 0.0)
+            stageEdgeMaskLayer.endPoint = CGPoint(x: 0.5, y: 1.0)
+            stageContentView.layer.mask = stageEdgeMaskLayer
+        } else {
+            stageContentView.layer.mask = nil
+        }
 
         CATransaction.commit()
     }
 
-    /// Computes intelligent isotropic aspect-fill framing without distorting any source image:
-    /// - Portrait images (`h > w * 1.12`) bias vertical focal alignment toward the upper third (`0.24`) so faces/titles near the top are never cut off.
-    /// - Square images (`1:1`) fill the container cleanly with slightly upper-centered vertical alignment (`0.38`).
-    /// - Ultra-wide landscape images (`w > h * 1.28`, e.g., 16:9 video thumbnails) cap horizontal crop in full-bleed poster mode
-    ///   while revealing a seamless blurred ambient extension behind top/bottom edges.
-    private func computeIntelligentContentFrame(
-        for imageSize: CGSize?,
-        in containerBounds: CGRect,
-        mode: UnifiedArtworkPresentationMode
-    ) -> CGRect {
+    private struct StageLayoutSpec {
+        let stageFrame: CGRect
+        let usesVerticalEdgeFeather: Bool
+    }
+
+    /// Resolves the effective aspect ratio (`width / height`) of whichever media is currently visible on stage.
+    /// Ensures both static covers and animated HLS/local videos use identical aspect-aware framing.
+    private func effectiveVisualAspectRatio() -> CGFloat {
+        if videoPlayerView.alpha > 0.05 || (currentAsset != nil && desiredPlayingState) {
+            if activeVideoPresentationSize.width > 1, activeVideoPresentationSize.height > 1 {
+                return activeVideoPresentationSize.width / activeVideoPresentationSize.height
+            }
+            if let asset = currentAsset {
+                if asset.isTallStream {
+                    return 0.75 // Native Apple Music 3:4 tall motion stream
+                }
+            }
+        }
+        if let animImg = animatedSequenceImageView.image, animatedSequenceImageView.alpha > 0.05,
+           animImg.size.width > 1, animImg.size.height > 1 {
+            return animImg.size.width / animImg.size.height
+        }
+        if let imgSize = primaryStaticImageView.image?.size, imgSize.width > 1, imgSize.height > 1 {
+            return imgSize.width / imgSize.height
+        }
+        if currentAsset?.isTallStream == true {
+            return 0.75
+        }
+        return 1.0
+    }
+
+    /// Computes unified stage framing for `.squareCover` and `.fullBleedPoster`:
+    /// - In `.squareCover`: fills the exact `W × H` card bounds with zero overflow.
+    /// - In `.fullBleedPoster`:
+    ///   - Tall portrait assets (`aspect < 0.88`, e.g., 3:4 Apple Music motion cover or portrait poster) fill the entire `W × H` stage from `y = 0`.
+    ///   - Square (`0.88 ... 1.15`) and landscape (`> 1.15`) assets span 100% of the screen width (`W`) without horizontal cropping,
+    ///     positioned cleanly below the top status bar / grabber over a full-bleed blurred artwork extension so edges never cut off cover typography or heads.
+    private func computeUnifiedStageLayout(in containerBounds: CGRect) -> StageLayoutSpec {
         let W = containerBounds.width
         let H = containerBounds.height
-        guard let imgSize = imageSize, imgSize.width > 1, imgSize.height > 1, W > 1, H > 1 else {
+
+        if currentPresentationMode == .squareCover {
             ambientBackdropImageView.isHidden = true
             blurEffectView.isHidden = true
-            return containerBounds
+            return StageLayoutSpec(stageFrame: containerBounds, usesVerticalEdgeFeather: false)
         }
 
-        let imgW = imgSize.width
-        let imgH = imgSize.height
-        let imgAspect = imgW / imgH // > 1 is landscape, == 1 is square, < 1 is portrait
+        let aspect = max(0.35, min(3.0, effectiveVisualAspectRatio()))
 
-        if mode == .squareCover {
+        if aspect < 0.88 {
+            // Tall portrait artwork or tall 3:4 HLS motion stream: true full-bleed poster from y = 0 to H
             ambientBackdropImageView.isHidden = true
             blurEffectView.isHidden = true
-            let scale = max(W / imgW, H / imgH)
-            let drawW = imgW * scale
-            let drawH = imgH * scale
-            let x = (W - drawW) * 0.5
-            let verticalBias: CGFloat = (imgH > imgW * 1.15) ? 0.25 : 0.5
-            let y = (H - drawH) * verticalBias
-            return CGRect(x: x, y: y, width: drawW, height: drawH)
-        }
-
-        // Full-Bleed Poster Mode (.fullBleedPoster):
-        if imgAspect > 1.28 {
-            // Wide landscape source image (e.g., 16:9): prevent extreme 2.3x horizontal crop
-            ambientBackdropImageView.isHidden = false
-            blurEffectView.isHidden = false
-            let maxAllowedZoom: CGFloat = 1.25
-            let widthFitScale = W / imgW
-            let scale = widthFitScale * maxAllowedZoom
-            let drawW = imgW * scale
-            let drawH = min(H, max(W * 0.88, imgH * scale))
-            let x = (W - drawW) * 0.5
-            let y = (H - drawH) * 0.45
-            return CGRect(x: x, y: y, width: drawW, height: drawH)
+            return StageLayoutSpec(stageFrame: containerBounds, usesVerticalEdgeFeather: false)
         } else {
-            // Portrait (3:4, 4:5, 9:16) and Square (1:1) images: true full-bleed aspect fill across the entire poster stage
-            ambientBackdropImageView.isHidden = true
-            blurEffectView.isHidden = true
-            let scale = max(W / imgW, H / imgH)
-            let drawW = imgW * scale
-            let drawH = imgH * scale
-            let x = (W - drawW) * 0.5
-            // Bias vertical crop toward upper 24% for tall portraits so heads/typography below Dynamic Island are never clipped
-            let verticalBias: CGFloat = (imgH > imgW * 1.12) ? 0.24 : 0.42
-            let y = (H - drawH) * verticalBias
-            return CGRect(x: x, y: y, width: drawW, height: drawH)
+            // Square (1:1) or landscape source in Full-Bleed mode:
+            // Preserve 100% of horizontal width (drawW = W) so left/right cover art and typography are never cut off,
+            // position cleanly below the top status bar / grabber, and extend top & bottom seamlessly via the blurred artwork backdrop.
+            let hasBackdropImage = (primaryStaticImageView.image != nil)
+            ambientBackdropImageView.isHidden = !hasBackdropImage
+            blurEffectView.isHidden = !hasBackdropImage
+
+            let drawW = W
+            let naturalDrawH = W / aspect
+            let drawH = min(H, max(W * 0.68, naturalDrawH))
+
+            // Keep top of square/landscape hero clear of the Dynamic Island / status bar while staying visually centered
+            let minTopClearance = min(max(36, currentSafeTopInset * 0.82), max(0, H - drawH))
+            let centeredY = (H - drawH) * 0.44
+            let y = min(max(minTopClearance, centeredY), max(0, H - drawH))
+
+            let needsFeather = (drawH < H - 16) && hasBackdropImage
+            return StageLayoutSpec(
+                stageFrame: CGRect(x: 0, y: y, width: drawW, height: drawH),
+                usesVerticalEdgeFeather: needsFeather
+            )
         }
+    }
+
+    private func computeInnerStaticFrame(imageSize: CGSize?, in stageBounds: CGRect) -> CGRect {
+        let W = stageBounds.width
+        let H = stageBounds.height
+        guard let imgSize = imageSize, imgSize.width > 1, imgSize.height > 1, W > 1, H > 1 else {
+            return stageBounds
+        }
+        let scale = max(W / imgSize.width, H / imgSize.height)
+        let drawW = imgSize.width * scale
+        let drawH = imgSize.height * scale
+        let x = (W - drawW) * 0.5
+        // For tall portrait images cropped into a shorter container, bias toward upper 28% so faces/heads are never decapitated
+        let verticalBias: CGFloat = (imgSize.height > imgSize.width * 1.14) ? 0.28 : 0.50
+        let y = (H - drawH) * verticalBias
+        return CGRect(x: x, y: y, width: drawW, height: drawH)
     }
 
     override func didMoveToWindow() {
@@ -602,13 +668,15 @@ final class ArtworkStageContainerView: UIView {
         isPlaying: Bool,
         isMotionAllowed: Bool,
         presentationMode: UnifiedArtworkPresentationMode,
+        safeTopInset: CGFloat = 54,
         trackIdentity: String
     ) {
         let trackChanged = (currentTrackIdentity != trackIdentity)
         currentTrackIdentity = trackIdentity
 
-        let modeChanged = (currentPresentationMode != presentationMode)
+        let modeChanged = (currentPresentationMode != presentationMode) || (abs(currentSafeTopInset - safeTopInset) > 0.5)
         currentPresentationMode = presentationMode
+        currentSafeTopInset = safeTopInset
 
         // 1. Update static artwork immediately on track change or image resolution
         if primaryStaticImageView.image !== staticImage || trackChanged || modeChanged {
@@ -633,6 +701,7 @@ final class ArtworkStageContainerView: UIView {
             if let asset = effectiveAsset {
                 startAnimatedAsset(asset, autoPlay: desiredPlayingState)
             }
+            setNeedsLayout()
         } else {
             // Same asset: synchronize playback state without resetting the video player
             if desiredPlayingState {
@@ -655,6 +724,7 @@ final class ArtworkStageContainerView: UIView {
                 if !isMotionAllowed {
                     videoPlayerView.alpha = 0
                     animatedSequenceImageView.alpha = 0
+                    setNeedsLayout()
                 }
             }
         }
@@ -695,9 +765,22 @@ final class ArtworkStageContainerView: UIView {
         self.queuePlayer = qPlayer
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        self.videoPlayerView.frame = self.bounds
+        self.videoPlayerView.frame = self.stageContentView.bounds
         self.videoPlayerView.playerLayer.player = qPlayer
         CATransaction.commit()
+
+        presentationSizeObservation = item.observe(\.presentationSize, options: [.initial, .new]) { [weak self] observedItem, _ in
+            guard let self else { return }
+            let size = observedItem.presentationSize
+            guard size.width > 1, size.height > 1 else { return }
+            DispatchQueue.main.async {
+                if self.activeVideoPresentationSize != size {
+                    self.activeVideoPresentationSize = size
+                    self.setNeedsLayout()
+                    self.layoutIfNeeded()
+                }
+            }
+        }
 
         readyObservation = videoPlayerView.playerLayer.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self] layer, _ in
             guard let self else { return }
@@ -719,6 +802,7 @@ final class ArtworkStageContainerView: UIView {
                 DispatchQueue.main.async {
                     self.videoPlayerView.alpha = 0.0
                     self.queuePlayer?.pause()
+                    self.setNeedsLayout()
                 }
             }
         }
@@ -749,6 +833,13 @@ final class ArtworkStageContainerView: UIView {
                 guard let firstVideoTrack = videoTracks.first, !Task.isCancelled else { return }
                 let duration = try await asset.load(.duration)
                 let naturalTransform = (try? await firstVideoTrack.load(.preferredTransform)) ?? .identity
+                if let naturalSize = try? await firstVideoTrack.load(.naturalSize) {
+                    let transformed = naturalSize.applying(naturalTransform)
+                    let resolvedSize = CGSize(width: abs(transformed.width), height: abs(transformed.height))
+                    if resolvedSize.width > 1, resolvedSize.height > 1 {
+                        self.activeVideoPresentationSize = resolvedSize
+                    }
+                }
 
                 let composition = AVMutableComposition()
                 guard let compVideoTrack = composition.addMutableTrack(
@@ -773,9 +864,11 @@ final class ArtworkStageContainerView: UIView {
 
                 self.queuePlayer = qPlayer
                 self.playerLooper = looper
+                self.setNeedsLayout()
+                self.layoutIfNeeded()
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
-                self.videoPlayerView.frame = self.bounds
+                self.videoPlayerView.frame = self.stageContentView.bounds
                 self.videoPlayerView.playerLayer.player = qPlayer
                 CATransaction.commit()
 
@@ -808,7 +901,9 @@ final class ArtworkStageContainerView: UIView {
             await MainActor.run { [weak self] in
                 guard let self, self.currentAsset == .animatedImage(url) else { return }
                 self.animatedSequenceImageView.image = animated
-                self.animatedSequenceImageView.frame = self.bounds
+                self.setNeedsLayout()
+                self.layoutIfNeeded()
+                self.animatedSequenceImageView.frame = self.stageContentView.bounds
                 if autoPlay {
                     UIView.animate(withDuration: 0.25) {
                         self.animatedSequenceImageView.alpha = 1.0
@@ -853,6 +948,9 @@ final class ArtworkStageContainerView: UIView {
         statusObservation = nil
         readyObservation?.invalidate()
         readyObservation = nil
+        presentationSizeObservation?.invalidate()
+        presentationSizeObservation = nil
+        activeVideoPresentationSize = .zero
         playerLooper?.disableLooping()
         playerLooper = nil
         queuePlayer?.pause()
@@ -885,6 +983,7 @@ final class ArtworkStageContainerView: UIView {
         }
         statusObservation?.invalidate()
         readyObservation?.invalidate()
+        presentationSizeObservation?.invalidate()
         queuePlayer?.pause()
     }
 }
@@ -1032,6 +1131,7 @@ struct AppleMusicImmersiveHeroArtworkView: View {
     let isPlaying: Bool
     let containerWidth: CGFloat
     let heroHeight: CGFloat
+    var safeTopInset: CGFloat = 54
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("auric.animatedArtworkEnabled") private var animatedArtworkEnabled: Bool = true
@@ -1124,6 +1224,7 @@ struct AppleMusicImmersiveHeroArtworkView: View {
                     isPlaying: isPlaying,
                     isMotionAllowed: isMotionAllowed,
                     presentationMode: .fullBleedPoster,
+                    safeTopInset: safeTopInset,
                     trackIdentity: trackIdentity
                 )
                 .frame(width: safeW, height: safeH)

@@ -137,6 +137,12 @@ actor ArtworkCache {
         cacheDirectory.appendingPathComponent("\(key)_\(sizeTier).jpg")
     }
 
+    nonisolated func cachedThumbnailFileURL(forKey key: String?) -> URL? {
+        guard let key, !key.isEmpty else { return nil }
+        let url = cacheDirectory.appendingPathComponent("\(key)_thumb.jpg")
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
     nonisolated static func downsampleImage(data: Data, maxPixelSize: Int) -> UIImage? {
         let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
         guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions as CFDictionary) else {

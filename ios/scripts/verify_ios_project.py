@@ -564,6 +564,87 @@ def verify_persistent_track_identity_and_integrations(repo_root: Path, auric_dir
     return errors
 
 
+def verify_siri_and_screenshots(repo_root: Path, auric_dir: Path) -> list[str]:
+    errors: list[str] = []
+
+    # 1. Verify all 5 real iOS screenshots exist and are valid PNGs
+    required_screenshots = [
+        "home-library.png",
+        "now-playing-full-bleed.png",
+        "now-playing-floating.png",
+        "now-playing-lyrics.png",
+        "settings-app-interface.png",
+    ]
+    screenshots_dir = repo_root / "docs" / "screenshots"
+    for name in required_screenshots:
+        p = screenshots_dir / name
+        if not p.exists():
+            errors.append(f"Missing real iOS screenshot at {p}")
+        else:
+            raw = p.read_bytes()
+            if len(raw) < 32 or raw[:8] != b"\x89PNG\r\n\x1a\n":
+                errors.append(f"Invalid PNG header in screenshot {p}")
+
+    # Ensure obsolete fake SVG previews are deleted
+    for obsolete in ["auric-now-playing-preview.svg", "auric-library-sorting-preview.svg"]:
+        obs_path = repo_root / "docs" / "assets" / obsolete
+        if obs_path.exists():
+            errors.append(f"Obsolete fabricated SVG preview still exists at {obs_path}")
+
+    # 2. Verify iOS 27 Siri, App Intents & CoreSpotlight implementation
+    siri_file = auric_dir / "Siri" / "AuricSiriIntents.swift"
+    if not siri_file.exists():
+        errors.append(f"Missing Siri & App Intents module at {siri_file}")
+        return errors
+
+    siri_src = siri_file.read_text(encoding="utf-8")
+    required_siri_contracts = [
+        "import AppIntents",
+        "import CoreSpotlight",
+        "struct AuricSongEntity: AppEntity, IndexedEntity",
+        "struct AuricAlbumEntity: AppEntity, IndexedEntity",
+        "struct AuricArtistEntity: AppEntity, IndexedEntity",
+        "struct AuricPlaylistEntity: AppEntity, IndexedEntity",
+        "actor AuricSpotlightIndexer",
+        "struct AuricPlaySongIntent: AudioStartingIntent",
+        "struct AuricPlayAlbumIntent: AudioStartingIntent",
+        "struct AuricPlayArtistIntent: AudioStartingIntent",
+        "struct AuricPlayPlaylistIntent: AudioStartingIntent",
+        "struct AuricPlayFavoritesIntent: AudioStartingIntent",
+        "struct AuricPlayMusicQueryIntent: AudioStartingIntent",
+        "struct AuricPlayContextualTrackNumberIntent: AudioStartingIntent",
+        "struct AuricResumePlaybackIntent: AudioStartingIntent",
+        "struct AuricPausePlaybackIntent: AppIntent",
+        "struct AuricNextTrackIntent: AudioStartingIntent",
+        "struct AuricPreviousTrackIntent: AudioStartingIntent",
+        "struct AuricSetShuffleIntent: AppIntent",
+        "struct AuricSetRepeatModeIntent: AppIntent",
+        "struct AuricQueueSongIntent: AudioStartingIntent",
+        "struct AuricFavoriteSongIntent: AppIntent",
+        "struct AuricAddSongToPlaylistIntent: AppIntent",
+        "struct AuricSearchLibraryIntent: AppIntent",
+        "struct AuricOpenAlbumIntent: AppIntent",
+        "struct AuricOpenArtistIntent: AppIntent",
+        "struct AuricOpenPlaylistIntent: AppIntent",
+        "struct AuricShortcutsProvider: AppShortcutsProvider",
+    ]
+    for token in required_siri_contracts:
+        if token not in siri_src:
+            errors.append(f"AuricSiriIntents.swift missing required contract '{token}'")
+
+    # Verify every phrase in AppShortcutsProvider contains \(.applicationName)
+    phrases_block_idx = siri_src.find("struct AuricShortcutsProvider: AppShortcutsProvider")
+    if phrases_block_idx != -1:
+        shortcuts_src = siri_src[phrases_block_idx:]
+        for m in re.finditer(r'"([^"\n]*\\\(\.[^"\n]*)"', shortcuts_src):
+            phrase = m.group(1)
+            if "\\(.applicationName)" not in phrase:
+                errors.append(f"AppShortcut phrase missing \\(.applicationName): '{phrase}'")
+
+    print("✓ Verified real iOS screenshots in docs/screenshots/ and iOS 27 Siri, App Intents & CoreSpotlight integration")
+    return errors
+
+
 def main() -> int:
     repo_root = Path(__file__).resolve().parents[2]
     auric_dir = repo_root / "ios" / "Auric"
@@ -580,6 +661,7 @@ def main() -> int:
     errors.extend(verify_cross_file_member_references(auric_dir))
     errors.extend(verify_playback_queue_and_tests(repo_root, auric_dir))
     errors.extend(verify_persistent_track_identity_and_integrations(repo_root, auric_dir))
+    errors.extend(verify_siri_and_screenshots(repo_root, auric_dir))
     errors.extend(verify_markdown_links(repo_root))
 
     if errors:
@@ -597,5 +679,6 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
 
 

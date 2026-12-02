@@ -259,6 +259,31 @@ function buildPage(markdown) {
       border: 1px solid var(--border);
     }
     th { background: var(--surface); font-weight: 600; }
+    .screenshots-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 14px;
+      margin: 18px 0 28px;
+    }
+    .screenshot-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 10px;
+      text-align: center;
+    }
+    .screenshot-card img {
+      width: 100%;
+      height: auto;
+      border-radius: 10px;
+      display: block;
+      margin-bottom: 8px;
+    }
+    .screenshot-card span {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+    }
   </style>
 </head>
 <body>
@@ -267,6 +292,28 @@ function buildPage(markdown) {
       <span><strong>Auric</strong> · Native iOS SwiftUI Repository (<code>com.paidguy.auric</code>)</span>
       <a href="/PROJECT_STRUCTURE.md">Raw PROJECT_STRUCTURE.md</a>
     </header>
+    <section class="screenshots-grid" aria-label="Native iOS Screenshots">
+      <div class="screenshot-card">
+        <img src="/docs/screenshots/home-library.png" alt="Auric Home & Liquid Glass Dock" loading="lazy" />
+        <span>Home &amp; Liquid Glass</span>
+      </div>
+      <div class="screenshot-card">
+        <img src="/docs/screenshots/now-playing-full-bleed.png" alt="Now Playing Full-Bleed Poster" loading="lazy" />
+        <span>Full-Bleed Poster</span>
+      </div>
+      <div class="screenshot-card">
+        <img src="/docs/screenshots/now-playing-floating.png" alt="Now Playing Floating Studio Card" loading="lazy" />
+        <span>Floating Cover</span>
+      </div>
+      <div class="screenshot-card">
+        <img src="/docs/screenshots/now-playing-lyrics.png" alt="Word-Synced Karaoke Lyrics" loading="lazy" />
+        <span>Word-Synced Lyrics</span>
+      </div>
+      <div class="screenshot-card">
+        <img src="/docs/screenshots/settings-app-interface.png" alt="App Interface Settings" loading="lazy" />
+        <span>App Interface</span>
+      </div>
+    </section>
     ${body}
   </main>
 </body>
@@ -280,6 +327,23 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
     res.end(JSON.stringify({ status: "ok", target: "ios/Auric", docs: "PROJECT_STRUCTURE.md" }));
     return;
+  }
+
+  if (urlPath.startsWith("/docs/screenshots/") || urlPath.startsWith("/docs/assets/")) {
+    const safeRel = path.normalize(urlPath).replace(/^(\.\.(\/|\\|$))+/, "");
+    const assetPath = path.join(ROOT_DIR, safeRel);
+    if (assetPath.startsWith(path.join(ROOT_DIR, "docs")) && fs.existsSync(assetPath)) {
+      const ext = path.extname(assetPath).toLowerCase();
+      const contentType =
+        ext === ".png"
+          ? "image/png"
+          : ext === ".svg"
+            ? "image/svg+xml"
+            : "application/octet-stream";
+      res.writeHead(200, { "Content-Type": contentType, "Cache-Control": "public, max-age=3600" });
+      fs.createReadStream(assetPath).pipe(res);
+      return;
+    }
   }
 
   let markdown = "# Auric\n\n`PROJECT_STRUCTURE.md` not found.";

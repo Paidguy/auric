@@ -9,7 +9,7 @@ enum AuricTab: Hashable {
 
 @main
 struct AuricApp: App {
-    @State private var appState = AppState()
+    @State private var appState = AppState.shared
 
     var body: some Scene {
         WindowGroup {
@@ -52,6 +52,60 @@ struct AuricRootTabView: View {
         .animation(.spring(response: 0.34, dampingFraction: 0.85), value: appState.activeToast)
         .animation(.spring(response: 0.34, dampingFraction: 0.85), value: appState.audioEngine.playbackErrorBanner)
         .animation(.spring(response: 0.34, dampingFraction: 0.85), value: appState.scanProgress.isScanning)
+        .onChange(of: appState.siriRequestedTab) { _, requestedTab in
+            guard let requestedTab else { return }
+            selectedTab = requestedTab
+            appState.siriRequestedTab = nil
+        }
+        .sheet(item: $appState.siriNavigationAlbum) { album in
+            NavigationStack {
+                AlbumDetailView(album: album, appState: appState)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") {
+                                appState.siriNavigationAlbum = nil
+                            }
+                            .fontWeight(.semibold)
+                        }
+                    }
+            }
+            .auricSheetPresentation()
+        }
+        .sheet(item: $appState.siriNavigationArtist) { artist in
+            NavigationStack {
+                ArtistDetailView(artist: artist, appState: appState)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Close") {
+                                appState.siriNavigationArtist = nil
+                            }
+                            .foregroundStyle(.white)
+                        }
+                    }
+            }
+            .auricSheetPresentation()
+        }
+        .sheet(
+            isPresented: Binding(
+                get: { appState.siriNavigationPlaylistId != nil },
+                set: { if !$0 { appState.siriNavigationPlaylistId = nil } }
+            )
+        ) {
+            if let playlistId = appState.siriNavigationPlaylistId {
+                NavigationStack {
+                    PlaylistDetailView(playlistId: playlistId, appState: appState)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("Done") {
+                                    appState.siriNavigationPlaylistId = nil
+                                }
+                                .fontWeight(.semibold)
+                            }
+                        }
+                }
+                .auricSheetPresentation()
+            }
+        }
         .fullScreenCover(isPresented: $appState.isNowPlayingPresented) {
             if #available(iOS 18.0, *) {
                 NowPlayingView(appState: appState)

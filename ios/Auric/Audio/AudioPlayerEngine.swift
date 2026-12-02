@@ -850,6 +850,15 @@ final class AudioPlayerEngine {
         saveQueueState()
     }
 
+    func setShuffleEnabled(_ enabled: Bool) {
+        guard queueController.isShuffleEnabled != enabled else { return }
+        queueController.setShuffleEnabled(enabled)
+        syncObservableQueueState()
+        onQueueToast?(isShuffleEnabled ? "Shuffle On" : "Shuffle Off", "shuffle")
+        invalidatePreScheduledNextTrack()
+        saveQueueState()
+    }
+
     func cycleRepeatMode() {
         let nextMode: RepeatMode
         switch repeatMode {

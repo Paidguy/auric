@@ -143,6 +143,17 @@ struct SearchView: View {
                 let ftsResults = (try? AppDatabase.shared.searchTracksFTS(newValue)) ?? []
                 ftsMatchedTrackIds = Set(ftsResults.map(\.id))
             }
+            .onAppear {
+                if let pendingQuery = appState.siriRequestedSearchQuery, !pendingQuery.isEmpty {
+                    query = pendingQuery
+                    appState.siriRequestedSearchQuery = nil
+                }
+            }
+            .onChange(of: appState.siriRequestedSearchQuery) { _, pendingQuery in
+                guard let pendingQuery, !pendingQuery.isEmpty else { return }
+                query = pendingQuery
+                appState.siriRequestedSearchQuery = nil
+            }
         }
     }
 

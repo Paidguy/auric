@@ -682,6 +682,17 @@ struct PlaylistSortPreference: Codable, Equatable, Sendable {
 @Observable
 @MainActor
 final class AppState {
+    private static weak var sharedInstance: AppState?
+
+    static var shared: AppState {
+        if let existing = sharedInstance {
+            return existing
+        }
+        let created = AppState()
+        sharedInstance = created
+        return created
+    }
+
     var database: AppDatabase
     var bookmarkManager: FolderBookmarkManager
     var scanner: LibraryScanner
@@ -701,6 +712,18 @@ final class AppState {
     var recentSearches: [String] = []
     var activeToast: AuricToast?
     private var toastDismissTask: Task<Void, Never>?
+
+    // MARK: - Contextual Screen Awareness & Siri Deep-Link Navigation State
+
+    var activeContextualAlbum: AlbumRecord?
+    var activeContextualArtist: ArtistRecord?
+    var activeContextualPlaylistId: Int64?
+
+    var siriNavigationAlbum: AlbumRecord?
+    var siriNavigationArtist: ArtistRecord?
+    var siriNavigationPlaylistId: Int64?
+    var siriRequestedTab: AuricTab?
+    var siriRequestedSearchQuery: String?
 
     // MARK: - Essential User Preferences & Layout Customization
 
@@ -1022,6 +1045,7 @@ final class AppState {
         self.bookmarkManager = FolderBookmarkManager(database: database)
         self.scanner = LibraryScanner(database: database, artworkCache: .shared)
         self.audioEngine = AudioPlayerEngine()
+        Self.sharedInstance = self
 
         let defaults = UserDefaults.standard
         if let rawTheme = defaults.string(forKey: "auric.appearanceMode"),
@@ -1275,6 +1299,19 @@ final class AppState {
         playlists = (try? database.fetchPlaylistsWithTracks()) ?? []
         genres = (try? database.fetchGenres()) ?? []
         artistProfiles = (try? database.fetchAllArtistProfiles()) ?? [:]
+
+        let snapshotTracks = tracks
+        let snapshotAlbums = albums
+        let snapshotArtists = siriAllArtistEntities()
+        let snapshotPlaylists = playlists
+        Task {
+            await AuricSpotlightIndexer.shared.scheduleLibraryIndexSync(
+                tracks: snapshotTracks,
+                albums: snapshotAlbums,
+                artists: snapshotArtists,
+                playlists: snapshotPlaylists
+            )
+        }
     }
 
     func loadLyricsForCurrentTrack() async {
@@ -2070,4 +2107,153 @@ final class AppState {
         audioEngine.crossfadeSeconds = 4.0
         showToast("Settings Restored to Default", systemImage: "arrow.counterclockwise")
     }
+
+    // MARK: - Siri, App Intents & Contextual Entity Resolution
+
+    private func ensureSiriLibraryLoaded() {
+        if tracks.isEmpty {
+            reloadFromDatabase()
+        }
+    }
+
+    func siriAllTracks() -> [EffectiveTrack] {
+        ensureSiriLibraryLoaded()
+        return tracks.filter { $0.isSupported && $0.isAvailable }
+    }
+
+    func siriSuggestedTracks() -> [EffectiveTrack] {
+        let all = siriAllTracks()
+        let sorted = all.sorted { lhs, rhs in
+            if lhs.isFavorite != rhs.isFavorite {
+                return lhs.isFavorite && !rhs.isFavorite
+            }
+            if lhs.raw.playCount != rhs.raw.playCount {
+                return lhs.raw.playCount > rhs.raw.playCount
+            }
+            return lhs.raw.dateAdded > rhs.raw.dateAdded
+        }
+        return sorted
+    }
+
+    func siriAllAlbums() -> [AlbumRecord] {
+        ensureSiriLibraryLoaded()
+        return albums
+    }
+
+    func siriAllArtistEntities() -> [AuricArtistEntity] {
+        ensureSiriLibraryLoaded()
+        return artists.map { record in
+            let portraitKey = artistProfile(for: record.name)?.portraitArtworkKey ?? record.representativeArtworkKey
+            return AuricArtistEntity(from: record, portraitArtworkKey: portraitKey)
+        }
+    }
+
+    func siriAllPlaylists() -> [PlaylistWithTracks] {
+        ensureSiriLibraryLoaded()
+        return playlists
+    }
+
+    func siriResolveTrack(for entity: AuricSongEntity) -> EffectiveTrack? {
+        let all = siriAllTracks()
+        if let exact = all.first(where: { $0.id == entity.id }) {
+            return exact
+        }
+        return AuricSiriLibraryResolver.bestMatchingTracks(query: entity.title, in: all).first
+    }
+
+    func siriResolveAlbum(for entity: AuricAlbumEntity) -> AlbumRecord? {
+        let all = siriAllAlbums()
+        if let exact = all.first(where: { $0.id == entity.id }) {
+            return exact
+        }
+        return AuricSiriLibraryResolver.bestMatchingAlbums(query: entity.title, in: all).first
+    }
+
+    func siriResolveArtist(for entity: AuricArtistEntity) -> ArtistRecord? {
+        ensureSiriLibraryLoaded()
+        if let exact = artists.first(where: { $0.name.caseInsensitiveCompare(entity.name) == .orderedSame }) {
+            return exact
+        }
+        let matches = AuricSiriLibraryResolver.bestMatchingArtists(query: entity.name, in: siriAllArtistEntities())
+        guard let best = matches.first else { return nil }
+        return artists.first(where: { $0.name.caseInsensitiveCompare(best.name) == .orderedSame })
+    }
+
+    func siriResolvePlaylist(for entity: AuricPlaylistEntity) -> PlaylistWithTracks? {
+        let all = siriAllPlaylists()
+        if let exact = all.first(where: { $0.id == entity.id }) {
+            return exact
+        }
+        return AuricSiriLibraryResolver.bestMatchingPlaylists(query: entity.name, in: all).first
+    }
+
+    func siriContextualOrCurrentAlbum() -> AlbumRecord? {
+        ensureSiriLibraryLoaded()
+        if let activeContextualAlbum {
+            return activeContextualAlbum
+        }
+        if let current = audioEngine.currentTrack {
+            if let albumId = current.raw.albumId,
+               let match = albums.first(where: { $0.id == albumId }) {
+                return match
+            }
+            if let match = albums.first(where: {
+                $0.title.caseInsensitiveCompare(current.album) == .orderedSame
+            }) {
+                return match
+            }
+        }
+        return albums.first
+    }
+
+    func siriContextualOrCurrentArtistName() -> String? {
+        ensureSiriLibraryLoaded()
+        if let activeContextualArtist {
+            return activeContextualArtist.name
+        }
+        if let current = audioEngine.currentTrack {
+            return current.artist
+        }
+        return artists.first?.name
+    }
+
+    func siriContextualPlaylist() -> PlaylistWithTracks? {
+        ensureSiriLibraryLoaded()
+        if let activeId = activeContextualPlaylistId,
+           let matched = playlists.first(where: { $0.id == activeId }) {
+            return matched
+        }
+        return playlists.first(where: { !$0.tracks.isEmpty }) ?? playlists.first
+    }
+
+    func siriTracks(forAlbum album: AlbumRecord) -> [EffectiveTrack] {
+        let all = siriAllTracks()
+        let matches = all.filter { track in
+            if let albumId = album.id, track.raw.albumId == albumId {
+                return true
+            }
+            return track.album.caseInsensitiveCompare(album.title) == .orderedSame &&
+                track.albumArtist.caseInsensitiveCompare(album.albumArtist) == .orderedSame
+        }
+        return TrackSortOrder.trackNumber.sort(matches, ascending: true)
+    }
+
+    func siriTracks(forArtistName artistName: String) -> [EffectiveTrack] {
+        let all = siriAllTracks()
+        return all.filter { track in
+            track.artist.caseInsensitiveCompare(artistName) == .orderedSame ||
+                track.albumArtist.caseInsensitiveCompare(artistName) == .orderedSame ||
+                track.artist.localizedCaseInsensitiveContains(artistName)
+        }
+        .sorted { lhs, rhs in
+            if lhs.raw.playCount != rhs.raw.playCount {
+                return lhs.raw.playCount > rhs.raw.playCount
+            }
+            if lhs.isFavorite != rhs.isFavorite {
+                return lhs.isFavorite && !rhs.isFavorite
+            }
+            return (lhs.trackNumber ?? 0) < (rhs.trackNumber ?? 0)
+        }
+    }
 }
+

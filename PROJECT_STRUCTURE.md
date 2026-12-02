@@ -19,9 +19,13 @@
 │       └── verify-ci.yml              # Fast static verification of Swift sources, AppIcon & bundle ID
 ├── docs/
 │   ├── assets/
-│   │   ├── auric-banner.svg                   # Animated SVG project header banner
-│   │   ├── auric-library-sorting-preview.svg  # Vector preview of Library sorting, Playlists & App Interface
-│   │   └── auric-now-playing-preview.svg      # Vector preview of Now Playing, Word-Synced Lyrics & Queue
+│   │   └── auric-banner.svg                   # Animated SVG project header banner
+│   ├── screenshots/
+│   │   ├── home-library.png                   # Actual iOS screenshot: Home, Quick Play, Recently Added & Liquid Glass dock
+│   │   ├── now-playing-full-bleed.png         # Actual iOS screenshot: Now Playing — Full-Bleed Poster view
+│   │   ├── now-playing-floating.png           # Actual iOS screenshot: Now Playing — Floating Square Cover view
+│   │   ├── now-playing-lyrics.png             # Actual iOS screenshot: Word-Synced Karaoke Lyrics view
+│   │   └── settings-app-interface.png         # Actual iOS screenshot: Settings → App Interface customization view
 │   ├── ARCHITECTURE.md                # Deep-dive into AVAudioEngine, FLACParser, GRDB SQLite & UI layer
 │   ├── BUILD_AND_INSTALLATION.md      # Sideloading (AltStore/SideStore/Sideloadly) & local Xcode build guide
 │   └── TROUBLESHOOTING.md             # Build, sideloading, USB-C DAC & library indexing diagnostics
@@ -34,16 +38,17 @@
 │   │   ├── package_ipa.sh             # Multi-strategy unsigned IPA packager & archive verifier
 │   │   ├── verify_ios_project.py      # Static Swift delimiter, symbol, Info.plist & IPA pipeline verifier
 │   │   └── verify_with_marmelroy_zip.sh # Live marmelroy/Zip v2.1.2 extraction harness
-│   └── Auric/                         # === NATIVE iOS APPLICATION TARGET ("Auric" — 36 Swift Files) ===
+│   └── Auric/                         # === NATIVE iOS APPLICATION TARGET ("Auric" — 38 Swift Files) ===
 │       ├── App/
-│       │   ├── AuricApp.swift         # @main SwiftUI app entry point, root TabView, Mini Player accessory
-│       │   └── AppState.swift         # @Observable root state coordinator (library, playback, sorting, settings)
+│       │   ├── AuricApp.swift         # @main SwiftUI app entry point, root TabView, Mini Player accessory, Siri navigation
+│       │   └── AppState.swift         # @Observable root state coordinator (library, playback, sorting, settings, Siri)
 │       ├── Artwork/
-│       │   ├── AnimatedArtworkView.swift  # MotionArtworkView (cover art + optional local .mp4/.mov/.gif loop)
+│       │   ├── AnimatedArtworkView.swift  # Unified stage container for static & HLS/local animated covers
 │       │   └── ArtworkCache.swift     # Disk + memory downsampled artwork cache & K-Means palette extraction
 │       ├── Audio/
 │       │   ├── AudioDecoder.swift     # Native AVAudioFile / lossless PCM decoder pipeline
 │       │   ├── AudioPlayerEngine.swift# AVAudioEngine playback, gapless, crossfade, 6-band EQ, ReplayGain, Now Playing
+│       │   ├── PlaybackQueueController.swift # Single-source-of-truth queue state & Fisher-Yates shuffle
 │       │   └── SignalPath.swift       # Live audio format & bit-perfect signal path inspector model
 │       ├── Library/
 │       │   ├── FolderBookmarkManager.swift  # Security-scoped bookmarks for Files app / external USB-C drives
@@ -67,6 +72,8 @@
 │       │   └── Assets.xcassets/
 │       │       ├── AccentColor.colorset/
 │       │       └── AppIcon.appiconset/
+│       ├── Siri/
+│       │   └── AuricSiriIntents.swift # iOS 27 Siri, App Intents, AudioStartingIntent, AppShortcutsProvider & CoreSpotlight
 │       ├── UI/
 │       │   ├── Components/
 │       │   │   └── DesignSystem.swift # Apple Music Red theme, adaptive iOS 26 Liquid Glass modifiers, scrubber, volume, pickers
@@ -111,7 +118,7 @@
 
 - **Native Application Entry Point**: `ios/Auric/App/AuricApp.swift` (`@main struct AuricApp: App`).
 - **Root State Container**: `ios/Auric/App/AppState.swift` (`@MainActor @Observable final class AppState`).
-- **Xcode Project Spec**: `ios/project.yml` (managed with **XcodeGen**; auto-includes all 36 `.swift` files under `ios/Auric/`).
+- **Xcode Project Spec**: `ios/project.yml` (managed with **XcodeGen**; auto-includes all 38 `.swift` files under `ios/Auric/`).
 - **Target**: `Auric` (iOS Application)
   - **Bundle Identifier**: `com.paidguy.auric`
   - **Deployment Target**: `iOS 17.0` (iPhone & iPad, with `#if compiler(>=6.2)` / `if #available(iOS 26.0, *)` Liquid Glass `.glassEffect` & `.tabViewBottomAccessory` support)
@@ -194,9 +201,9 @@ xcodebuild archive \
 
 | Area | Path | Purpose |
 | :--- | :--- | :--- |
-| **Native iOS App** | `ios/Auric/**` | **Primary product** — all 36 Swift source files, SwiftUI views, audio engine, SQLite persistence, artwork, lyrics, and resources. |
+| **Native iOS App** | `ios/Auric/**` | **Primary product** — all 38 Swift source files, SwiftUI views, audio engine, Siri App Intents, SQLite persistence, artwork, lyrics, and resources. |
 | **iOS Project & Build Config** | `ios/project.yml`, `ios/scripts/**` | XcodeGen target spec, icon generator, IPA packager, and static verifier. |
 | **CI / Automation** | `.github/workflows/**` | Automated macOS IPA builds, live `marmelroy/Zip` verification, release pruning, and static checks. |
 | **Backend Server** | *(None)* | Auric is an offline-first native iOS app; optional metadata/lyrics lookups call public APIs directly from the iOS client. |
-| **Documentation** | `PROJECT_STRUCTURE.md`, `README.md`, `docs/**` | Architecture, build instructions, SVG visual previews, and project navigation. |
-| **Workspace Docs Host** | `package.json`, `scripts/docs-server.mjs` | Zero-dependency Node script serving `PROJECT_STRUCTURE.md` on port 3000 for container workspace preview environments. |
+| **Documentation & Screenshots** | `PROJECT_STRUCTURE.md`, `README.md`, `docs/**` | Architecture, build instructions, actual iOS screenshots (`docs/screenshots/`), and project navigation. |
+| **Workspace Docs Host** | `package.json`, `scripts/docs-server.mjs` | Zero-dependency Node script serving `PROJECT_STRUCTURE.md` and `docs/screenshots/` on port 3000 for container workspace preview environments. |

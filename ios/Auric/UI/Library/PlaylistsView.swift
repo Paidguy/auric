@@ -876,8 +876,9 @@ struct PlaylistDetailView: View {
                             .padding(.top, 2)
                         }
                     }
-                    .frame(maxWidth: .infinity)
+                    .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.vertical, 8)
+                    .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
                 }
@@ -1206,6 +1207,24 @@ struct PlaylistDetailView: View {
             if let pl = currentPlaylist {
                 SmartPlaylistEditorSheet(appState: appState, existingPlaylist: pl)
             }
+        }
+        .onAppear {
+            appState.activeContextualPlaylistId = playlistId
+        }
+        .onDisappear {
+            if appState.activeContextualPlaylistId == playlistId {
+                appState.activeContextualPlaylistId = nil
+            }
+        }
+        .userActivity(AuricUserActivityType.viewingPlaylist) { activity in
+            let playlistName = currentPlaylist?.playlist.name ?? "Playlist"
+            activity.title = playlistName
+            activity.isEligibleForSearch = true
+            activity.isEligibleForPrediction = true
+            activity.userInfo = [
+                "playlistId": playlistId,
+                "playlistName": playlistName
+            ]
         }
         .sheet(isPresented: $showAddTracksSheet) {
             PlaylistAddSongsSheet(playlistId: playlistId, appState: appState)

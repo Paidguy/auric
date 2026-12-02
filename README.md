@@ -33,12 +33,42 @@ A refined, offline-first **Swift & SwiftUI** music player for iPhone and iPad co
 
 ## Visual Overview
 
-Auric is built natively in SwiftUI for **iOS 17.0+** (with adaptive **iOS 26 Liquid Glass** `.glassEffect` and `.tabViewBottomAccessory` support), modeled directly after Apple Music's visual hierarchy, gesture physics, and typography.
+Auric is built natively in SwiftUI for **iOS 17.0+** (with adaptive **iOS 26 / iOS 27 Liquid Glass** `.glassEffect` and `.tabViewBottomAccessory` support), captured directly from the native iOS application:
 
 <div align="center">
-  <img src="docs/assets/auric-now-playing-preview.svg" alt="Auric Now Playing, Word-Synced Lyrics, and Playing Next Queue Preview" width="100%" />
-  <br /><br />
-  <img src="docs/assets/auric-library-sorting-preview.svg" alt="Auric Library Organisation, Non-Destructive Sorting, and App Interface Customisation Preview" width="100%" />
+  <table>
+    <tr>
+      <td align="center" width="33%">
+        <img src="docs/screenshots/home-library.png" alt="Auric Home Screen, Quick Play, Recently Added & Liquid Glass Tab Bar" width="100%" />
+        <br />
+        <sub><b>Home &amp; Liquid Glass Dock</b><br />Quick Play, Recently Added &amp; Floating Mini-Player</sub>
+      </td>
+      <td align="center" width="33%">
+        <img src="docs/screenshots/now-playing-full-bleed.png" alt="Auric Now Playing — Full-Bleed Hero Poster Presentation" width="100%" />
+        <br />
+        <sub><b>Now Playing — Full-Bleed Poster</b><br />Immersive Hero Stage &amp; Lossless Signal Badge</sub>
+      </td>
+      <td align="center" width="33%">
+        <img src="docs/screenshots/now-playing-floating.png" alt="Auric Now Playing — Floating Square Cover Presentation" width="100%" />
+        <br />
+        <sub><b>Now Playing — Floating Studio Card</b><br />Centered 1:1 Album Art &amp; Dynamic Mesh Backdrop</sub>
+      </td>
+    </tr>
+  </table>
+  <table>
+    <tr>
+      <td align="center" width="50%">
+        <img src="docs/screenshots/now-playing-lyrics.png" alt="Auric Word-Synced Karaoke Lyrics with Optical Depth Blur" width="76%" />
+        <br />
+        <sub><b>Word-Synced Karaoke Lyrics</b><br />60fps Syllable Sweep &amp; Optical Depth Blur</sub>
+      </td>
+      <td align="center" width="50%">
+        <img src="docs/screenshots/settings-app-interface.png" alt="Auric Settings — App Interface & Cover Presentation Customisation" width="76%" />
+        <br />
+        <sub><b>App Interface Customisation</b><br />Cover Styles, Backdrop Mesh &amp; Motion Artwork Controls</sub>
+      </td>
+    </tr>
+  </table>
 </div>
 
 ---
@@ -91,6 +121,12 @@ Auric is built natively in SwiftUI for **iOS 17.0+** (with adaptive **iOS 26 Liq
 - **6-Band Parametric Equalizer**: Biquad EQ (`60 Hz`, `230 Hz`, `910 Hz`, `3.6 kHz`, `10 kHz`, `16 kHz`) with `-12 dB` to `+12 dB` preamp headroom and built-in acoustic presets (`Flat`, `Acoustic`, `Bass Boost`, `Classical`, `Electronic`, `Jazz`, `Late Night`, `Loudness`, `Rock`, `Vocal Boost`, `Custom`).
 - **ReplayGain / Sound Check**: Supports **Off**, **Track Gain**, and **Album Gain** normalization modes with adjustable preamp (`-6 dB` to `+6 dB`).
 - **Live Signal Path Inspector**: Tap the Now Playing quality badge at any time to verify the 3-stage chain (**Source File** → **Auric Audio Engine** → **Hardware Output Route & Active Sample Rate**).
+
+### 9. iOS 27 Siri, App Intents & Spotlight Integration (`AuricSiriIntents.swift`)
+- **Voice & Natural-Language Playback (`AudioStartingIntent`)**: Play songs, albums, artists, playlists, favorites, lossless tracks, or contextual track numbers hands-free with Siri (`"Play Zaroor in Auric"`, `"Shuffle my favorites in Auric"`, `"Play track 3 in Auric"`).
+- **Contextual On-Screen Intelligence (`NSUserActivity` & `AppEntity`)**: Album, Artist, Playlist, and Now Playing screens donate live `NSUserActivity` and contextual state so commands like `"Play this album in Auric"`, `"Add this song to my favorites in Auric"`, and `"Play this song next in Auric"` act on what you are currently viewing or listening to.
+- **Complete Transport & Queue Voice Control**: Pause, resume, skip forward/back, toggle Fisher–Yates shuffle, change repeat mode (`Off`, `Repeat All`, `Repeat One`), enqueue songs (`Play Next` / `Add to Queue`), favorite tracks,add songs to playlists, and search or open library views by voice.
+- **CoreSpotlight Indexing (`IndexedEntity` & `CSSearchableIndex`)**: Automatically indexes songs, albums, artists, and playlists on-device so your local library is searchable from iOS Spotlight and Siri entity resolution with zero cloud dependencies.
 
 ---
 
@@ -176,7 +212,7 @@ For an in-depth technical walkthrough of every subsystem, see **[`docs/ARCHITECT
 
 ## Repository Structure
 
-All application code lives under `ios/Auric/` (**36 Swift source files** organized by architectural domain):
+All application code lives under `ios/Auric/` (**38 Swift source files** organized by architectural domain):
 
 ```text
 .
@@ -187,7 +223,8 @@ All application code lives under `ios/Auric/` (**36 Swift source files** organiz
 │       ├── build-ios.yml                # Automated macOS XcodeGen + xcodebuild IPA release pipeline
 │       └── verify-ci.yml                # Fast static verification of Swift sources, AppIcon & bundle ID
 ├── docs/
-│   ├── assets/                          # SVG hero banner & interface previews
+│   ├── assets/                          # SVG hero banner
+│   ├── screenshots/                     # Real iOS application screenshots (Home, Now Playing, Lyrics, Settings)
 │   ├── ARCHITECTURE.md                  # Audio engine, FLAC parser & GRDB database architecture
 │   ├── BUILD_AND_INSTALLATION.md        # Sideloading, XcodeGen & CI build instructions
 │   └── TROUBLESHOOTING.md               # Build, sideloading & USB-C DAC diagnostics
@@ -200,15 +237,16 @@ All application code lives under `ios/Auric/` (**36 Swift source files** organiz
 │   │   ├── package_ipa.sh               # Multi-strategy unsigned IPA packager & extractor test runner
 │   │   ├── verify_ios_project.py        # Static Swift delimiter, symbol, Info.plist & bundle ID verifier
 │   │   └── verify_with_marmelroy_zip.sh # Live marmelroy/Zip v2.1.2 extraction harness
-│   └── Auric/                           # === Native iOS Application Target (36 Swift Files) ===
+│   └── Auric/                           # === Native iOS Application Target (38 Swift Files) ===
 │       ├── App/                         # AuricApp.swift (@main), AppState.swift (@Observable coordinator)
 │       ├── Artwork/                     # ArtworkCache.swift (palette + caching), AnimatedArtworkView.swift
-│       ├── Audio/                       # AudioPlayerEngine.swift, AudioDecoder.swift, SignalPath.swift
+│       ├── Audio/                       # AudioPlayerEngine.swift, PlaybackQueueController.swift, AudioDecoder.swift, SignalPath.swift
 │       ├── Library/                     # FolderBookmarkManager, LibraryScanner, M3UPlaylistCodec, SmartPlaylistEvaluator
 │       ├── Lyrics/                      # LyricsProvider.swift, TTMLParser.swift, LRCParser.swift
 │       ├── Metadata/                    # FLACParser.swift, AVMetadataExtractor, AudioMetadataModels, MusicBrainzService
 │       ├── Persistence/                 # AppDatabase.swift (GRDB SQLite + FTS5), Models.swift
 │       ├── Resources/                   # Info.plist, Assets.xcassets (AppIcon & AccentColor)
+│       ├── Siri/                        # AuricSiriIntents.swift (iOS 27 App Intents, AppShortcutsProvider & CoreSpotlight)
 │       ├── UI/
 │       │   ├── Components/              # DesignSystem.swift (theme, Liquid Glass modifiers, scrubber, volume)
 │       │   ├── Home/                    # HomeView.swift
@@ -235,8 +273,9 @@ All application code lives under `ios/Auric/` (**36 Swift source files** organiz
 
 | Layer | Technology | Purpose |
 | :--- | :--- | :--- |
-| **Language & UI** | **Swift 5.0+ & SwiftUI** (`@Observable`, `async`/`await`, `actor`) | Declarative native iOS 17.0+ & iOS 26 Liquid Glass interface |
+| **Language & UI** | **Swift 5.0+ & SwiftUI** (`@Observable`, `async`/`await`, `actor`) | Declarative native iOS 17.0+ & iOS 26/27 Liquid Glass interface |
 | **Audio Engine** | **CoreAudio & `AVAudioEngine`** (`AVAudioPlayerNode`, `AVAudioUnitEQ`) | Bit-perfect hardware sample-rate routing, gapless queue, 6-band EQ |
+| **Siri & Spotlight** | **`AppIntents`, `AppShortcutsProvider` & `CoreSpotlight`** | Voice playback, queue control, contextual actions & Spotlight indexing |
 | **Database & Search** | **[`GRDB.swift`](https://github.com/groue/GRDB.swift) (`v6.29.3`)** | Concurrent SQLite WAL persistence & `FTS5` full-text prefix search |
 | **Binary Tag Parsing** | **Pure-Swift `FLACParser` + `AVFoundation`** | Zero-dependency FLAC `STREAMINFO`, `VORBIS_COMMENT` & `PICTURE` parser |
 | **Lyrics Parsing** | **`TTMLParser` & `LRCParser`** | Word-by-word XML `.ttml` and synced/enhanced `.lrc` engines |
