@@ -659,6 +659,9 @@ def verify_siri_and_screenshots(repo_root: Path, auric_dir: Path) -> list[str]:
     phrases_block_idx = siri_src.find("struct AuricShortcutsProvider: AppShortcutsProvider")
     if phrases_block_idx != -1:
         shortcuts_src = siri_src[phrases_block_idx:]
+        shortcut_count = len(re.findall(r"\bAppShortcut\s*\(", shortcuts_src))
+        if shortcut_count > 10:
+            errors.append(f"AuricShortcutsProvider declares {shortcut_count} AppShortcuts; iOS allows at most 10")
         for m in re.finditer(r'"([^"\n]*\\\(\.[^"\n]*)"', shortcuts_src):
             phrase = m.group(1)
             if "\\(.applicationName)" not in phrase:
@@ -702,6 +705,5 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
-
 
 
