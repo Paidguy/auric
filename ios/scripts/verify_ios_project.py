@@ -189,14 +189,21 @@ def verify_cross_file_member_references(auric_dir: Path) -> list[str]:
     app_state_file = auric_dir / "App" / "AppState.swift"
     engine_file = auric_dir / "Audio" / "AudioPlayerEngine.swift"
     formatters_file = auric_dir / "Utilities" / "Formatters.swift"
+    siri_file = auric_dir / "Siri" / "AuricSiriIntents.swift"
 
     app_state_members = extract_type_members(app_state_file.read_text(encoding="utf-8"), "AppState")
     engine_members = extract_type_members(engine_file.read_text(encoding="utf-8"), "AudioPlayerEngine")
     formatter_members = extract_type_members(formatters_file.read_text(encoding="utf-8"), "Formatters")
+    siri_resolver_members = (
+        extract_type_members(siri_file.read_text(encoding="utf-8"), "AuricSiriLibraryResolver")
+        if siri_file.exists()
+        else set()
+    )
 
     app_state_ref_re = re.compile(r"(?:\$?appState)\.([A-Za-z_][A-Za-z0-9_]*)\b")
     engine_ref_re = re.compile(r"(?:\$?audioEngine|\$?bindableEngine)\.([A-Za-z_][A-Za-z0-9_]*)\b")
     formatter_ref_re = re.compile(r"\bFormatters\.([A-Za-z_][A-Za-z0-9_]*)\b")
+    siri_resolver_ref_re = re.compile(r"\bAuricSiriLibraryResolver\.([A-Za-z_][A-Za-z0-9_]*)\b")
     ns_enumerator_for_in_re = re.compile(r"\bfor\s+[^\n{};]+\s+in\s+enumerator\b")
 
     for sf in sorted(auric_dir.rglob("*.swift")):
@@ -230,9 +237,16 @@ def verify_cross_file_member_references(auric_dir: Path) -> list[str]:
                 line_no = raw.count("\n", 0, m.start()) + 1
                 errors.append(f"{sf}:{line_no}: Unknown Formatters member 'Formatters.{member}'")
 
+        for m in siri_resolver_ref_re.finditer(cleaned):
+            member = m.group(1)
+            if siri_resolver_members and member not in siri_resolver_members:
+                line_no = raw.count("\n", 0, m.start()) + 1
+                errors.append(f"{sf}:{line_no}: Unknown AuricSiriLibraryResolver member 'AuricSiriLibraryResolver.{member}'")
+
     print(
         f"✓ Verified cross-file member references (AppState: {len(app_state_members)} members, "
-        f"AudioPlayerEngine: {len(engine_members)} members, Formatters: {len(formatter_members)} members)"
+        f"AudioPlayerEngine: {len(engine_members)} members, Formatters: {len(formatter_members)} members, "
+        f"AuricSiriLibraryResolver: {len(siri_resolver_members)} members)"
     )
     return errors
 
@@ -598,6 +612,9 @@ def verify_siri_and_screenshots(repo_root: Path, auric_dir: Path) -> list[str]:
         return errors
 
     siri_src = siri_file.read_text(encoding="utf-8")
+    if "AudioStartingIntent" in siri_src:
+        errors.append("AuricSiriIntents.swift must use 'AudioPlaybackIntent' instead of deprecated 'AudioStartingIntent'")
+
     required_siri_contracts = [
         "import AppIntents",
         "import CoreSpotlight",
@@ -605,21 +622,25 @@ def verify_siri_and_screenshots(repo_root: Path, auric_dir: Path) -> list[str]:
         "struct AuricAlbumEntity: AppEntity, IndexedEntity",
         "struct AuricArtistEntity: AppEntity, IndexedEntity",
         "struct AuricPlaylistEntity: AppEntity, IndexedEntity",
+        "static func == (lhs: AuricSongEntity, rhs: AuricSongEntity) -> Bool",
+        "static func == (lhs: AuricAlbumEntity, rhs: AuricAlbumEntity) -> Bool",
+        "static func == (lhs: AuricArtistEntity, rhs: AuricArtistEntity) -> Bool",
+        "static func == (lhs: AuricPlaylistEntity, rhs: AuricPlaylistEntity) -> Bool",
         "actor AuricSpotlightIndexer",
-        "struct AuricPlaySongIntent: AudioStartingIntent",
-        "struct AuricPlayAlbumIntent: AudioStartingIntent",
-        "struct AuricPlayArtistIntent: AudioStartingIntent",
-        "struct AuricPlayPlaylistIntent: AudioStartingIntent",
-        "struct AuricPlayFavoritesIntent: AudioStartingIntent",
-        "struct AuricPlayMusicQueryIntent: AudioStartingIntent",
-        "struct AuricPlayContextualTrackNumberIntent: AudioStartingIntent",
-        "struct AuricResumePlaybackIntent: AudioStartingIntent",
+        "struct AuricPlaySongIntent: AudioPlaybackIntent",
+        "struct AuricPlayAlbumIntent: AudioPlaybackIntent",
+        "struct AuricPlayArtistIntent: AudioPlaybackIntent",
+        "struct AuricPlayPlaylistIntent: AudioPlaybackIntent",
+        "struct AuricPlayFavoritesIntent: AudioPlaybackIntent",
+        "struct AuricPlayMusicQueryIntent: AudioPlaybackIntent",
+        "struct AuricPlayContextualTrackNumberIntent: AudioPlaybackIntent",
+        "struct AuricResumePlaybackIntent: AudioPlaybackIntent",
         "struct AuricPausePlaybackIntent: AppIntent",
-        "struct AuricNextTrackIntent: AudioStartingIntent",
-        "struct AuricPreviousTrackIntent: AudioStartingIntent",
+        "struct AuricNextTrackIntent: AudioPlaybackIntent",
+        "struct AuricPreviousTrackIntent: AudioPlaybackIntent",
         "struct AuricSetShuffleIntent: AppIntent",
         "struct AuricSetRepeatModeIntent: AppIntent",
-        "struct AuricQueueSongIntent: AudioStartingIntent",
+        "struct AuricQueueSongIntent: AudioPlaybackIntent",
         "struct AuricFavoriteSongIntent: AppIntent",
         "struct AuricAddSongToPlaylistIntent: AppIntent",
         "struct AuricSearchLibraryIntent: AppIntent",

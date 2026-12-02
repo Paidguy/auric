@@ -2144,7 +2144,7 @@ final class AppState {
         ensureSiriLibraryLoaded()
         return artists.map { record in
             let portraitKey = artistProfile(for: record.name)?.portraitArtworkKey ?? record.representativeArtworkKey
-            return AuricArtistEntity(from: record, portraitArtworkKey: portraitKey)
+            return AuricArtistEntity(artist: record, portraitArtworkKey: portraitKey)
         }
     }
 
@@ -2155,36 +2155,40 @@ final class AppState {
 
     func siriResolveTrack(for entity: AuricSongEntity) -> EffectiveTrack? {
         let all = siriAllTracks()
-        if let exact = all.first(where: { $0.id == entity.id }) {
+        if let exact = all.first(where: { $0.id == entity.trackId || "track:\($0.id)" == entity.id }) {
             return exact
         }
-        return AuricSiriLibraryResolver.bestMatchingTracks(query: entity.title, in: all).first
+        return AuricSiriLibraryResolver.rankTracks(query: entity.title, in: all).first
     }
 
     func siriResolveAlbum(for entity: AuricAlbumEntity) -> AlbumRecord? {
         let all = siriAllAlbums()
-        if let exact = all.first(where: { $0.id == entity.id }) {
+        if let exact = all.first(where: {
+            ($0.id != nil && $0.id == entity.albumId) || AuricAlbumEntity(album: $0).id == entity.id
+        }) {
             return exact
         }
-        return AuricSiriLibraryResolver.bestMatchingAlbums(query: entity.title, in: all).first
+        return AuricSiriLibraryResolver.rankAlbums(query: entity.title, in: all).first
     }
 
     func siriResolveArtist(for entity: AuricArtistEntity) -> ArtistRecord? {
         ensureSiriLibraryLoaded()
-        if let exact = artists.first(where: { $0.name.caseInsensitiveCompare(entity.name) == .orderedSame }) {
+        if let exact = artists.first(where: {
+            ($0.id != nil && $0.id == entity.artistId) || $0.name.caseInsensitiveCompare(entity.name) == .orderedSame
+        }) {
             return exact
         }
-        let matches = AuricSiriLibraryResolver.bestMatchingArtists(query: entity.name, in: siriAllArtistEntities())
+        let matches = AuricSiriLibraryResolver.rankArtistEntities(query: entity.name, in: siriAllArtistEntities())
         guard let best = matches.first else { return nil }
         return artists.first(where: { $0.name.caseInsensitiveCompare(best.name) == .orderedSame })
     }
 
     func siriResolvePlaylist(for entity: AuricPlaylistEntity) -> PlaylistWithTracks? {
         let all = siriAllPlaylists()
-        if let exact = all.first(where: { $0.id == entity.id }) {
+        if let exact = all.first(where: { $0.id == entity.playlistId || "playlist:\($0.id)" == entity.id }) {
             return exact
         }
-        return AuricSiriLibraryResolver.bestMatchingPlaylists(query: entity.name, in: all).first
+        return AuricSiriLibraryResolver.rankPlaylists(query: entity.name, in: all).first
     }
 
     func siriContextualOrCurrentAlbum() -> AlbumRecord? {

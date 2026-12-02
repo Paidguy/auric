@@ -201,6 +201,14 @@ struct AuricSongEntity: AppEntity, IndexedEntity, Identifiable, Hashable, Sendab
         }
         return attrs
     }
+
+    static func == (lhs: AuricSongEntity, rhs: AuricSongEntity) -> Bool {
+        lhs.id == rhs.id
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
+    }
 }
 
 struct AuricSongEntityQuery: EntityStringQuery, EnumerableEntityQuery {
@@ -322,6 +330,14 @@ struct AuricAlbumEntity: AppEntity, IndexedEntity, Identifiable, Hashable, Senda
         }
         return attrs
     }
+
+    static func == (lhs: AuricAlbumEntity, rhs: AuricAlbumEntity) -> Bool {
+        lhs.id == rhs.id
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
+    }
 }
 
 struct AuricAlbumEntityQuery: EntityStringQuery, EnumerableEntityQuery {
@@ -435,6 +451,14 @@ struct AuricArtistEntity: AppEntity, IndexedEntity, Identifiable, Hashable, Send
         }
         return attrs
     }
+
+    static func == (lhs: AuricArtistEntity, rhs: AuricArtistEntity) -> Bool {
+        lhs.id == rhs.id
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
+    }
 }
 
 struct AuricArtistEntityQuery: EntityStringQuery, EnumerableEntityQuery {
@@ -544,6 +568,14 @@ struct AuricPlaylistEntity: AppEntity, IndexedEntity, Identifiable, Hashable, Se
             attrs.thumbnailURL = thumbURL
         }
         return attrs
+    }
+
+    static func == (lhs: AuricPlaylistEntity, rhs: AuricPlaylistEntity) -> Bool {
+        lhs.id == rhs.id
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
     }
 }
 
@@ -689,6 +721,22 @@ enum AuricSiriLibraryResolver {
             }
             .map(\.playlist)
     }
+
+    static func bestMatchingTracks(query: String, in tracks: [EffectiveTrack]) -> [EffectiveTrack] {
+        rankTracks(query: query, in: tracks)
+    }
+
+    static func bestMatchingAlbums(query: String, in albums: [AlbumRecord]) -> [AlbumRecord] {
+        rankAlbums(query: query, in: albums)
+    }
+
+    static func bestMatchingArtists(query: String, in artists: [AuricArtistEntity]) -> [AuricArtistEntity] {
+        rankArtistEntities(query: query, in: artists)
+    }
+
+    static func bestMatchingPlaylists(query: String, in playlists: [PlaylistWithTracks]) -> [PlaylistWithTracks] {
+        rankPlaylists(query: query, in: playlists)
+    }
 }
 
 actor AuricSpotlightIndexer {
@@ -780,9 +828,9 @@ actor AuricSpotlightIndexer {
     }
 }
 
-// MARK: - 6. Siri Audio Playback Intents (AudioStartingIntent)
+// MARK: - 6. Siri Audio Playback Intents (AudioPlaybackIntent)
 
-struct AuricPlaySongIntent: AudioStartingIntent {
+struct AuricPlaySongIntent: AudioPlaybackIntent {
     static var title: LocalizedStringResource = "Play Song in Auric"
     static var description = IntentDescription(
         "Plays a specific song from your offline Auric music library.",
@@ -840,7 +888,7 @@ struct AuricPlaySongIntent: AudioStartingIntent {
     }
 }
 
-struct AuricPlayAlbumIntent: AudioStartingIntent {
+struct AuricPlayAlbumIntent: AudioPlaybackIntent {
     static var title: LocalizedStringResource = "Play Album in Auric"
     static var description = IntentDescription(
         "Plays an album from your offline Auric library, or plays the album currently open on screen.",
@@ -898,7 +946,7 @@ struct AuricPlayAlbumIntent: AudioStartingIntent {
     }
 }
 
-struct AuricPlayArtistIntent: AudioStartingIntent {
+struct AuricPlayArtistIntent: AudioPlaybackIntent {
     static var title: LocalizedStringResource = "Play Artist in Auric"
     static var description = IntentDescription(
         "Plays songs by a specific artist from your offline Auric library, or the artist currently open on screen.",
@@ -953,7 +1001,7 @@ struct AuricPlayArtistIntent: AudioStartingIntent {
     }
 }
 
-struct AuricPlayPlaylistIntent: AudioStartingIntent {
+struct AuricPlayPlaylistIntent: AudioPlaybackIntent {
     static var title: LocalizedStringResource = "Play Playlist in Auric"
     static var description = IntentDescription(
         "Plays a manual or smart playlist from your offline Auric library, or the playlist currently open on screen.",
@@ -1009,7 +1057,7 @@ struct AuricPlayPlaylistIntent: AudioStartingIntent {
     }
 }
 
-struct AuricPlayFavoritesIntent: AudioStartingIntent {
+struct AuricPlayFavoritesIntent: AudioPlaybackIntent {
     static var title: LocalizedStringResource = "Play Favorite Songs in Auric"
     static var description = IntentDescription(
         "Plays or shuffles all songs marked as Favorites in your Auric library.",
@@ -1044,7 +1092,7 @@ struct AuricPlayFavoritesIntent: AudioStartingIntent {
     }
 }
 
-struct AuricPlayMusicQueryIntent: AudioStartingIntent {
+struct AuricPlayMusicQueryIntent: AudioPlaybackIntent {
     static var title: LocalizedStringResource = "Search and Play Music in Auric"
     static var description = IntentDescription(
         "Resolves a natural voice request (song, artist, album, playlist, favorites, lossless, or current screen context) and starts playback in Auric.",
@@ -1262,7 +1310,7 @@ struct AuricPlayMusicQueryIntent: AudioStartingIntent {
     }
 }
 
-struct AuricPlayContextualTrackNumberIntent: AudioStartingIntent {
+struct AuricPlayContextualTrackNumberIntent: AudioPlaybackIntent {
     static var title: LocalizedStringResource = "Play Track Number in Auric"
     static var description = IntentDescription(
         "Plays a specific track number from the album or playlist currently open on screen, or from your active playback queue.",
@@ -1317,7 +1365,7 @@ struct AuricPlayContextualTrackNumberIntent: AudioStartingIntent {
 
 // MARK: - 7. Playback Transport, Queue, Shuffle & Repeat Intents
 
-struct AuricResumePlaybackIntent: AudioStartingIntent {
+struct AuricResumePlaybackIntent: AudioPlaybackIntent {
     static var title: LocalizedStringResource = "Resume Music in Auric"
     static var description = IntentDescription(
         "Resumes your current playback queue in Auric, or starts playing your library if nothing is active.",
@@ -1370,7 +1418,7 @@ struct AuricPausePlaybackIntent: AppIntent {
     }
 }
 
-struct AuricNextTrackIntent: AudioStartingIntent {
+struct AuricNextTrackIntent: AudioPlaybackIntent {
     static var title: LocalizedStringResource = "Next Track in Auric"
     static var description = IntentDescription(
         "Skips to the next song in your Auric playback queue.",
@@ -1392,7 +1440,7 @@ struct AuricNextTrackIntent: AudioStartingIntent {
     }
 }
 
-struct AuricPreviousTrackIntent: AudioStartingIntent {
+struct AuricPreviousTrackIntent: AudioPlaybackIntent {
     static var title: LocalizedStringResource = "Previous Track in Auric"
     static var description = IntentDescription(
         "Restarts the current track or returns to the previous track in your Auric playback queue.",
@@ -1480,7 +1528,7 @@ struct AuricSetRepeatModeIntent: AppIntent {
     }
 }
 
-struct AuricQueueSongIntent: AudioStartingIntent {
+struct AuricQueueSongIntent: AudioPlaybackIntent {
     static var title: LocalizedStringResource = "Queue Song in Auric"
     static var description = IntentDescription(
         "Inserts a song to play immediately next or appends it to the end of your Auric playback queue.",

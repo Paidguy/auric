@@ -73,7 +73,7 @@
 │       │       ├── AccentColor.colorset/
 │       │       └── AppIcon.appiconset/
 │       ├── Siri/
-│       │   └── AuricSiriIntents.swift # iOS 27 Siri, App Intents, AudioStartingIntent, AppShortcutsProvider & CoreSpotlight
+│       │   └── AuricSiriIntents.swift # iOS 27 Siri, App Intents, AudioPlaybackIntent, AppShortcutsProvider & CoreSpotlight
 │       ├── UI/
 │       │   ├── Components/
 │       │   │   └── DesignSystem.swift # Apple Music Red theme, adaptive iOS 26 Liquid Glass modifiers, scrubber, volume, pickers
