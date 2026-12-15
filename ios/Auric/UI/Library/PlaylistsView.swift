@@ -76,7 +76,11 @@ struct PlaylistsListView: View {
 
     var body: some View {
         List {
-            if appState.playlists.isEmpty {
+            if !isSearchActive && !appState.favoriteTracks.isEmpty {
+                favoriteSongsRow
+            }
+
+            if appState.playlists.isEmpty && appState.favoriteTracks.isEmpty {
                 ContentUnavailableView {
                     Label("No Playlists", systemImage: "music.note.list")
                 } description: {
@@ -96,34 +100,13 @@ struct PlaylistsListView: View {
                     }
                     .auricPrimaryGlassButton()
                 }
-            } else if displayedPlaylists.isEmpty {
+            } else if displayedPlaylists.isEmpty && isSearchActive {
                 ContentUnavailableView(
                     "No Matching Playlists",
                     systemImage: "magnifyingglass",
                     description: Text("Try searching for a different playlist name.")
                 )
-            } else {
-                Section {
-                    HStack {
-                        Text("\(displayedPlaylists.count) \(displayedPlaylists.count == 1 ? "Playlist" : "Playlists")")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Menu {
-                            playlistListSortMenuContent
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "arrow.up.arrow.down")
-                                    .font(.system(size: 10, weight: .bold))
-                                Text("\(sortOrder.rawValue) · \(sortOrder.directionLabel(ascending: sortAscending))")
-                                    .font(.caption.weight(.semibold))
-                            }
-                            .foregroundStyle(AuricTheme.appleMusicRed)
-                        }
-                    }
-                    .listRowSeparator(.hidden)
-                }
-
+            } else if !displayedPlaylists.isEmpty {
                 if !isSearchActive {
                     ForEach(displayedPlaylists) { pl in
                         playlistRow(pl)
@@ -399,6 +382,45 @@ struct PlaylistsListView: View {
         playlistBeingEdited = pl
     }
 
+    private var favoriteSongsRow: some View {
+        NavigationLink {
+            FavoritesBrowserView(appState: appState)
+        } label: {
+            HStack(spacing: 14) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [Color(white: 0.96), Color(white: 0.88)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                    Image(systemName: "star.fill")
+                        .font(.system(size: 26, weight: .semibold))
+                        .foregroundStyle(AuricTheme.appleMusicRed)
+                }
+                .frame(width: 58, height: 58)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+                )
+
+                VStack(alignment: .leading, spacing: 2.5) {
+                    Text("Favorite Songs")
+                        .font(.system(size: 17, weight: .medium))
+                        .lineLimit(1)
+
+                    Text("\(appState.favoriteTracks.count) \(appState.favoriteTracks.count == 1 ? "song" : "songs")")
+                        .font(.system(size: 14, weight: .regular))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .padding(.vertical, 3)
+        }
+    }
+
     private func playlistRow(_ pl: PlaylistWithTracks) -> some View {
         NavigationLink {
             PlaylistDetailView(playlistId: pl.id, appState: appState)
@@ -406,16 +428,15 @@ struct PlaylistsListView: View {
             HStack(spacing: 14) {
                 PlaylistMosaicCoverView(
                     artworkKeys: pl.artworkKeys,
-                    cornerRadius: 9,
+                    cornerRadius: 8,
                     isSmartPlaylist: pl.playlist.isSmart
                 )
                 .frame(width: 58, height: 58)
-                .shadow(color: Color.black.opacity(0.10), radius: 5, x: 0, y: 2)
 
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 2.5) {
                     HStack(spacing: 6) {
                         Text(pl.playlist.name)
-                            .font(.body.weight(.medium))
+                            .font(.system(size: 17, weight: .medium))
                             .lineLimit(1)
 
                         if pl.playlist.isSmart {
@@ -426,8 +447,9 @@ struct PlaylistsListView: View {
                     }
 
                     Text("\(pl.tracks.count) \(pl.tracks.count == 1 ? "song" : "songs") · \(Formatters.formatDuration(pl.totalDuration))")
-                        .font(.caption)
+                        .font(.system(size: 14, weight: .regular))
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
             }
             .padding(.vertical, 3)
@@ -636,9 +658,17 @@ struct PlaylistDetailView: View {
     @State private var editedArtworkKey: String?
     @State private var filterText = ""
     @State private var isReorderingTracks = false
+    @State private var palette: ArtworkPalette = .defaultAuric
 
     private var currentPlaylist: PlaylistWithTracks? {
         appState.playlists.first(where: { $0.id == playlistId })
+    }
+
+    private var hasColorWash: Bool {
+        if let firstKey = currentPlaylist?.artworkKeys.first, !firstKey.isEmpty {
+            return true
+        }
+        return false
     }
 
     private var sortPref: PlaylistSortPreference {
@@ -771,67 +801,64 @@ struct PlaylistDetailView: View {
     }
 
     var body: some View {
+        let darkWash = hasColorWash
+
         List {
             if let pl = currentPlaylist {
                 let displayedTracks = sortedAndFilteredTracks(for: pl)
 
                 Section {
-                    VStack(spacing: 18) {
+                    VStack(spacing: 16) {
                         Button {
                             openCoverAndHeaderEditor(for: pl)
                         } label: {
-                            ZStack(alignment: .bottomTrailing) {
-                                PlaylistMosaicCoverView(
-                                    artworkKeys: pl.artworkKeys,
-                                    cornerRadius: appState.coverCornerRadiusPreset.radiusPoints,
-                                    isSmartPlaylist: pl.playlist.isSmart
-                                )
-                                .frame(width: 244, height: 244)
-                                .shadow(color: .black.opacity(0.28), radius: 22, x: 0, y: 12)
-
-                                Image(systemName: "crop")
-                                    .font(.system(size: 12, weight: .bold))
-                                    .foregroundStyle(.white)
-                                    .padding(8)
-                                    .background(.ultraThinMaterial, in: Circle())
-                                    .padding(10)
-                            }
+                            PlaylistMosaicCoverView(
+                                artworkKeys: pl.artworkKeys,
+                                cornerRadius: 12,
+                                isSmartPlaylist: pl.playlist.isSmart
+                            )
+                            .frame(width: 248, height: 248)
+                            .shadow(color: .black.opacity(0.32), radius: 22, x: 0, y: 12)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.98))
                         .accessibilityLabel("Edit playlist cover and title")
 
-                        VStack(spacing: 6) {
+                        VStack(spacing: 5) {
                             Text(pl.playlist.name)
-                                .font(.title2.bold())
+                                .font(.system(size: 22, weight: .bold))
+                                .tracking(-0.3)
+                                .foregroundStyle(darkWash ? Color.white : Color.primary)
                                 .multilineTextAlignment(.center)
 
                             if let details = pl.playlist.details, !details.isEmpty {
                                 Text(details)
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
+                                    .font(.system(size: 17, weight: .regular))
+                                    .foregroundStyle(darkWash ? Color.white.opacity(0.84) : Color.secondary)
                                     .multilineTextAlignment(.center)
                                     .padding(.horizontal, 12)
                             }
 
                             HStack(spacing: 6) {
-                                Text("\(pl.tracks.count) \(pl.tracks.count == 1 ? "song" : "songs")")
+                                Text("\(pl.tracks.count) \(pl.tracks.count == 1 ? "SONG" : "SONGS")")
                                 Text("·")
-                                Text(Formatters.formatDuration(pl.totalDuration))
+                                Text(Formatters.formatDuration(pl.totalDuration).uppercased())
                                 if pl.losslessCount > 0 {
                                     Text("·")
                                     HStack(spacing: 3) {
                                         Image(systemName: "waveform")
                                             .font(.system(size: 9, weight: .bold))
-                                        Text(pl.losslessCount == pl.tracks.count ? "Lossless" : "\(pl.losslessCount) Lossless")
+                                        Text(pl.losslessCount == pl.tracks.count ? "LOSSLESS" : "\(pl.losslessCount) LOSSLESS")
                                     }
                                 }
                             }
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 12, weight: .semibold))
+                            .tracking(0.3)
+                            .foregroundStyle(darkWash ? Color.white.opacity(0.60) : Color.secondary)
+                            .padding(.top, 2)
                         }
 
                         if !displayedTracks.isEmpty {
-                            AuricPlayShuffleBar(
+                            AuricAppleMusicActionCluster(
                                 onPlay: {
                                     if let first = displayedTracks.first(where: { $0.isSupported }) {
                                         appState.audioEngine.play(track: first, inQueue: displayedTracks)
@@ -839,8 +866,20 @@ struct PlaylistDetailView: View {
                                 },
                                 onShuffle: {
                                     appState.audioEngine.playShuffled(tracks: displayedTracks)
-                                }
+                                },
+                                trailingIcon: pl.playlist.isSmart ? "sparkles" : "plus",
+                                trailingAccessibilityLabel: pl.playlist.isSmart ? "Edit Smart Rules" : "Add Songs",
+                                onTrailingTap: {
+                                    if pl.playlist.isSmart {
+                                        showEditSmartSheet = true
+                                    } else {
+                                        showAddTracksSheet = true
+                                    }
+                                },
+                                isOnDarkTintedSurface: darkWash,
+                                accentTextColor: palette.backgroundBottom
                             )
+                            .padding(.top, 2)
                         } else if !pl.playlist.isSmart && pl.tracks.isEmpty {
                             Button {
                                 Haptics.lightImpact()
@@ -856,19 +895,19 @@ struct PlaylistDetailView: View {
                             .buttonStyle(ScaleTouchButtonStyle())
                         }
 
-                        if !pl.tracks.isEmpty {
+                        if !pl.tracks.isEmpty && (sortPref.order != .customOrder || !sortPref.ascending) {
                             HStack(spacing: 10) {
-                                playlistSortMenu(for: pl, displayedTracks: displayedTracks)
+                                playlistSortMenu(for: pl, displayedTracks: displayedTracks, darkWash: darkWash)
 
                                 Spacer()
 
-                                if !pl.playlist.isSmart && (sortPref.order != .customOrder || !sortPref.ascending) {
+                                if !pl.playlist.isSmart {
                                     Button {
                                         updateSortPreference(order: .customOrder, ascending: true)
                                     } label: {
                                         Text("Reset to Manual")
                                             .font(.caption.weight(.semibold))
-                                            .foregroundStyle(AuricTheme.appleMusicRed)
+                                            .foregroundStyle(darkWash ? Color.white.opacity(0.85) : AuricTheme.appleMusicRed)
                                     }
                                     .buttonStyle(.plain)
                                 }
@@ -877,8 +916,8 @@ struct PlaylistDetailView: View {
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .center)
-                    .padding(.vertical, 8)
-                    .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
+                    .padding(.vertical, 6)
+                    .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 10, trailing: 20))
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
                 }
@@ -890,9 +929,19 @@ struct PlaylistDetailView: View {
                             systemImage: "magnifyingglass",
                             description: Text("No songs in this playlist match \"\(filterText)\".")
                         )
+                        .listRowBackground(Color.clear)
                     } else if pl.playlist.isSmart {
                         ForEach(displayedTracks) { track in
-                            TrackRowView(track: track, appState: appState, queueContext: displayedTracks)
+                            TrackRowView(
+                                track: track,
+                                appState: appState,
+                                queueContext: displayedTracks,
+                                onDarkTintedSurface: darkWash,
+                                showLeadingFavoriteStar: true
+                            )
+                            .listRowBackground(Color.clear)
+                            .listRowSeparatorTint(darkWash ? Color.white.opacity(0.14) : nil)
+                            .listRowInsets(EdgeInsets(top: 2, leading: 10, bottom: 2, trailing: 14))
                         }
                     } else if !isSearchActive {
                         ForEach(displayedTracks) { track in
@@ -900,10 +949,15 @@ struct PlaylistDetailView: View {
                                 track: track,
                                 appState: appState,
                                 queueContext: displayedTracks,
+                                onDarkTintedSurface: darkWash,
+                                showLeadingFavoriteStar: true,
                                 onRemoveFromPlaylist: {
                                     appState.removeTrack(track.id, fromPlaylist: pl.id)
                                 }
                             )
+                            .listRowBackground(Color.clear)
+                            .listRowSeparatorTint(darkWash ? Color.white.opacity(0.14) : nil)
+                            .listRowInsets(EdgeInsets(top: 2, leading: 10, bottom: 2, trailing: 14))
                             .swipeActions(edge: .trailing) {
                                 Button(role: .destructive) {
                                     appState.removeTrack(track.id, fromPlaylist: pl.id)
@@ -947,10 +1001,15 @@ struct PlaylistDetailView: View {
                                 track: track,
                                 appState: appState,
                                 queueContext: displayedTracks,
+                                onDarkTintedSurface: darkWash,
+                                showLeadingFavoriteStar: true,
                                 onRemoveFromPlaylist: {
                                     appState.removeTrack(track.id, fromPlaylist: pl.id)
                                 }
                             )
+                            .listRowBackground(Color.clear)
+                            .listRowSeparatorTint(darkWash ? Color.white.opacity(0.14) : nil)
+                            .listRowInsets(EdgeInsets(top: 2, leading: 10, bottom: 2, trailing: 14))
                             .swipeActions(edge: .trailing) {
                                 Button(role: .destructive) {
                                     appState.removeTrack(track.id, fromPlaylist: pl.id)
@@ -967,27 +1026,51 @@ struct PlaylistDetailView: View {
         .environment(\.editMode, .constant(isReorderingTracks ? .active : .inactive))
         .scrollContentBackground(.hidden)
         .searchable(text: $filterText, prompt: "Find in Playlist")
-        .background(alignment: .top) {
-            if let key = currentPlaylist?.artworkKeys.first, !key.isEmpty {
-                ArtworkImageView(
-                    artworkKey: key,
-                    cornerRadius: 0,
-                    showPlaceholderIcon: false,
-                    showBorder: false
-                )
-                .frame(maxWidth: .infinity, minHeight: 410, maxHeight: 410)
-                .blur(radius: 78)
-                .opacity(0.28)
-                .mask(
+        .background {
+            if darkWash {
+                ZStack {
                     LinearGradient(
-                        colors: [.black, .black.opacity(0.55), .clear],
+                        stops: [
+                            .init(color: palette.backgroundTop, location: 0.0),
+                            .init(color: palette.secondary.opacity(0.75), location: 0.34),
+                            .init(color: palette.backgroundBottom, location: 0.72),
+                            .init(color: palette.backgroundBottom.opacity(0.96), location: 1.0)
+                        ],
                         startPoint: .top,
                         endPoint: .bottom
                     )
-                )
-                .ignoresSafeArea(edges: .top)
+
+                    if let key = currentPlaylist?.artworkKeys.first, !key.isEmpty {
+                        ArtworkImageView(
+                            artworkKey: key,
+                            cornerRadius: 0,
+                            showPlaceholderIcon: false,
+                            showBorder: false
+                        )
+                        .blur(radius: 82)
+                        .scaleEffect(1.35)
+                        .opacity(0.28)
+                    }
+
+                    LinearGradient(
+                        stops: [
+                            .init(color: Color.black.opacity(0.16), location: 0.0),
+                            .init(color: Color.black.opacity(0.28), location: 0.45),
+                            .init(color: Color.black.opacity(0.42), location: 1.0)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                }
+                .ignoresSafeArea()
                 .allowsHitTesting(false)
+            } else {
+                Color(uiColor: .systemBackground)
+                    .ignoresSafeArea()
             }
+        }
+        .task(id: currentPlaylist?.artworkKeys.first ?? "none") {
+            palette = await ArtworkCache.shared.palette(forKey: currentPlaylist?.artworkKeys.first)
         }
         .navigationBarTitleDisplayMode(.inline)
         .confirmationDialog(
@@ -1292,7 +1375,7 @@ struct PlaylistDetailView: View {
         }
     }
 
-    private func playlistSortMenu(for pl: PlaylistWithTracks, displayedTracks: [EffectiveTrack]) -> some View {
+    private func playlistSortMenu(for pl: PlaylistWithTracks, displayedTracks: [EffectiveTrack], darkWash: Bool = false) -> some View {
         Menu {
             playlistSortMenuContent(for: pl, displayedTracks: displayedTracks)
         } label: {
@@ -1302,10 +1385,10 @@ struct PlaylistDetailView: View {
                 Text("Sort: \(sortPref.order.rawValue) (\(sortPref.order.directionLabel(ascending: sortPref.ascending)))")
                     .font(.caption.weight(.semibold))
             }
-            .foregroundStyle(.primary.opacity(0.84))
+            .foregroundStyle(darkWash ? Color.white.opacity(0.90) : Color.primary.opacity(0.84))
             .padding(.horizontal, 11)
             .padding(.vertical, 6)
-            .background(Color.secondary.opacity(0.14), in: Capsule())
+            .background(darkWash ? Color.white.opacity(0.16) : Color.secondary.opacity(0.14), in: Capsule())
         }
     }
 }

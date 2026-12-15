@@ -249,7 +249,7 @@ struct HomeView: View {
     var body: some View {
         NavigationStack {
             ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 30) {
+                VStack(alignment: .leading, spacing: 28) {
                     if appState.tracks.isEmpty {
                         welcomeEmptyState
                     } else if activeRenderableSections.isEmpty {
@@ -260,7 +260,7 @@ struct HomeView: View {
                         }
                     }
                 }
-                .padding(.top, 6)
+                .padding(.top, 4)
                 .auricTabBottomClearance()
             }
             .refreshable {
@@ -357,34 +357,35 @@ struct HomeView: View {
     // MARK: - 1. Recently Played Shelf
 
     private var recentlyPlayedShelf: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 11) {
             AuricSectionHeader("Recently Played") {
                 RecentlyPlayedBrowserView(appState: appState)
             }
             .padding(.horizontal, 20)
 
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 14) {
+                LazyHStack(spacing: 12) {
                     ForEach(recentlyPlayedAlbums) { album in
                         NavigationLink {
                             AlbumDetailView(album: album, appState: appState)
                         } label: {
-                            VStack(alignment: .leading, spacing: 6) {
-                                ArtworkImageView(artworkKey: album.artworkKey, cornerRadius: 12)
-                                    .frame(width: 156, height: 156)
-                                    .shadow(color: .black.opacity(0.14), radius: 8, x: 0, y: 4)
+                            VStack(alignment: .leading, spacing: 5) {
+                                ArtworkImageView(artworkKey: album.artworkKey, cornerRadius: 10)
+                                    .frame(width: 168, height: 168)
 
-                                Text(album.title)
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(1)
+                                VStack(alignment: .leading, spacing: 1.5) {
+                                    Text(album.title)
+                                        .font(.system(size: 15, weight: .medium))
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
 
-                                Text(album.albumArtist)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
+                                    Text(album.albumArtist)
+                                        .font(.system(size: 14, weight: .regular))
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
                             }
-                            .frame(width: 156, alignment: .leading)
+                            .frame(width: 168, alignment: .leading)
                         }
                         .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.96))
                     }
@@ -399,34 +400,35 @@ struct HomeView: View {
     // MARK: - 2. Recently Added Shelf
 
     private var recentlyAddedShelf: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 11) {
             AuricSectionHeader("Recently Added") {
                 RecentlyAddedBrowserView(appState: appState)
             }
             .padding(.horizontal, 20)
 
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 14) {
+                LazyHStack(spacing: 12) {
                     ForEach(appState.recentlyAddedAlbums.prefix(12)) { album in
                         NavigationLink {
                             AlbumDetailView(album: album, appState: appState)
                         } label: {
-                            VStack(alignment: .leading, spacing: 6) {
-                                ArtworkImageView(artworkKey: album.artworkKey, cornerRadius: 12)
-                                    .frame(width: 156, height: 156)
-                                    .shadow(color: .black.opacity(0.14), radius: 8, x: 0, y: 4)
+                            VStack(alignment: .leading, spacing: 5) {
+                                ArtworkImageView(artworkKey: album.artworkKey, cornerRadius: 10)
+                                    .frame(width: 168, height: 168)
 
-                                Text(album.title)
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(1)
+                                VStack(alignment: .leading, spacing: 1.5) {
+                                    Text(album.title)
+                                        .font(.system(size: 15, weight: .medium))
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
 
-                                Text(album.albumArtist)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
+                                    Text(album.albumArtist)
+                                        .font(.system(size: 14, weight: .regular))
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
                             }
-                            .frame(width: 156, alignment: .leading)
+                            .frame(width: 168, alignment: .leading)
                         }
                         .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.96))
                     }
@@ -441,13 +443,14 @@ struct HomeView: View {
     // MARK: - 3. From Your Library (Tall Editorial Poster Cards)
 
     private var libraryMixesSection: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
             Text("From Your Library")
-                .font(.title3.bold())
+                .font(.system(size: 22, weight: .bold))
+                .tracking(-0.3)
                 .padding(.horizontal, 20)
 
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 16) {
+                LazyHStack(spacing: 14) {
                     ForEach(libraryMixes) { mix in
                         if let pid = mix.playlistId {
                             NavigationLink {
@@ -491,13 +494,14 @@ struct HomeView: View {
     // MARK: - 4. Quick Play Collections (Offline Library Tiles)
 
     private var quickPlayCollectionsSection: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
             Text("Quick Play")
-                .font(.title3.bold())
+                .font(.system(size: 22, weight: .bold))
+                .tracking(-0.3)
                 .padding(.horizontal, 20)
 
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 14) {
+                LazyHStack(spacing: 12) {
                     ForEach(offlineQuickCollections) { item in
                         Button {
                             Haptics.mediumImpact()
@@ -528,38 +532,39 @@ struct HomeView: View {
     // MARK: - 5. Playlists Shelf
 
     private var playlistsShelf: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 11) {
             AuricSectionHeader("Playlists") {
                 PlaylistsListView(appState: appState)
             }
             .padding(.horizontal, 20)
 
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 14) {
+                LazyHStack(spacing: 12) {
                     ForEach(appState.playlists.prefix(12)) { pl in
                         NavigationLink {
                             PlaylistDetailView(playlistId: pl.id, appState: appState)
                         } label: {
-                            VStack(alignment: .leading, spacing: 6) {
+                            VStack(alignment: .leading, spacing: 5) {
                                 PlaylistMosaicCoverView(
                                     artworkKeys: pl.artworkKeys,
-                                    cornerRadius: 12,
+                                    cornerRadius: 10,
                                     isSmartPlaylist: pl.playlist.isSmart
                                 )
-                                .frame(width: 156, height: 156)
-                                .shadow(color: .black.opacity(0.14), radius: 8, x: 0, y: 4)
+                                .frame(width: 168, height: 168)
 
-                                Text(pl.playlist.name)
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(1)
+                                VStack(alignment: .leading, spacing: 1.5) {
+                                    Text(pl.playlist.name)
+                                        .font(.system(size: 15, weight: .medium))
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
 
-                                Text("\(pl.tracks.count) \(pl.tracks.count == 1 ? "song" : "songs")")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
+                                    Text("\(pl.tracks.count) \(pl.tracks.count == 1 ? "song" : "songs")")
+                                        .font(.system(size: 14, weight: .regular))
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
                             }
-                            .frame(width: 156, alignment: .leading)
+                            .frame(width: 168, alignment: .leading)
                         }
                         .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.96))
                     }

@@ -340,13 +340,14 @@ struct AuricSectionHeader<Destination: View>: View {
     var body: some View {
         if let destination {
             NavigationLink(destination: destination) {
-                HStack(spacing: 4) {
+                HStack(spacing: 5) {
                     Text(title)
-                        .font(.title2.bold())
+                        .font(.system(size: 22, weight: .bold))
+                        .tracking(-0.3)
                         .foregroundStyle(.primary)
                     Image(systemName: "chevron.right")
                         .font(.system(size: 15, weight: .bold))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary.opacity(0.72))
                     Spacer()
                 }
                 .contentShape(Rectangle())
@@ -354,7 +355,8 @@ struct AuricSectionHeader<Destination: View>: View {
             .buttonStyle(.plain)
         } else {
             Text(title)
-                .font(.title2.bold())
+                .font(.system(size: 22, weight: .bold))
+                .tracking(-0.3)
                 .foregroundStyle(.primary)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -382,7 +384,7 @@ struct AuricPlayShuffleBar: View {
                     onPlay()
                 } label: {
                     Label("Play", systemImage: "play.fill")
-                        .font(.headline.weight(.semibold))
+                        .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, verticalLabelPadding)
@@ -394,7 +396,7 @@ struct AuricPlayShuffleBar: View {
                     onShuffle()
                 } label: {
                     Label("Shuffle", systemImage: "shuffle")
-                        .font(.headline.weight(.semibold))
+                        .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(AuricTheme.appleMusicRed)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, verticalLabelPadding)
@@ -411,6 +413,77 @@ struct AuricPlayShuffleBar: View {
         }
         #endif
         return 12
+    }
+}
+
+// MARK: - Apple Music iOS 26 Centered 3-Button Action Cluster (Shuffle • Play • Contextual)
+
+struct AuricAppleMusicActionCluster: View {
+    let onPlay: () -> Void
+    let onShuffle: () -> Void
+    var trailingIcon: String? = nil
+    var trailingAccessibilityLabel: String = "More"
+    var onTrailingTap: (() -> Void)? = nil
+    var isOnDarkTintedSurface: Bool = true
+    var accentTextColor: Color = Color(red: 0.12, green: 0.12, blue: 0.14)
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Button {
+                Haptics.mediumImpact()
+                onShuffle()
+            } label: {
+                Image(systemName: "shuffle")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(isOnDarkTintedSurface ? Color.white : AuricTheme.appleMusicRed)
+                    .frame(width: 46, height: 46)
+                    .background(
+                        Circle()
+                            .fill(isOnDarkTintedSurface ? Color.white.opacity(0.18) : Color(uiColor: .secondarySystemFill))
+                    )
+            }
+            .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.90))
+            .accessibilityLabel("Shuffle")
+
+            Button {
+                Haptics.mediumImpact()
+                onPlay()
+            } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 16, weight: .bold))
+                    Text("Play")
+                        .font(.system(size: 17, weight: .semibold))
+                }
+                .foregroundStyle(isOnDarkTintedSurface ? accentTextColor : Color.white)
+                .frame(minWidth: 164, maxWidth: 204)
+                .frame(height: 46)
+                .background(
+                    Capsule()
+                        .fill(isOnDarkTintedSurface ? Color.white.opacity(0.95) : AuricTheme.appleMusicRed)
+                )
+            }
+            .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.94))
+            .accessibilityLabel("Play")
+
+            if let trailingIcon, let onTrailingTap {
+                Button {
+                    Haptics.selection()
+                    onTrailingTap()
+                } label: {
+                    Image(systemName: trailingIcon)
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(isOnDarkTintedSurface ? Color.white : AuricTheme.appleMusicRed)
+                        .frame(width: 46, height: 46)
+                        .background(
+                            Circle()
+                                .fill(isOnDarkTintedSurface ? Color.white.opacity(0.18) : Color(uiColor: .secondarySystemFill))
+                        )
+                }
+                .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.90))
+                .accessibilityLabel(trailingAccessibilityLabel)
+            }
+        }
     }
 }
 
@@ -609,20 +682,23 @@ struct QualityBadgeButton: View {
             Haptics.lightImpact()
             action()
         } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: 4) {
                 Image(systemName: "waveform")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(isHiRes ? AuricTheme.hiResGold : .white.opacity(0.88))
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(isHiRes ? AuricTheme.hiResGold : .white.opacity(0.76))
 
                 Text(label)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.92))
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.84))
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .auricGlassCapsule(clear: true, interactive: true)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3.5)
+            .background(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(Color.white.opacity(0.14))
+            )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.94))
         .accessibilityLabel("\(label). Tap for audio quality details.")
     }
 }
@@ -686,23 +762,27 @@ struct EditorialMixPosterCard: View {
                     showPlaceholderIcon: false,
                     showBorder: false
                 )
-                .blur(radius: 42)
-                .scaleEffect(1.3)
+                .blur(radius: 44)
+                .scaleEffect(1.32)
                 .opacity(0.24)
                 .blendMode(.softLight)
             }
 
-            // Subtle atmospheric bloom in center-top
+            // Atmospheric bloom in upper-right matching Apple Music Top Picks / Playlists Made for You posters
             RadialGradient(
-                colors: [Color.white.opacity(0.24), Color.clear],
-                center: .init(x: 0.65, y: 0.28),
-                startRadius: 10,
-                endRadius: 180
+                colors: [Color.white.opacity(0.26), Color.clear],
+                center: .init(x: 0.68, y: 0.28),
+                startRadius: 12,
+                endRadius: 210
             )
 
             // Bottom subtle legibility vignette for artist list
             LinearGradient(
-                colors: [Color.clear, Color.clear, Color.black.opacity(0.32)],
+                stops: [
+                    .init(color: Color.clear, location: 0.0),
+                    .init(color: Color.clear, location: 0.56),
+                    .init(color: Color.black.opacity(0.36), location: 1.0)
+                ],
                 startPoint: .top,
                 endPoint: .bottom
             )
@@ -711,53 +791,53 @@ struct EditorialMixPosterCard: View {
                 HStack(spacing: 4) {
                     Spacer()
                     Image(systemName: "waveform")
-                        .font(.system(size: 11, weight: .bold))
+                        .font(.system(size: 12, weight: .bold))
                     Text("Auric")
-                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        .font(.system(size: 13.5, weight: .semibold, design: .rounded))
                 }
                 .foregroundStyle(.white.opacity(0.92))
 
-                Spacer(minLength: 16)
+                Spacer(minLength: 20)
 
                 Text(title)
-                    .font(.system(size: 32, weight: .bold))
-                    .tracking(-0.7)
+                    .font(.system(size: 38, weight: .bold))
+                    .tracking(-0.9)
                     .foregroundStyle(.white)
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
-                    .minimumScaleFactor(0.75)
+                    .minimumScaleFactor(0.72)
                     .shadow(color: Color.black.opacity(0.14), radius: 8, x: 0, y: 3)
                     .frame(maxWidth: .infinity, alignment: .center)
 
-                Spacer(minLength: 20)
+                Spacer(minLength: 24)
 
                 Text(subtitle)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.white.opacity(0.88))
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.90))
                     .lineLimit(3)
-                    .lineSpacing(2)
+                    .lineSpacing(2.5)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(16)
+            .padding(18)
         }
-        .frame(width: 218, height: 282)
-        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .frame(width: 262, height: 348)
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .strokeBorder(
                     LinearGradient(
-                        colors: [Color.white.opacity(0.32), Color.white.opacity(0.06)],
+                        colors: [Color.white.opacity(0.26), Color.white.opacity(0.05)],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     ),
-                    lineWidth: 0.7
+                    lineWidth: 0.65
                 )
         )
-        .shadow(color: (gradientColors.first ?? .black).opacity(0.26), radius: 14, x: 0, y: 8)
+        .shadow(color: (gradientColors.first ?? .black).opacity(0.24), radius: 14, x: 0, y: 8)
     }
 }
 
-// MARK: - Apple Music Editorial Station Tile ("Stations for You")
+// MARK: - Apple Music Editorial Station Tile ("Quick Play")
 
 struct EditorialStationCard: View {
     let title: String
@@ -767,7 +847,7 @@ struct EditorialStationCard: View {
     var artworkKey: String? = nil
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: 6) {
             ZStack {
                 LinearGradient(
                     colors: colors,
@@ -775,12 +855,12 @@ struct EditorialStationCard: View {
                     endPoint: .bottomTrailing
                 )
 
-                // Bold layered geometric prisms reminiscent of iOS 26/27 Apple Music station covers
+                // Bold layered geometric prisms reminiscent of iOS 26 Apple Music graphic covers
                 GeometryReader { geo in
                     let w = geo.size.width
                     let h = geo.size.height
                     ZStack {
-                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        RoundedRectangle(cornerRadius: 20, style: .continuous)
                             .fill(
                                 LinearGradient(
                                     colors: [Color.white.opacity(0.32), Color.white.opacity(0.02)],
@@ -792,7 +872,7 @@ struct EditorialStationCard: View {
                             .rotationEffect(.degrees(38))
                             .offset(x: -w * 0.24, y: 0)
 
-                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
                             .fill(
                                 LinearGradient(
                                     colors: [Color.white.opacity(0.24), Color.black.opacity(0.10)],
@@ -824,7 +904,7 @@ struct EditorialStationCard: View {
                         Image(systemName: "waveform")
                             .font(.system(size: 10, weight: .bold))
                         Text("Auric")
-                            .font(.system(size: 10, weight: .semibold, design: .rounded))
+                            .font(.system(size: 10.5, weight: .semibold, design: .rounded))
                     }
                     .foregroundStyle(.white.opacity(0.90))
                     Spacer()
@@ -837,26 +917,25 @@ struct EditorialStationCard: View {
                 }
                 .padding(12)
             }
-            .frame(width: 156, height: 156)
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .frame(width: 168, height: 168)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.6)
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.5)
             )
-            .shadow(color: (colors.first ?? .black).opacity(0.22), radius: 10, x: 0, y: 5)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.subheadline.weight(.medium))
+                    .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                 Text(subtitle)
-                    .font(.caption)
+                    .font(.system(size: 14, weight: .regular))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
         }
-        .frame(width: 156, alignment: .leading)
+        .frame(width: 168, alignment: .leading)
     }
 }
 
@@ -1053,10 +1132,10 @@ struct InteractiveVolumeBar: View {
                 Haptics.selection()
             } label: {
                 Image(systemName: "speaker.fill")
-                    .font(.system(size: 13.5, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(isDragging ? 0.94 : 0.62))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(isDragging ? 0.92 : 0.56))
                     .scaleEffect(isDragging && displayedVolume <= 0.02 ? 1.14 : 1.0)
-                    .frame(width: 34, height: 36)
+                    .frame(width: 24, height: 32)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -1065,20 +1144,20 @@ struct InteractiveVolumeBar: View {
             GeometryReader { geo in
                 let totalWidth = max(10, geo.size.width)
                 let fillWidth = totalWidth * min(1.0, max(0.0, displayedVolume))
-                let barHeight: CGFloat = isDragging ? 12.5 : 7.0
+                let barHeight: CGFloat = isDragging ? 12.0 : 7.0
 
                 ZStack(alignment: .leading) {
                     Rectangle()
-                        .fill(Color.white.opacity(isDragging ? 0.30 : 0.24))
+                        .fill(Color.white.opacity(isDragging ? 0.28 : 0.22))
                         .frame(width: totalWidth, height: barHeight)
 
                     Rectangle()
-                        .fill(Color.white.opacity(isDragging ? 1.0 : 0.88))
+                        .fill(Color.white.opacity(isDragging ? 1.0 : 0.84))
                         .frame(width: max(0, fillWidth), height: barHeight)
                 }
                 .clipShape(Capsule())
                 .frame(width: totalWidth, height: barHeight)
-                .frame(height: 36)
+                .frame(height: 32)
                 .contentShape(Rectangle())
                 .highPriorityGesture(
                     DragGesture(minimumDistance: 0)
@@ -1108,7 +1187,7 @@ struct InteractiveVolumeBar: View {
                 )
                 .animation(.spring(response: 0.16, dampingFraction: 0.80), value: isDragging)
             }
-            .frame(height: 36)
+            .frame(height: 32)
 
             Button {
                 let next = min(1, observer.volume + 0.08)
@@ -1116,10 +1195,10 @@ struct InteractiveVolumeBar: View {
                 Haptics.selection()
             } label: {
                 Image(systemName: "speaker.wave.3.fill")
-                    .font(.system(size: 14.5, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(isDragging ? 0.94 : 0.62))
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(isDragging ? 0.92 : 0.56))
                     .scaleEffect(isDragging && displayedVolume >= 0.98 ? 1.14 : 1.0)
-                    .frame(width: 34, height: 36)
+                    .frame(width: 26, height: 32)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -1220,12 +1299,12 @@ struct CustomInteractiveScrubber: View {
         GeometryReader { geo in
             let totalWidth = max(10, geo.size.width)
             let currentWidth = totalWidth * progress
-            let barHeight: CGFloat = isDragging ? 12 : 6.5
+            let barHeight: CGFloat = isDragging ? 11.5 : 7.0
             let safeDuration = max(1, duration)
 
             ZStack(alignment: .leading) {
                 Rectangle()
-                    .fill(Color.white.opacity(isDragging ? 0.30 : 0.25))
+                    .fill(Color.white.opacity(isDragging ? 0.28 : 0.22))
                     .frame(width: totalWidth, height: barHeight)
 
                 // A–B Section Loop Highlight Overlay
@@ -1242,12 +1321,12 @@ struct CustomInteractiveScrubber: View {
                 }
 
                 Rectangle()
-                    .fill(Color.white.opacity(isDragging ? 1.0 : 0.90))
+                    .fill(Color.white.opacity(isDragging ? 1.0 : 0.84))
                     .frame(width: max(0, currentWidth), height: barHeight)
             }
             .clipShape(Capsule())
             .frame(width: totalWidth, height: barHeight)
-            .frame(height: 36)
+            .frame(height: 28)
             .contentShape(Rectangle())
             .highPriorityGesture(
                 DragGesture(minimumDistance: 0)
@@ -1305,7 +1384,7 @@ struct CustomInteractiveScrubber: View {
             .scaleEffect(x: isDragging ? 1.012 : 1.0, y: 1.0)
             .animation(.spring(response: 0.16, dampingFraction: 0.80), value: isDragging)
         }
-        .frame(height: 36)
+        .frame(height: 28)
     }
 }
 

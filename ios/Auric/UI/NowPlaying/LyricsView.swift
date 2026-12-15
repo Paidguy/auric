@@ -188,9 +188,8 @@ struct LyricsView: View {
         let inactiveStyle = activeInactiveLineStyle
 
         return ScrollView(.vertical, showsIndicators: false) {
-            LazyVStack(alignment: isCentered ? .center : .leading, spacing: fontPreset.lineSpacing) {
-                lyricsToolbarRow(document: document)
-                    .padding(.top, 8)
+            LazyVStack(alignment: isCentered ? .center : .leading, spacing: fontPreset.lineSpacing + 4) {
+                Spacer(minLength: 14)
 
                 ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
                     let isActive = (index == activeIdx)
@@ -214,7 +213,7 @@ struct LyricsView: View {
                         isPlaying: isPlaying,
                         activeWordTime: (isActive && useWordSync) ? effectiveWordsTime : -1,
                         reduceMotion: reduceMotion,
-                        primaryFontSize: fontPreset.primaryFontSize,
+                        primaryFontSize: fontPreset.primaryFontSize + 3,
                         secondaryFontSize: fontPreset.secondaryFontSize,
                         centerAligned: isCentered,
                         showTranslations: showTrans,
@@ -231,9 +230,9 @@ struct LyricsView: View {
                     .id(line.id)
                 }
 
-                Spacer(minLength: 136)
+                Spacer(minLength: 148)
             }
-            .padding(.horizontal, 4)
+            .padding(.horizontal, 2)
         }
         .simultaneousGesture(
             DragGesture(minimumDistance: 10)
@@ -536,37 +535,16 @@ struct LyricsView: View {
         let isCentered = (activeAlignmentOption == .center)
 
         return ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: isCentered ? .center : .leading, spacing: 14) {
-                HStack {
-                    Text("\(document.isTimeSynced ? "Plain View" : "Unsynced Lyrics") · \(document.source.rawValue)")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.54))
-                    Spacer()
-
-                    lyricsAppearanceMenu(document: document)
-
-                    if let onReloadLyrics {
-                        Button {
-                            Haptics.selection()
-                            onReloadLyrics()
-                        } label: {
-                            Image(systemName: "arrow.clockwise")
-                                .font(.system(size: 11, weight: .bold))
-                                .foregroundStyle(.white.opacity(0.72))
-                                .frame(width: 28, height: 26)
-                                .background(Color.white.opacity(0.12), in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.top, 8)
+            VStack(alignment: isCentered ? .center : .leading, spacing: 16) {
+                Spacer(minLength: 12)
 
                 ForEach(document.lines) { line in
                     VStack(alignment: isCentered ? .center : .leading, spacing: 4) {
                         Text(line.text)
-                            .font(.system(size: fontPreset.plainTextFontSize, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.90))
-                            .lineSpacing(6)
+                            .font(.system(size: fontPreset.plainTextFontSize + 2, weight: .bold))
+                            .tracking(-0.4)
+                            .foregroundStyle(.white.opacity(0.92))
+                            .lineSpacing(5)
                             .multilineTextAlignment(isCentered ? .center : .leading)
                             .frame(maxWidth: .infinity, alignment: isCentered ? .center : .leading)
 
@@ -582,7 +560,7 @@ struct LyricsView: View {
 
                 Spacer(minLength: 90)
             }
-            .padding(.horizontal, 4)
+            .padding(.horizontal, 2)
         }
     }
 }
@@ -630,15 +608,15 @@ private struct SyncedLyricLineRow: View, Equatable {
         switch inactiveLineStyle {
         case .highContrast:
             if isPast {
-                return distanceBand == 1 ? 0.56 : 0.42
+                return distanceBand == 1 ? 0.50 : 0.36
             } else {
-                return distanceBand == 1 ? 0.74 : 0.58
+                return distanceBand == 1 ? 0.68 : 0.52
             }
         case .progressiveBlur, .dimmedOnly:
             if isPast {
-                return distanceBand == 1 ? 0.35 : 0.22
+                return distanceBand == 1 ? 0.28 : 0.18
             } else {
-                return distanceBand == 1 ? 0.52 : 0.36
+                return distanceBand == 1 ? 0.42 : 0.28
             }
         }
     }
@@ -646,9 +624,9 @@ private struct SyncedLyricLineRow: View, Equatable {
     private var inactiveBlurRadius: CGFloat {
         guard !isActive, inactiveLineStyle == .progressiveBlur, !reduceMotion else { return 0 }
         switch distanceBand {
-        case 1: return 0.7
-        case 2: return 1.5
-        default: return 2.2
+        case 1: return 1.3
+        case 2: return 2.5
+        default: return 3.6
         }
     }
 
@@ -674,8 +652,8 @@ private struct SyncedLyricLineRow: View, Equatable {
                     }
                 }
                 .font(.system(size: line.isBackgroundVocal ? max(17, primaryFontSize - 6) : primaryFontSize, weight: .bold))
-                .tracking(-0.3)
-                .lineSpacing(4)
+                .tracking(-0.5)
+                .lineSpacing(3)
 
                 if showTranslations, let translation = line.translationText, !translation.isEmpty {
                     Text(translation)

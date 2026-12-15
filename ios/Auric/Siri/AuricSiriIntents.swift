@@ -1766,8 +1766,9 @@ struct AuricOpenPlaylistIntent: AppIntent {
 }
 
 // MARK: - 9. Out-of-the-Box Siri Voice Phrases (AppShortcutsProvider)
-// NOTE: Every phrase strictly includes `\(.applicationName)` and interpolates at most one AppEntity or AppEnum parameter
-// so Xcode's `appintentsmetadataprocessor` compiles cleanly with zero validation errors.
+// NOTE: Apple's `appintentsmetadataprocessor` strictly enforces a maximum of 10 `AppShortcut` entries per app
+// and requires every phrase to include `\(.applicationName)`. All 18 AppIntent structs remain registered and
+// available in Siri, Spotlight, and the Shortcuts app.
 
 struct AuricShortcutsProvider: AppShortcutsProvider {
     static var shortcutTileColor: ShortcutTileColor { .red }
@@ -1859,16 +1860,6 @@ struct AuricShortcutsProvider: AppShortcutsProvider {
         )
 
         AppShortcut(
-            intent: AuricPreviousTrackIntent(),
-            phrases: [
-                "Previous track in \(.applicationName)",
-                "Previous song in \(.applicationName)"
-            ],
-            shortTitle: "Previous Track",
-            systemImageName: "backward.fill"
-        )
-
-        AppShortcut(
             intent: AuricSetShuffleIntent(),
             phrases: [
                 "Turn shuffle \(\.$mode) in \(.applicationName)",
@@ -1878,6 +1869,16 @@ struct AuricShortcutsProvider: AppShortcutsProvider {
             systemImageName: "shuffle"
         )
 
+        AppShortcut(
+            intent: AuricFavoriteSongIntent(),
+            phrases: [
+                "Add this song to my favorites in \(.applicationName)",
+                "Favorite this song in \(.applicationName)",
+                "Love this song in \(.applicationName)"
+            ],
+            shortTitle: "Favorite Song",
+            systemImageName: "star.circle.fill"
+        )
     }
 }
 

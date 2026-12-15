@@ -29,6 +29,7 @@ struct NowPlayingView: View {
     @State private var lyricsDocument: LyricsDocument?
     @State private var isLoadingLyrics: Bool = false
     @State private var lyricsSyncOffset: TimeInterval = 0
+    @State private var lyricsImmersiveFullscreen: Bool = false
     @State private var showFavoriteStarBurst: Bool = false
     @State private var favoriteBurstIsFavorited: Bool = true
 
@@ -104,11 +105,19 @@ struct NowPlayingView: View {
                                     .padding(.top, safeTop + 2)
                                 inlineLyricsSection(track: track)
                                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                pinnedPlaybackFooter(track: track)
+                                if !lyricsImmersiveFullscreen {
+                                    pinnedPlaybackFooter(track: track)
+                                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                                } else {
+                                    bottomActionToolbar
+                                        .padding(.top, 8)
+                                        .transition(.opacity)
+                                }
                             }
-                            .padding(.horizontal, 24)
-                            .padding(.bottom, max(14, safeBottom + 6))
+                            .padding(.horizontal, 28)
+                            .padding(.bottom, max(16, safeBottom + 6))
                             .frame(width: screenWidth, height: fullHeight, alignment: .top)
+                            .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.86), value: lyricsImmersiveFullscreen)
                         case .queue:
                             VStack(spacing: 0) {
                                 grabberBar
@@ -117,8 +126,8 @@ struct NowPlayingView: View {
                                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                                 pinnedPlaybackFooter(track: track)
                             }
-                            .padding(.horizontal, 24)
-                            .padding(.bottom, max(14, safeBottom + 6))
+                            .padding(.horizontal, 28)
+                            .padding(.bottom, max(16, safeBottom + 6))
                             .frame(width: screenWidth, height: fullHeight, alignment: .top)
                         }
                     } else {
@@ -262,9 +271,9 @@ struct NowPlayingView: View {
             dismiss()
         } label: {
             Capsule()
-                .fill(Color.white.opacity(0.42))
-                .frame(width: 40, height: 5)
-                .frame(maxWidth: .infinity, minHeight: 34)
+                .fill(Color.white.opacity(0.36))
+                .frame(width: 36, height: 5)
+                .frame(maxWidth: .infinity, minHeight: 30)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -406,19 +415,19 @@ struct NowPlayingView: View {
     ) -> some View {
         let resolvedURL = appState.bookmarkManager.resolveTrackURL(for: track.raw)
         let folderPath = appState.albums.first(where: { $0.id == track.raw.albumId })?.folderPath
-        let cornerRadius: CGFloat = 16
+        let cornerRadius: CGFloat = 12
         let hasCustomArt = (track.overrideRecord?.customArtworkKey?.isEmpty == false)
 
         return VStack(spacing: 0) {
             // 1. Unified Upper Artwork Stage (occupies exact space from physical y = 0 down to Track Title)
-            // In Full-Bleed Poster mode (.immersiveHero), the poster extends 54pt past stageH behind the Track Title & Artist row
-            // so the optical dissolve melts seamlessly behind the typography rather than stopping at a box boundary above it.
+            // In Full-Bleed Poster mode (.immersiveHero), the poster extends 72pt past stageH behind the Track Title & Artist row
+            // so the optical dissolve melts seamlessly behind the typography just like Apple Music.
             GeometryReader { stageGeo in
                 let stageW = max(240, stageGeo.size.width)
                 let stageH = max(220, stageGeo.size.height)
-                let topSafeClearance = safeTop + 34
-                let availableCardZoneHeight = max(168, stageH - topSafeClearance - 20)
-                let fullBleedPosterHeight = stageH + 54
+                let topSafeClearance = safeTop + 32
+                let availableCardZoneHeight = max(168, stageH - topSafeClearance - 16)
+                let fullBleedPosterHeight = stageH + 72
 
                 ZStack(alignment: .top) {
                     switch appState.nowPlayingCoverStyle {
@@ -445,9 +454,9 @@ struct NowPlayingView: View {
                         }
 
                     case .floatingCard:
-                        let cardSide = max(180, min(stageW - 48, availableCardZoneHeight))
+                        let cardSide = max(180, min(stageW - 56, availableCardZoneHeight))
                         VStack(spacing: 0) {
-                            Spacer(minLength: 8)
+                            Spacer(minLength: 6)
                             MotionArtworkView(
                                 artworkKey: track.artworkKey,
                                 audioFileURL: resolvedURL,
@@ -465,13 +474,13 @@ struct NowPlayingView: View {
                             .frame(width: cardSide, height: cardSide)
                             .overlay { favoriteStarBurstOverlay }
                             .offset(x: artworkSwipeOffset)
-                            Spacer(minLength: 8)
+                            Spacer(minLength: 6)
                         }
                         .padding(.top, topSafeClearance)
                         .frame(width: stageW, height: stageH, alignment: .center)
 
                     case .compactFramed:
-                        let framedSide = max(164, min(stageW - 88, availableCardZoneHeight - 28))
+                        let framedSide = max(164, min(stageW - 92, availableCardZoneHeight - 28))
                         let outerRadius = cornerRadius + 8
                         VStack(spacing: 0) {
                             Spacer(minLength: 8)
@@ -501,7 +510,7 @@ struct NowPlayingView: View {
                                 .frame(width: framedSide, height: framedSide)
                                 .overlay { favoriteStarBurstOverlay }
                             }
-                            .scaleEffect(appState.scaleArtworkWhenPaused ? (engine.isPlaying ? 1.0 : 0.90) : 1.0)
+                            .scaleEffect(appState.scaleArtworkWhenPaused ? (engine.isPlaying ? 1.0 : 0.82) : 1.0)
                             .animation(reduceMotion ? nil : .spring(response: 0.44, dampingFraction: 0.76), value: engine.isPlaying)
                             .offset(x: artworkSwipeOffset)
                             Spacer(minLength: 8)
@@ -524,13 +533,13 @@ struct NowPlayingView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .zIndex(0)
 
-            // 2. Balanced Lower Control Deck (Track Title & Artist + Scrubber + Transport + Volume + Bottom Bar)
+            // 2. Balanced Lower Control Deck (Exact Apple Music 28pt Horizontal Alignment)
             VStack(spacing: 0) {
-                HStack(alignment: .center, spacing: 14) {
-                    VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
                         AppleMusicMarqueeText(
                             text: track.title,
-                            font: .system(size: 22, weight: .bold),
+                            font: .system(size: 20, weight: .bold),
                             foregroundStyle: .white
                         )
 
@@ -544,10 +553,10 @@ struct NowPlayingView: View {
                             }
                         } label: {
                             Text(track.artist)
-                                .font(.system(size: 19, weight: .regular))
-                                .foregroundStyle(.white.opacity(0.76))
+                                .font(.system(size: 20, weight: .regular))
+                                .foregroundStyle(.white.opacity(0.66))
                                 .lineLimit(1)
-                                .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
+                                .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -556,14 +565,14 @@ struct NowPlayingView: View {
                     trackActionButtons(track: track)
                 }
                 .padding(.top, 6)
-                .padding(.bottom, 14)
+                .padding(.bottom, 16)
                 .contentShape(Rectangle())
                 .simultaneousGesture(verticalDismissGesture)
 
                 pinnedPlaybackFooter(track: track)
             }
-            .padding(.horizontal, 24)
-            .padding(.bottom, max(14, safeBottom + 6))
+            .padding(.horizontal, 28)
+            .padding(.bottom, max(16, safeBottom + 6))
             .zIndex(1)
         }
         .frame(width: screenWidth, height: fullHeight, alignment: .top)
@@ -572,7 +581,7 @@ struct NowPlayingView: View {
     // MARK: - Mode 2: Inline Synced Lyrics View (Isolated 30Hz Time Leaf)
 
     private func inlineLyricsSection(track: EffectiveTrack) -> some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 12) {
             compactTrackHeader(track: track)
 
             NowPlayingSyncedLyricsContainer(
@@ -596,7 +605,7 @@ struct NowPlayingView: View {
                 LinearGradient(
                     stops: [
                         .init(color: .clear, location: 0.0),
-                        .init(color: .black, location: 0.06),
+                        .init(color: .black, location: 0.05),
                         .init(color: .black, location: 0.90),
                         .init(color: .clear, location: 1.0)
                     ],
@@ -605,7 +614,7 @@ struct NowPlayingView: View {
                 )
             )
         }
-        .padding(.bottom, 10)
+        .padding(.bottom, 6)
     }
 
     // MARK: - Mode 3: Inline Continue Playing Queue View
@@ -659,12 +668,12 @@ struct NowPlayingView: View {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(showHistoryInQueue ? "History" : "Continue Playing")
-                        .font(.system(size: 16, weight: .bold))
+                        .font(.system(size: 17, weight: .bold))
                         .foregroundStyle(.white)
 
                     Text(queueSubtitle(track: track))
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.56))
+                        .font(.system(size: 14, weight: .regular))
+                        .foregroundStyle(.white.opacity(0.58))
                         .lineLimit(1)
                 }
 
@@ -807,10 +816,10 @@ struct NowPlayingView: View {
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(isActive ? Color.black.opacity(0.88) : Color.white.opacity(0.88))
                 .frame(maxWidth: .infinity)
-                .frame(height: 36)
+                .frame(height: 38)
                 .background(
                     Capsule()
-                        .fill(isActive ? Color.white.opacity(0.88) : Color.white.opacity(0.15))
+                        .fill(isActive ? Color.white.opacity(0.88) : Color.white.opacity(0.14))
                 )
         }
         .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.94))
@@ -833,16 +842,16 @@ struct NowPlayingView: View {
             } label: {
                 HStack(spacing: 12) {
                     ArtworkImageView(artworkKey: track.artworkKey, cornerRadius: 7)
-                        .frame(width: 46, height: 46)
+                        .frame(width: 48, height: 48)
 
                     VStack(alignment: .leading, spacing: 2) {
                         Text(track.title)
-                            .font(.system(size: 15, weight: .semibold))
+                            .font(.system(size: 16, weight: .semibold))
                             .foregroundStyle(.white)
                             .lineLimit(1)
 
                         Text(track.artist)
-                            .font(.system(size: 13, weight: .regular))
+                            .font(.system(size: 14, weight: .regular))
                             .foregroundStyle(.white.opacity(0.62))
                             .lineLimit(1)
                     }
@@ -962,23 +971,24 @@ struct NowPlayingView: View {
             Button {
                 Haptics.selection()
                 withAnimation(.spring(response: 0.42, dampingFraction: 0.84)) {
+                    lyricsImmersiveFullscreen = false
                     displayMode = .artwork
                 }
             } label: {
                 HStack(spacing: 12) {
                     ArtworkImageView(artworkKey: track.artworkKey, cornerRadius: 8)
-                        .frame(width: 48, height: 48)
+                        .frame(width: 54, height: 54)
                         .shadow(color: .black.opacity(0.28), radius: 8, x: 0, y: 4)
 
                     VStack(alignment: .leading, spacing: 2) {
                         Text(track.title)
-                            .font(.system(size: 16, weight: .semibold))
+                            .font(.system(size: 17, weight: .bold))
                             .foregroundStyle(.white)
                             .lineLimit(1)
 
                         Text(track.artist)
-                            .font(.system(size: 14, weight: .regular))
-                            .foregroundStyle(.white.opacity(0.66))
+                            .font(.system(size: 16, weight: .regular))
+                            .foregroundStyle(.white.opacity(0.64))
                             .lineLimit(1)
                     }
 
@@ -993,26 +1003,21 @@ struct NowPlayingView: View {
         .simultaneousGesture(verticalDismissGesture)
     }
 
-    // MARK: - Clean Apple Music Favorite (☆) & Streamlined More Menu (•••)
+    // MARK: - Clean Borderless Apple Music Favorite (☆) & More Menu (•••)
 
     private func trackActionButtons(track: EffectiveTrack) -> some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 12) {
             Button {
                 Haptics.lightImpact()
                 appState.toggleFavorite(for: track)
             } label: {
                 Image(systemName: track.isFavorite ? "star.fill" : "star")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(track.isFavorite ? .white : .white.opacity(0.92))
-                    .frame(width: 44, height: 44)
-                    .background {
-                        Circle()
-                            .fill(track.isFavorite ? AuricTheme.appleMusicRed.opacity(0.88) : Color.white.opacity(0.16))
-                            .frame(width: 36, height: 36)
-                    }
+                    .font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(track.isFavorite ? Color.white : Color.white.opacity(0.88))
+                    .frame(width: 34, height: 38)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.86))
+            .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.84))
             .accessibilityLabel(track.isFavorite ? "Undo Favorite" : "Favorite")
 
             Menu {
@@ -1048,6 +1053,83 @@ struct NowPlayingView: View {
                     if let fileURL = appState.bookmarkManager.resolveTrackURL(for: track.raw) {
                         ShareLink(item: fileURL) {
                             Label("Share Song...", systemImage: "square.and.arrow.up")
+                        }
+                    }
+                }
+
+                if displayMode == .lyrics {
+                    Section("Lyrics") {
+                        Button {
+                            Haptics.selection()
+                            withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                                lyricsImmersiveFullscreen.toggle()
+                            }
+                        } label: {
+                            Label(
+                                lyricsImmersiveFullscreen ? "Show Playback Controls" : "Full-Screen Lyrics",
+                                systemImage: lyricsImmersiveFullscreen ? "rectangle.bottomthird.inset.filled" : "arrow.up.left.and.arrow.down.right"
+                            )
+                        }
+
+                        Menu {
+                            ForEach(LyricsDisplayType.allCases) { mode in
+                                Button {
+                                    Haptics.selection()
+                                    appState.lyricsDisplayType = mode
+                                } label: {
+                                    HStack {
+                                        Label(mode.displayName, systemImage: mode.systemImage)
+                                        if appState.lyricsDisplayType == mode {
+                                            Image(systemName: "checkmark")
+                                        }
+                                    }
+                                }
+                            }
+                        } label: {
+                            Label("Lyrics Style", systemImage: "textformat.size")
+                        }
+
+                        Menu {
+                            Button {
+                                Haptics.selection()
+                                let clamped = (max(-5.0, min(5.0, lyricsSyncOffset - 0.25)) * 20).rounded() / 20
+                                lyricsSyncOffset = clamped
+                                DefaultLyricsManager.shared.setSyncOffset(clamped, forTrackId: track.id)
+                            } label: {
+                                Label("Earlier (−0.25s)", systemImage: "minus")
+                            }
+
+                            Button {
+                                Haptics.selection()
+                                let clamped = (max(-5.0, min(5.0, lyricsSyncOffset + 0.25)) * 20).rounded() / 20
+                                lyricsSyncOffset = clamped
+                                DefaultLyricsManager.shared.setSyncOffset(clamped, forTrackId: track.id)
+                            } label: {
+                                Label("Later (+0.25s)", systemImage: "plus")
+                            }
+
+                            if abs(lyricsSyncOffset) >= 0.01 {
+                                Button {
+                                    Haptics.selection()
+                                    lyricsSyncOffset = 0
+                                    DefaultLyricsManager.shared.setSyncOffset(0, forTrackId: track.id)
+                                } label: {
+                                    Label("Reset Timing (0.00s)", systemImage: "arrow.counterclockwise")
+                                }
+                            }
+                        } label: {
+                            Label(
+                                abs(lyricsSyncOffset) < 0.01 ? "Lyrics Sync Offset" : String(format: "Sync Offset (%+.2fs)", lyricsSyncOffset),
+                                systemImage: "timer"
+                            )
+                        }
+
+                        Button {
+                            Task {
+                                await reloadCurrentTrackLyrics(track: track)
+                            }
+                        } label: {
+                            Label("Reload Lyrics", systemImage: "arrow.clockwise")
                         }
                     }
                 }
@@ -1106,14 +1188,9 @@ struct NowPlayingView: View {
                 }
             } label: {
                 Image(systemName: "ellipsis")
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundStyle(.white.opacity(0.92))
-                    .frame(width: 44, height: 44)
-                    .background {
-                        Circle()
-                            .fill(Color.white.opacity(0.16))
-                            .frame(width: 36, height: 36)
-                    }
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.88))
+                    .frame(width: 34, height: 38)
                     .contentShape(Rectangle())
             }
             .accessibilityLabel("More Options")
@@ -1123,7 +1200,7 @@ struct NowPlayingView: View {
     // MARK: - Pinned Unified Playback Footer (Scrubber + Transport + Volume + Bottom Bar)
 
     private func pinnedPlaybackFooter(track: EffectiveTrack) -> some View {
-        VStack(spacing: 18) {
+        VStack(spacing: 20) {
             // Isolated 30Hz Scrubber + Timestamps + Quality / Sleep Timer Badge
             NowPlayingScrubberSectionView(
                 appState: appState,
@@ -1133,18 +1210,18 @@ struct NowPlayingView: View {
             )
 
             // Authentic Apple Music Transport Controls
-            HStack(spacing: 48) {
+            HStack(spacing: 50) {
                 Button {
                     Haptics.lightImpact()
                     engine.skipToPrevious()
                 } label: {
                     Image(systemName: "backward.fill")
-                        .font(.system(size: 32, weight: .bold))
+                        .font(.system(size: 30, weight: .bold))
                         .foregroundStyle(.white)
-                        .frame(width: 64, height: 64)
+                        .frame(width: 60, height: 60)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(AppleMusicTransportButtonStyle(haloDiameter: 62, scaleAmount: 0.84))
+                .buttonStyle(AppleMusicTransportButtonStyle(haloDiameter: 60, scaleAmount: 0.84))
                 .accessibilityLabel("Previous Track")
 
                 Button {
@@ -1152,13 +1229,13 @@ struct NowPlayingView: View {
                     engine.togglePlayPause()
                 } label: {
                     Image(systemName: engine.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 46, weight: .bold))
+                        .font(.system(size: 44, weight: .bold))
                         .foregroundStyle(.white)
                         .contentTransition(.symbolEffect(.replace))
-                        .frame(width: 76, height: 70)
+                        .frame(width: 72, height: 66)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(AppleMusicTransportButtonStyle(haloDiameter: 76, scaleAmount: 0.86))
+                .buttonStyle(AppleMusicTransportButtonStyle(haloDiameter: 72, scaleAmount: 0.86))
                 .accessibilityLabel(engine.isPlaying ? "Pause" : "Play")
 
                 Button {
@@ -1166,96 +1243,107 @@ struct NowPlayingView: View {
                     engine.skipToNext()
                 } label: {
                     Image(systemName: "forward.fill")
-                        .font(.system(size: 32, weight: .bold))
+                        .font(.system(size: 30, weight: .bold))
                         .foregroundStyle(.white)
-                        .frame(width: 64, height: 64)
+                        .frame(width: 60, height: 60)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(AppleMusicTransportButtonStyle(haloDiameter: 62, scaleAmount: 0.84))
+                .buttonStyle(AppleMusicTransportButtonStyle(haloDiameter: 60, scaleAmount: 0.84))
                 .accessibilityLabel("Next Track")
             }
 
             // Knobless Expanding Hardware Volume Bar
             InteractiveVolumeBar()
 
-            // Minimal 3-Icon Bottom Bar (Lyrics / AirPlay / Inline Queue with Official Repeat/Shuffle Corner Badge)
-            HStack {
-                Button {
-                    Haptics.selection()
-                    withAnimation(.spring(response: 0.36, dampingFraction: 0.84)) {
-                        displayMode = (displayMode == .lyrics) ? .artwork : .lyrics
+            // Minimal 3-Icon Bottom Bar (Lyrics / AirPlay / Inline Queue)
+            bottomActionToolbar
+        }
+    }
+
+    private var bottomActionToolbar: some View {
+        HStack {
+            Button {
+                Haptics.selection()
+                withAnimation(.spring(response: 0.36, dampingFraction: 0.84)) {
+                    if displayMode == .lyrics {
+                        lyricsImmersiveFullscreen = false
+                        displayMode = .artwork
+                    } else {
+                        lyricsImmersiveFullscreen = false
+                        displayMode = .lyrics
                     }
-                } label: {
-                    let isActive = (displayMode == .lyrics)
-                    Image(systemName: isActive ? "quote.bubble.fill" : "quote.bubble")
-                        .font(.system(size: 20, weight: .semibold))
-                        .foregroundStyle(isActive ? Color.black.opacity(0.86) : Color.white.opacity(0.75))
-                        .frame(width: 54, height: 44)
-                        .background(
-                            Capsule()
-                                .fill(isActive ? Color.white.opacity(0.88) : Color.clear)
-                                .frame(width: 46, height: 36)
-                        )
-                        .contentShape(Rectangle())
                 }
-                .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.90))
-                .accessibilityLabel("Lyrics")
-
-                Spacer()
-
-                AirPlayRoutePickerButton()
-                    .frame(width: 54, height: 44)
-                    .contentShape(Rectangle())
-                    .accessibilityLabel("AirPlay and Audio Output")
-
-                Spacer()
-
-                Button {
-                    Haptics.selection()
-                    withAnimation(.spring(response: 0.36, dampingFraction: 0.84)) {
-                        displayMode = (displayMode == .queue) ? .artwork : .queue
-                    }
-                } label: {
-                    let isActive = (displayMode == .queue)
-                    let badgeIcon: String? = {
-                        if engine.repeatMode != .off {
-                            return engine.repeatMode.systemImage
-                        } else if engine.isShuffleEnabled {
-                            return "shuffle"
-                        }
-                        return nil
-                    }()
-
-                    ZStack {
-                        Image(systemName: "list.bullet")
-                            .font(.system(size: 20, weight: .semibold))
-                            .foregroundStyle(isActive ? Color.black.opacity(0.86) : Color.white.opacity(0.75))
-
-                        if let badgeIcon, !isActive {
-                            ZStack {
-                                Circle()
-                                    .fill(Color.white.opacity(0.28))
-                                    .frame(width: 17, height: 17)
-                                Image(systemName: badgeIcon)
-                                    .font(.system(size: 8.5, weight: .bold))
-                                    .foregroundStyle(.white)
-                            }
-                            .offset(x: 11, y: -9)
-                        }
-                    }
-                    .frame(width: 54, height: 44)
+            } label: {
+                let isActive = (displayMode == .lyrics)
+                Image(systemName: isActive ? "quote.bubble.fill" : "quote.bubble")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(isActive ? Color.black.opacity(0.86) : Color.white.opacity(0.72))
+                    .frame(width: 48, height: 42)
                     .background(
-                        Capsule()
+                        Circle()
                             .fill(isActive ? Color.white.opacity(0.88) : Color.clear)
-                            .frame(width: 46, height: 36)
+                            .frame(width: 40, height: 40)
                     )
                     .contentShape(Rectangle())
-                }
-                .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.90))
-                .accessibilityLabel("Playing Next")
             }
-            .padding(.horizontal, 18)
+            .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.90))
+            .accessibilityLabel("Lyrics")
+
+            Spacer()
+
+            AirPlayRoutePickerButton()
+                .frame(width: 48, height: 42)
+                .contentShape(Rectangle())
+                .accessibilityLabel("AirPlay and Audio Output")
+
+            Spacer()
+
+            Button {
+                Haptics.selection()
+                withAnimation(.spring(response: 0.36, dampingFraction: 0.84)) {
+                    lyricsImmersiveFullscreen = false
+                    displayMode = (displayMode == .queue) ? .artwork : .queue
+                }
+            } label: {
+                let isActive = (displayMode == .queue)
+                let badgeIcon: String? = {
+                    if engine.repeatMode != .off {
+                        return engine.repeatMode.systemImage
+                    } else if engine.isShuffleEnabled {
+                        return "shuffle"
+                    }
+                    return nil
+                }()
+
+                ZStack {
+                    Image(systemName: "list.bullet")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(isActive ? Color.black.opacity(0.86) : Color.white.opacity(0.72))
+
+                    if let badgeIcon, !isActive {
+                        ZStack {
+                            Circle()
+                                .fill(Color.white.opacity(0.28))
+                                .frame(width: 16, height: 16)
+                            Image(systemName: badgeIcon)
+                                .font(.system(size: 8, weight: .bold))
+                                .foregroundStyle(.white)
+                        }
+                        .offset(x: 11, y: -9)
+                    }
+                }
+                .frame(width: 48, height: 42)
+                .background(
+                    Circle()
+                        .fill(isActive ? Color.white.opacity(0.88) : Color.clear)
+                        .frame(width: 40, height: 40)
+                )
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.90))
+            .accessibilityLabel("Playing Next")
         }
+        .padding(.horizontal, 18)
     }
 
     // MARK: - Empty State
@@ -1481,19 +1569,13 @@ private struct NowPlayingScrubberSectionView: View {
                         Haptics.lightImpact()
                         onShowQualitySheet()
                     } label: {
-                        HStack(spacing: 5) {
-                            if engine.signalPath.verification.isBitPerfect {
-                                Circle()
-                                    .fill(AuricTheme.bitPerfectGreen)
-                                    .frame(width: 5.5, height: 5.5)
-                            } else {
-                                Image(systemName: "waveform")
-                                    .font(.system(size: 9, weight: .bold))
-                                    .foregroundStyle(track.isHiRes ? AuricTheme.hiResGold : .white.opacity(0.76))
-                            }
+                        HStack(spacing: 4) {
+                            Image(systemName: "waveform")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(track.isHiRes ? AuricTheme.hiResGold : .white.opacity(0.74))
                             Text(qualityBadgeTitle)
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(.white.opacity(0.80))
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.82))
 
                             if !engine.bitPerfectMode && engine.eqEnabled {
                                 Text("· EQ")
@@ -1501,13 +1583,16 @@ private struct NowPlayingScrubberSectionView: View {
                                     .foregroundStyle(AuricTheme.hiResGold)
                             }
                         }
-                        .padding(.horizontal, 10)
+                        .padding(.horizontal, 8)
                         .padding(.vertical, 3.5)
-                        .background(Color.white.opacity(0.11), in: Capsule())
-                        .frame(minHeight: 32)
+                        .background(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .fill(Color.white.opacity(0.13))
+                        )
+                        .frame(minHeight: 26)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.94))
                 }
             }
             .offset(y: isScrubbing ? 3 : 0)

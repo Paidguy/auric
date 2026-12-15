@@ -91,7 +91,7 @@ struct LiquidGlassMiniPlayerAccessory: View {
 
     var body: some View {
         let isInline = (placement == .inline)
-        let coverSize: CGFloat = isInline ? 28 : 40
+        let coverSize: CGFloat = isInline ? 28 : 38
 
         HStack(spacing: isInline ? 6 : 8) {
             Button {
@@ -102,37 +102,23 @@ struct LiquidGlassMiniPlayerAccessory: View {
                 HStack(spacing: isInline ? 8 : 10) {
                     ArtworkImageView(
                         artworkKey: engine.currentTrack?.artworkKey,
-                        cornerRadius: isInline ? 6 : 8,
+                        cornerRadius: isInline ? 6 : 7,
                         fullResolution: false
                     )
                     .frame(width: coverSize, height: coverSize)
-                    .shadow(color: Color.black.opacity(0.18), radius: 5, x: 0, y: 2)
+                    .shadow(color: Color.black.opacity(0.16), radius: 4, x: 0, y: 2)
 
-                    if isInline {
+                    VStack(alignment: .leading, spacing: isInline ? 0.5 : 1) {
                         Text(engine.currentTrack?.title ?? "Not Playing")
-                            .font(.subheadline.weight(.semibold))
+                            .font(.system(size: isInline ? 13 : 15, weight: .semibold))
                             .foregroundStyle(engine.currentTrack == nil ? .secondary : .primary)
                             .lineLimit(1)
-                    } else {
-                        VStack(alignment: .leading, spacing: 1.5) {
-                            Text(engine.currentTrack?.title ?? "Not Playing")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(engine.currentTrack == nil ? .secondary : .primary)
-                                .lineLimit(1)
 
-                            if let artist = engine.currentTrack?.artist, !artist.isEmpty {
-                                HStack(spacing: 5) {
-                                    if engine.signalPath.verification.isBitPerfect {
-                                        Circle()
-                                            .fill(AuricTheme.bitPerfectGreen)
-                                            .frame(width: 5, height: 5)
-                                    }
-                                    Text(artist)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                }
-                            }
+                        if let artist = engine.currentTrack?.artist, !artist.isEmpty {
+                            Text(artist)
+                                .font(.system(size: isInline ? 11.5 : 13, weight: .regular))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
                         }
                     }
 
@@ -150,10 +136,10 @@ struct LiquidGlassMiniPlayerAccessory: View {
                 engine.togglePlayPause()
             } label: {
                 Image(systemName: engine.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: isInline ? 16 : 19, weight: .semibold))
+                    .font(.system(size: isInline ? 16 : 18, weight: .semibold))
                     .foregroundStyle(engine.currentTrack == nil ? .tertiary : .primary)
                     .contentTransition(.symbolEffect(.replace))
-                    .frame(width: isInline ? 36 : 42, height: isInline ? 36 : 42)
+                    .frame(width: isInline ? 34 : 38, height: isInline ? 34 : 38)
                     .contentShape(Rectangle())
             }
             .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.86))
@@ -169,7 +155,7 @@ struct LiquidGlassMiniPlayerAccessory: View {
                     Image(systemName: "forward.fill")
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(engine.currentTrack == nil ? .tertiary : .primary)
-                        .frame(width: 42, height: 42)
+                        .frame(width: 38, height: 38)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.86))
@@ -180,12 +166,6 @@ struct LiquidGlassMiniPlayerAccessory: View {
         .padding(.leading, isInline ? 8 : 10)
         .padding(.trailing, isInline ? 6 : 8)
         .padding(.vertical, isInline ? 4 : 6)
-        .overlay(alignment: .bottom) {
-            if !isInline && engine.currentTrack != nil {
-                MiniPlayerProgressLine(engine: engine)
-                    .padding(.horizontal, 14)
-            }
-        }
         .contextMenu {
             if engine.currentTrack != nil {
                 MiniPlayerContextMenuItems(engine: engine)
@@ -243,39 +223,32 @@ struct MiniPlayerView: View {
     @State private var lockedAxis: Axis? = nil
 
     var body: some View {
-        let coverSize: CGFloat = 42
+        let coverSize: CGFloat = 38
         if let track = engine.currentTrack {
             HStack(spacing: 6) {
                 Button {
                     Haptics.lightImpact()
                     onExpand()
                 } label: {
-                    HStack(spacing: 11) {
+                    HStack(spacing: 10) {
                         ArtworkImageView(
                             artworkKey: track.artworkKey,
-                            cornerRadius: 8,
+                            cornerRadius: 7,
                             fullResolution: false
                         )
                         .frame(width: coverSize, height: coverSize)
-                        .shadow(color: Color.black.opacity(0.18), radius: 5, x: 0, y: 2)
+                        .shadow(color: Color.black.opacity(0.16), radius: 4, x: 0, y: 2)
 
-                        VStack(alignment: .leading, spacing: 1.5) {
+                        VStack(alignment: .leading, spacing: 1) {
                             Text(track.title)
-                                .font(.subheadline.weight(.semibold))
+                                .font(.system(size: 15, weight: .semibold))
                                 .foregroundStyle(.primary)
                                 .lineLimit(1)
 
-                            HStack(spacing: 5) {
-                                if engine.signalPath.verification.isBitPerfect {
-                                    Circle()
-                                        .fill(AuricTheme.bitPerfectGreen)
-                                        .frame(width: 5, height: 5)
-                                }
-                                Text(track.artist)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
+                            Text(track.artist)
+                                .font(.system(size: 13, weight: .regular))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
                         }
 
                         Spacer(minLength: 4)
@@ -290,10 +263,10 @@ struct MiniPlayerView: View {
                     engine.togglePlayPause()
                 } label: {
                     Image(systemName: engine.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 19, weight: .semibold))
+                        .font(.system(size: 18, weight: .semibold))
                         .foregroundStyle(.primary)
                         .contentTransition(.symbolEffect(.replace))
-                        .frame(width: 42, height: 42)
+                        .frame(width: 38, height: 38)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.86))
@@ -306,7 +279,7 @@ struct MiniPlayerView: View {
                     Image(systemName: "forward.fill")
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(.primary)
-                        .frame(width: 42, height: 42)
+                        .frame(width: 38, height: 38)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(ScaleTouchButtonStyle(scaleAmount: 0.86))
@@ -314,12 +287,7 @@ struct MiniPlayerView: View {
             }
             .padding(.leading, 10)
             .padding(.trailing, 8)
-            .padding(.vertical, 8)
-            .overlay(alignment: .bottom) {
-                MiniPlayerProgressLine(engine: engine)
-                    .padding(.horizontal, 18)
-                    .padding(.bottom, 1.5)
-            }
+            .padding(.vertical, 7)
             .auricGlassCapsule()
             .contextMenu {
                 MiniPlayerContextMenuItems(engine: engine)

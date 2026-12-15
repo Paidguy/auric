@@ -266,14 +266,14 @@ struct LibraryView: View {
 
     private var recentColumns: [GridItem] {
         let count = appState.albumGridColumns.rawValue
-        let spacing: CGFloat = count == 3 ? 12 : 16
+        let spacing: CGFloat = count == 3 ? 12 : 14
         return Array(repeating: GridItem(.flexible(), spacing: spacing), count: count)
     }
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 26) {
+                VStack(alignment: .leading, spacing: 24) {
                     // Apple Music Category Navigation List (User Customizable Order & Visibility)
                     VStack(spacing: 0) {
                         let visibleCategories = appState.visibleLibrarySections
@@ -285,16 +285,16 @@ struct LibraryView: View {
                             }
                         }
                     }
-                    .padding(.top, 4)
+                    .padding(.top, 2)
 
                     if appState.showRecentlyAddedInLibrary && !appState.recentlyAddedAlbums.isEmpty {
-                        VStack(alignment: .leading, spacing: 14) {
+                        VStack(alignment: .leading, spacing: 12) {
                             AuricSectionHeader("Recently Added") {
                                 RecentlyAddedBrowserView(appState: appState)
                             }
                             .padding(.horizontal, 20)
 
-                            LazyVGrid(columns: recentColumns, spacing: 20) {
+                            LazyVGrid(columns: recentColumns, spacing: 18) {
                                 ForEach(appState.recentlyAddedAlbums.prefix(16)) { album in
                                     AlbumGridCardView(album: album, appState: appState)
                                 }
@@ -378,7 +378,7 @@ struct LibraryView: View {
 
     private var categoryDivider: some View {
         Divider()
-            .padding(.leading, 58)
+            .padding(.leading, 62)
     }
 
     private func categoryLink<Destination: View>(
@@ -389,12 +389,12 @@ struct LibraryView: View {
         NavigationLink(destination: destination) {
             HStack(spacing: 14) {
                 Image(systemName: icon)
-                    .font(.system(size: 20, weight: .regular))
+                    .font(.system(size: 21, weight: .regular))
                     .foregroundStyle(AuricTheme.appleMusicRed)
-                    .frame(width: 26, alignment: .center)
+                    .frame(width: 28, alignment: .center)
 
                 Text(title)
-                    .font(.title3.weight(.regular))
+                    .font(.system(size: 20, weight: .regular))
                     .foregroundStyle(.primary)
 
                 Spacer()
@@ -404,7 +404,7 @@ struct LibraryView: View {
                     .foregroundStyle(.tertiary)
             }
             .padding(.horizontal, 20)
-            .padding(.vertical, 12)
+            .padding(.vertical, 12.5)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -421,21 +421,22 @@ struct AlbumGridCardView: View {
         NavigationLink {
             AlbumDetailView(album: album, appState: appState)
         } label: {
-            VStack(alignment: .leading, spacing: 6) {
-                ArtworkImageView(artworkKey: album.artworkKey, cornerRadius: 11)
+            VStack(alignment: .leading, spacing: 5) {
+                ArtworkImageView(artworkKey: album.artworkKey, cornerRadius: 10)
                     .frame(maxWidth: .infinity)
                     .aspectRatio(1, contentMode: .fit)
-                    .shadow(color: Color.black.opacity(0.10), radius: 8, x: 0, y: 4)
 
-                Text(album.title)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
+                VStack(alignment: .leading, spacing: 1.5) {
+                    Text(album.title)
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
 
-                Text(album.albumArtist)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                    Text(album.albumArtist)
+                        .font(.system(size: 14, weight: .regular))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -1648,7 +1649,7 @@ struct AlbumDetailView: View {
         let tracks = albumTracks
         ScrollView {
             VStack(spacing: 20) {
-                VStack(spacing: 18) {
+                VStack(spacing: 16) {
                     MotionArtworkView(
                         artworkKey: album.artworkKey,
                         audioFileURL: tracks.first.flatMap { appState.bookmarkManager.resolveTrackURL(for: $0.raw) },
@@ -1656,17 +1657,18 @@ struct AlbumDetailView: View {
                         albumFolderPath: album.folderPath,
                         artistName: album.albumArtist,
                         trackTitle: tracks.first?.title,
-                        cornerRadius: appState.coverCornerRadiusPreset.radiusPoints,
+                        cornerRadius: 12,
                         showShadow: true,
                         isPlaying: true,
                         scalesWhenPaused: false
                     )
-                    .frame(width: 268, height: 268)
-                    .padding(.top, 10)
+                    .frame(width: 248, height: 248)
+                    .padding(.top, 8)
 
-                    VStack(spacing: 5) {
+                    VStack(spacing: 4) {
                         Text(album.title)
-                            .font(.title2.bold())
+                            .font(.system(size: 22, weight: .bold))
+                            .tracking(-0.3)
                             .multilineTextAlignment(.center)
                             .padding(.horizontal, 24)
 
@@ -1675,13 +1677,13 @@ struct AlbumDetailView: View {
                                 ArtistDetailView(artist: matchedArtist, appState: appState)
                             } label: {
                                 Text(album.albumArtist)
-                                    .font(.title3.weight(.regular))
+                                    .font(.system(size: 19, weight: .regular))
                                     .foregroundStyle(AuricTheme.appleMusicRed)
                             }
                             .buttonStyle(.plain)
                         } else {
                             Text(album.albumArtist)
-                                .font(.title3.weight(.regular))
+                                .font(.system(size: 19, weight: .regular))
                                 .foregroundStyle(AuricTheme.appleMusicRed)
                         }
 
@@ -1698,17 +1700,17 @@ struct AlbumDetailView: View {
                                         .font(.system(size: 9, weight: .bold))
                                     Text(album.isHiRes ? "Hi-Res Lossless" : "Lossless")
                                 }
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2.5)
-                                .background(Color.primary.opacity(0.08), in: Capsule())
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
                             }
                         }
-                        .font(.caption.weight(.semibold))
+                        .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(.secondary)
                         .padding(.top, 2)
                     }
 
-                    AuricPlayShuffleBar(
+                    AuricAppleMusicActionCluster(
                         onPlay: {
                             if let first = tracks.first(where: { $0.isSupported }) {
                                 appState.audioEngine.play(track: first, inQueue: tracks)
@@ -1716,9 +1718,10 @@ struct AlbumDetailView: View {
                         },
                         onShuffle: {
                             appState.audioEngine.playShuffled(tracks: tracks)
-                        }
+                        },
+                        isOnDarkTintedSurface: false
                     )
-                    .padding(.horizontal, 20)
+                    .padding(.top, 2)
                 }
 
                 Divider()
@@ -1865,6 +1868,8 @@ struct TrackRowView: View {
     @Bindable var appState: AppState
     let queueContext: [EffectiveTrack]
     var albumTrackNumber: Int? = nil
+    var onDarkTintedSurface: Bool = false
+    var showLeadingFavoriteStar: Bool = false
     var onRemoveFromPlaylist: (() -> Void)? = nil
 
     @Environment(\.editMode) private var editMode
@@ -1887,8 +1892,22 @@ struct TrackRowView: View {
         appState.isTrackStoredInAppDocuments(track)
     }
 
+    private var titleForeground: Color {
+        if isCurrentTrack {
+            return onDarkTintedSurface ? .white : AuricTheme.appleMusicRed
+        }
+        if track.isSupported && track.isAvailable {
+            return onDarkTintedSurface ? .white : .primary
+        }
+        return onDarkTintedSurface ? .white.opacity(0.45) : .secondary
+    }
+
+    private var subtitleForeground: Color {
+        onDarkTintedSurface ? .white.opacity(0.65) : .secondary
+    }
+
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             Button {
                 guard !isEditingList else { return }
                 if !track.isAvailable {
@@ -1899,12 +1918,20 @@ struct TrackRowView: View {
                 Haptics.lightImpact()
                 appState.audioEngine.play(track: track, inQueue: queueContext)
             } label: {
-                HStack(spacing: 12) {
+                HStack(spacing: 11) {
+                    if showLeadingFavoriteStar {
+                        Image(systemName: "star.fill")
+                            .font(.system(size: 8.5, weight: .bold))
+                            .foregroundStyle(onDarkTintedSurface ? Color.white.opacity(0.90) : AuricTheme.appleMusicRed)
+                            .opacity(track.isFavorite ? 1.0 : 0.0)
+                            .frame(width: 10, alignment: .center)
+                    }
+
                     if let trackNum = albumTrackNumber {
                         if isCurrentTrack {
                             AnimatedEqualizerBars(
                                 isPlaying: appState.audioEngine.isPlaying,
-                                color: AuricTheme.appleMusicRed,
+                                color: onDarkTintedSurface ? .white : AuricTheme.appleMusicRed,
                                 barWidth: 2.5,
                                 maxHeight: 13
                             )
@@ -1912,7 +1939,7 @@ struct TrackRowView: View {
                         } else {
                             Text("\(trackNum)")
                                 .font(.subheadline.monospacedDigit())
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(subtitleForeground)
                                 .frame(width: 24, alignment: .center)
                         }
                     } else {
@@ -1945,18 +1972,14 @@ struct TrackRowView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 5) {
                             Text(track.title)
-                                .font(.body.weight(isCurrentTrack ? .semibold : .regular))
-                                .foregroundStyle(
-                                    isCurrentTrack
-                                        ? AuricTheme.appleMusicRed
-                                        : ((track.isSupported && track.isAvailable) ? .primary : .secondary)
-                                )
+                                .font(.system(size: 16, weight: isCurrentTrack ? .semibold : .medium))
+                                .foregroundStyle(titleForeground)
                                 .lineLimit(1)
 
-                            if track.isFavorite {
+                            if !showLeadingFavoriteStar && track.isFavorite {
                                 Image(systemName: "star.fill")
-                                    .font(.system(size: 10))
-                                    .foregroundStyle(AuricTheme.appleMusicRed)
+                                    .font(.system(size: 9.5))
+                                    .foregroundStyle(onDarkTintedSurface ? Color.white.opacity(0.88) : AuricTheme.appleMusicRed)
                             }
                         }
 
@@ -1968,17 +1991,20 @@ struct TrackRowView: View {
                         } else if albumTrackNumber == nil {
                             HStack(spacing: 5) {
                                 Text(track.artist)
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
+                                    .font(.system(size: 14, weight: .regular))
+                                    .foregroundStyle(subtitleForeground)
                                     .lineLimit(1)
 
                                 if appState.showTrackQualityInLists && (track.isHiRes || track.isLossless) {
                                     Text(track.isHiRes ? "Hi-Res" : "Lossless")
                                         .font(.system(size: 9, weight: .semibold))
-                                        .foregroundStyle(track.isHiRes ? AuricTheme.hiResGold : .secondary)
+                                        .foregroundStyle(track.isHiRes ? AuricTheme.hiResGold : subtitleForeground)
                                         .padding(.horizontal, 5)
                                         .padding(.vertical, 1.5)
-                                        .background(Color.secondary.opacity(0.14), in: Capsule())
+                                        .background(
+                                            (onDarkTintedSurface ? Color.white.opacity(0.14) : Color.secondary.opacity(0.14)),
+                                            in: RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                        )
                                 }
                             }
                         }
@@ -1986,7 +2012,7 @@ struct TrackRowView: View {
 
                     Spacer(minLength: 4)
                 }
-                .padding(.vertical, albumTrackNumber != nil ? 11 : 6)
+                .padding(.vertical, albumTrackNumber != nil ? 11 : 5)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -1998,8 +2024,8 @@ struct TrackRowView: View {
                 } label: {
                     Image(systemName: "ellipsis")
                         .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 40, height: 40)
+                        .foregroundStyle(onDarkTintedSurface ? Color.white.opacity(0.75) : Color.secondary)
+                        .frame(width: 36, height: 36)
                         .contentShape(Rectangle())
                 }
                 .accessibilityLabel("More options for \(track.title)")
