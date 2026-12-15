@@ -48,9 +48,17 @@ final class AVAudioFileDecoder: AudioDecoder {
     init(fileURL: URL) throws {
         self.fileURL = fileURL
         self.audioFile = try AVAudioFile(forReading: fileURL, commonFormat: .pcmFormatFloat32, interleaved: false)
-        self.processingFormat = audioFile.processingFormat
-        self.sampleRate = audioFile.processingFormat.sampleRate
-        self.channelCount = audioFile.processingFormat.channelCount
+        let format = audioFile.processingFormat
+        guard format.sampleRate > 0, format.channelCount > 0 else {
+            throw NSError(
+                domain: "com.paidguy.auric.AudioDecoder",
+                code: -1001,
+                userInfo: [NSLocalizedDescriptionKey: "Invalid audio format (sample rate or channel count is zero)."]
+            )
+        }
+        self.processingFormat = format
+        self.sampleRate = format.sampleRate
+        self.channelCount = format.channelCount
         self.totalFrames = audioFile.length
     }
 

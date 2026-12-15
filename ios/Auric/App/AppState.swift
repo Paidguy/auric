@@ -682,16 +682,7 @@ struct PlaylistSortPreference: Codable, Equatable, Sendable {
 @Observable
 @MainActor
 final class AppState {
-    private static weak var sharedInstance: AppState?
-
-    static var shared: AppState {
-        if let existing = sharedInstance {
-            return existing
-        }
-        let created = AppState()
-        sharedInstance = created
-        return created
-    }
+    static let shared = AppState()
 
     var database: AppDatabase
     var bookmarkManager: FolderBookmarkManager
@@ -712,6 +703,8 @@ final class AppState {
     var recentSearches: [String] = []
     var activeToast: AuricToast?
     private var toastDismissTask: Task<Void, Never>?
+    private var hasLoadedDatabaseOnce: Bool = false
+    private var isReloadingDatabase: Bool = false
 
     // MARK: - Contextual Screen Awareness & Siri Deep-Link Navigation State
 
@@ -1045,7 +1038,6 @@ final class AppState {
         self.bookmarkManager = FolderBookmarkManager(database: database)
         self.scanner = LibraryScanner(database: database, artworkCache: .shared)
         self.audioEngine = AudioPlayerEngine()
-        Self.sharedInstance = self
 
         let defaults = UserDefaults.standard
         if let rawTheme = defaults.string(forKey: "auric.appearanceMode"),
@@ -1286,23 +1278,26 @@ final class AppState {
 
     private func bootstrap() {
         _ = try? bookmarkManager.ensureDocumentsFolderRegistered()
-        reloadFromDatabase()
-        audioEngine.restorePersistedQueue(from: tracks)
-        rescanAllFolders()
+        reloadFromDatabase(scheduleSpotlightSync: false)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.audioEngine.restorePersistedQueue(from: self.tracks)
+            self.scheduleSpotlightIndexSyncFromCurrentState()
+            self.rescanAllFolders()
+        }
     }
 
-    func reloadFromDatabase() {
-        folders = bookmarkManager.fetchFolders()
-        tracks = (try? database.fetchAllEffectiveTracks()) ?? []
-        albums = (try? database.fetchAlbums()) ?? []
-        artists = (try? database.fetchArtists()) ?? []
-        playlists = (try? database.fetchPlaylistsWithTracks()) ?? []
-        genres = (try? database.fetchGenres()) ?? []
-        artistProfiles = (try? database.fetchAllArtistProfiles()) ?? [:]
+    private func buildArtistEntitiesSnapshot() -> [AuricArtistEntity] {
+        artists.map { record in
+            let portraitKey = artistProfile(for: record.name)?.portraitArtworkKey ?? record.representativeArtworkKey
+            return AuricArtistEntity(artist: record, portraitArtworkKey: portraitKey)
+        }
+    }
 
+    private func scheduleSpotlightIndexSyncFromCurrentState() {
         let snapshotTracks = tracks
         let snapshotAlbums = albums
-        let snapshotArtists = siriAllArtistEntities()
+        let snapshotArtists = buildArtistEntitiesSnapshot()
         let snapshotPlaylists = playlists
         Task {
             await AuricSpotlightIndexer.shared.scheduleLibraryIndexSync(
@@ -1311,6 +1306,25 @@ final class AppState {
                 artists: snapshotArtists,
                 playlists: snapshotPlaylists
             )
+        }
+    }
+
+    func reloadFromDatabase(scheduleSpotlightSync: Bool = true) {
+        guard !isReloadingDatabase else { return }
+        isReloadingDatabase = true
+        defer { isReloadingDatabase = false }
+
+        folders = bookmarkManager.fetchFolders()
+        tracks = (try? database.fetchAllEffectiveTracks()) ?? []
+        albums = (try? database.fetchAlbums()) ?? []
+        artists = (try? database.fetchArtists()) ?? []
+        playlists = (try? database.fetchPlaylistsWithTracks()) ?? []
+        genres = (try? database.fetchGenres()) ?? []
+        artistProfiles = (try? database.fetchAllArtistProfiles()) ?? [:]
+        hasLoadedDatabaseOnce = true
+
+        if scheduleSpotlightSync {
+            scheduleSpotlightIndexSyncFromCurrentState()
         }
     }
 
@@ -2111,9 +2125,8 @@ final class AppState {
     // MARK: - Siri, App Intents & Contextual Entity Resolution
 
     private func ensureSiriLibraryLoaded() {
-        if tracks.isEmpty {
-            reloadFromDatabase()
-        }
+        guard !hasLoadedDatabaseOnce, !isReloadingDatabase else { return }
+        reloadFromDatabase(scheduleSpotlightSync: false)
     }
 
     func siriAllTracks() -> [EffectiveTrack] {
@@ -2142,10 +2155,7 @@ final class AppState {
 
     func siriAllArtistEntities() -> [AuricArtistEntity] {
         ensureSiriLibraryLoaded()
-        return artists.map { record in
-            let portraitKey = artistProfile(for: record.name)?.portraitArtworkKey ?? record.representativeArtworkKey
-            return AuricArtistEntity(artist: record, portraitArtworkKey: portraitKey)
-        }
+        return buildArtistEntitiesSnapshot()
     }
 
     func siriAllPlaylists() -> [PlaylistWithTracks] {

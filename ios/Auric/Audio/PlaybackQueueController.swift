@@ -524,7 +524,7 @@ struct PlaybackQueueController: Sendable {
             entries = [current] + remaining
             currentIndex = 0
         } else {
-            let activeMap = Dictionary(uniqueKeysWithValues: entries.map { ($0.entryId, $0) })
+            let activeMap = Dictionary(entries.map { ($0.entryId, $0) }, uniquingKeysWith: { first, _ in first })
             var restored: [QueueEntry] = []
             var seenIds = Set<UUID>()
 
@@ -551,7 +551,7 @@ struct PlaybackQueueController: Sendable {
             unshuffledEntries = entries
             return
         }
-        let activeMap = Dictionary(uniqueKeysWithValues: entries.map { ($0.entryId, $0) })
+        let activeMap = Dictionary(entries.map { ($0.entryId, $0) }, uniquingKeysWith: { first, _ in first })
         var synced: [QueueEntry] = []
         var seenIds = Set<UUID>()
 

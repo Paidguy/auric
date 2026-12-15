@@ -459,7 +459,7 @@ final class AudioPlayerEngine {
             return
         }
 
-        let trackMap = Dictionary(uniqueKeysWithValues: availableTracks.map { ($0.id, $0) })
+        let trackMap = Dictionary(availableTracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let restoredTracks = state.trackIds.compactMap { trackMap[$0] }.filter { $0.isSupported }
         guard !restoredTracks.isEmpty else { return }
 
@@ -658,7 +658,7 @@ final class AudioPlayerEngine {
 
     /// Updates all queue entries and history from a refreshed dictionary of library tracks.
     func refreshAllQueueMetadata(from availableTracks: [EffectiveTrack]) {
-        let map = Dictionary(uniqueKeysWithValues: availableTracks.map { ($0.id, $0) })
+        let map = Dictionary(availableTracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         queueController.refreshMetadata(from: map)
         for hIdx in history.indices {
             if let fresh = map[history[hIdx].id] {

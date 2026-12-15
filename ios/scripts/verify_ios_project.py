@@ -669,6 +669,24 @@ def verify_siri_and_screenshots(repo_root: Path, auric_dir: Path) -> list[str]:
             if "\\(.applicationName)" not in phrase:
                 errors.append(f"AppShortcut phrase missing \\(.applicationName): '{phrase}'")
 
+    # Regression guard: ensure AppState.reloadFromDatabase() can never infinitely recurse via ensureSiriLibraryLoaded() on an empty library
+    app_state_src = (auric_dir / "App" / "AppState.swift").read_text(encoding="utf-8")
+    reload_match = re.search(r"func\s+reloadFromDatabase\b[^{]*\{([\s\S]*?)\n    \}", app_state_src)
+    if reload_match:
+        reload_body = reload_match.group(1)
+        if "siriAllArtistEntities()" in reload_body or "ensureSiriLibraryLoaded()" in reload_body:
+            errors.append(
+                "AppState.reloadFromDatabase() must NOT call siriAllArtistEntities() or ensureSiriLibraryLoaded() (causes infinite recursion crash on launch when library is empty)"
+            )
+    if "isReloadingDatabase" not in app_state_src or "hasLoadedDatabaseOnce" not in app_state_src:
+        errors.append("AppState.swift must guard reloadFromDatabase()/ensureSiriLibraryLoaded() with isReloadingDatabase & hasLoadedDatabaseOnce")
+
+    for startup_file in [auric_dir / "Persistence" / "AppDatabase.swift", auric_dir / "Audio" / "AudioPlayerEngine.swift"]:
+        if "Dictionary(uniqueKeysWithValues:" in startup_file.read_text(encoding="utf-8"):
+            errors.append(
+                f"{startup_file} must use Dictionary(_:uniquingKeysWith:) instead of Dictionary(uniqueKeysWithValues:) to avoid duplicate-key fatal crashes"
+            )
+
     print("✓ Verified real iOS screenshots in docs/screenshots/ and iOS 27 Siri, App Intents & CoreSpotlight integration")
     return errors
 

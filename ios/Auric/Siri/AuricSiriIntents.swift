@@ -735,7 +735,7 @@ actor AuricSpotlightIndexer {
 
         indexingTask?.cancel()
         indexingTask = Task(priority: .utility) {
-            try? await Task.sleep(nanoseconds: 350_000_000)
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
             guard !Task.isCancelled else { return }
 
             AuricShortcutsProvider.updateAppShortcutParameters()
@@ -785,6 +785,7 @@ actor AuricSpotlightIndexer {
                 items.append(item)
             }
 
+            guard !items.isEmpty else { return }
             try? await index.indexSearchableItems(items)
         }
     }

@@ -372,7 +372,7 @@ final class AppDatabase: Sendable {
     private func hydrateEffectiveTracks(_ tracks: [TrackRecord], in db: Database) throws -> [EffectiveTrack] {
         let overrides = try MetadataOverrideRecord.fetchAll(db)
         let favIds = try Int64.fetchSet(db, sql: "SELECT trackId FROM favorites")
-        let overridesByTrackId = Dictionary(uniqueKeysWithValues: overrides.map { ($0.trackId, $0) })
+        let overridesByTrackId = Dictionary(overrides.map { ($0.trackId, $0) }, uniquingKeysWith: { _, latest in latest })
 
         return tracks.compactMap { track in
             guard let tid = track.id else { return nil }
@@ -553,14 +553,14 @@ final class AppDatabase: Sendable {
             let allItems = try PlaylistItemRecord.order(Column("position").asc).fetchAll(db)
             let allTracks = try TrackRecord.fetchAll(db)
             let hydrated = try hydrateEffectiveTracks(allTracks, in: db)
-            let trackById = Dictionary(uniqueKeysWithValues: hydrated.map { ($0.id, $0) })
+            let trackById = Dictionary(hydrated.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
 
             let itemsByPlaylist = Dictionary(grouping: allItems, by: { $0.playlistId })
             return playlists.compactMap { pl in
                 guard let pid = pl.id else { return nil }
                 if pl.isSmart, let rules = SmartPlaylistRules.decode(from: pl.smartRulesJSON) {
                     let smartMatched = SmartPlaylistEvaluator.evaluate(rules: rules, against: hydrated)
-                    let addedMap = Dictionary(uniqueKeysWithValues: smartMatched.map { ($0.id, $0.raw.dateAdded) })
+                    let addedMap = Dictionary(smartMatched.map { ($0.id, $0.raw.dateAdded) }, uniquingKeysWith: { first, _ in first })
                     return PlaylistWithTracks(playlist: pl, tracks: smartMatched, addedAtByTrackId: addedMap)
                 } else {
                     let items = itemsByPlaylist[pid] ?? []
@@ -1032,7 +1032,7 @@ final class AppDatabase: Sendable {
     func fetchAllArtistProfiles() throws -> [String: ArtistProfileRecord] {
         try dbWriter.read { db in
             let all = try ArtistProfileRecord.fetchAll(db)
-            return Dictionary(uniqueKeysWithValues: all.map { ($0.normalizedName, $0) })
+            return Dictionary(all.map { ($0.normalizedName, $0) }, uniquingKeysWith: { _, latest in latest })
         }
     }
 
